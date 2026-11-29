@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Message, Session } from "./state";
 
 export const native = isTauri();
+export const CONTEXT_SIZES = [4096, 8192, 16384, 32768, 65536, 131072];
 export type VaultHit = { path: string; title: string; excerpt: string; memoryId?: string; revision?: string };
 export type MemorySettings = { enabled: boolean; useMemory: boolean; autoMemory: boolean };
 export type MemorySource = { sessionId: string; messageId: string; quote: string };
@@ -20,11 +21,11 @@ export type VaultSearchResult = {
   skippedFiles: number;
   truncated: boolean;
 };
-export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean };
+export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; webSearch: boolean; agentWorkspace: string };
 export type RunUsage = { thinkingTokens: number; answerTokens: number; budget: number };
 export const defaultInference: InferenceSettings = {
   systemPrompt: "You are a helpful assistant.",
-  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false,
+  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, webSearch: false, agentWorkspace: "",
 
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
@@ -52,7 +53,7 @@ export const core = {
   snapshot: () => invoke<Snapshot>("get_snapshot"),
   importSessions: (sessions: Session[]) => invoke<void>("import_sessions", { sessions }),
   createSession: () => invoke<Session>("create_session"),
-  deleteSession: (sessionId: string) => invoke<void>("delete_session", { sessionId }),
+  deleteSession: (sessionId: string) => invoke<Session | null>("delete_session", { sessionId }),
   /** Summarize older turns now; returns how many messages were folded. */
   compactSession: (sessionId: string, model: string) => invoke<number>("compact_session", { sessionId, model }),
   /** The model's trained context length from Ollama metadata, if known. */
@@ -103,11 +104,13 @@ export const browser = {
 };
 
 export type SearxngStatus = { installed: boolean; running: boolean; installing: boolean; git: boolean; python: boolean };
-export type AgentSetupStatus = { decisionModel: string; decisionInstalled: boolean | null; ollama: boolean; searxng: SearxngStatus };
+export type AgentSetupStatus = { decisionModel: string; decisionInstalled: boolean | null; ollama: boolean; ollamaInstaller: boolean; searxng: SearxngStatus };
 export type SearxngEvent = { type: "log" | "done" | "failed"; line?: string; error?: string; start?: string };
 /** What Agent mode needs besides the chat model: the decision model and the local SearXNG. */
 export const agentSetup = {
   status: () => invoke<AgentSetupStatus>("agent_setup_status"),
+  installOllama: () => invoke<void>("install_ollama"),
+  startSearxng: () => invoke<void>("start_searxng"),
   installSearxng: (receive: (event: SearxngEvent) => void) => {
     const onEvent = new Channel<SearxngEvent>();
     onEvent.onmessage = receive;

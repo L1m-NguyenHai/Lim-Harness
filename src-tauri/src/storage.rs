@@ -48,8 +48,10 @@ pub struct InferenceSettings {
     pub seed: Option<i64>,
     /// Summarize older turns when the conversation nears the context limit.
     pub auto_compact: bool,
-    /// Agent mode: the model may call tools (web, files, terminal) during a turn.
+    /// Agent can use the in-app browser and the explicitly selected folder.
     pub agent_mode: bool,
+    pub web_search: bool,
+    pub agent_workspace: String,
 }
 impl Default for InferenceSettings {
     fn default() -> Self {
@@ -64,6 +66,8 @@ impl Default for InferenceSettings {
             seed: None,
             auto_compact: true,
             agent_mode: false,
+            web_search: false,
+            agent_workspace: String::new(),
         }
     }
 }
@@ -108,6 +112,15 @@ impl InferenceSettings {
         }
         Ok(())
     }
+}
+
+fn with_web_default(mut stored: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = stored.as_object_mut() {
+        if let Some(agent) = fields.get("agentMode").and_then(serde_json::Value::as_bool) {
+            fields.entry("webSearch").or_insert(serde_json::Value::Bool(agent));
+        }
+    }
+    stored
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -352,7 +365,10 @@ impl Store {
                     };
                 }
                 "inference_settings" if !value.is_empty() => {
-                    settings = serde_json::from_str(&value).map_err(|_| {
+                    let stored = serde_json::from_str(&value).map_err(|_| {
+                        "Cấu hình inference đã lưu không hợp lệ; cần lưu lại cấu hình."
+                    })?;
+                    settings = serde_json::from_value(with_web_default(stored)).map_err(|_| {
                         "Cấu hình inference đã lưu không hợp lệ; cần lưu lại cấu hình."
                     })?;
                     settings.normalize();
@@ -410,6 +426,11 @@ impl Store {
             .map_err(|e| e.to_string())
     }
     pub fn create_session(&self) -> Result<Session, String> {
+        let db = self.db()?;
+        Self::insert_session(&db)
+    }
+
+    fn insert_session(db: &Connection) -> Result<Session, String> {
         // Each new session starts from the built-in defaults, independent of other sessions.
         let config = SessionConfig {
             context_size: 4096,
@@ -425,12 +446,11 @@ impl Store {
             summary_until: None,
         };
         let encoded = serde_json::to_string(&config).map_err(|e| e.to_string())?;
-        self.db()?
-            .execute(
-                "INSERT INTO sessions(id,title,created,updated,config) VALUES(?1,?2,?3,?3,?4)",
-                params![session.id, session.title, session.created, encoded],
-            )
-            .map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO sessions(id,title,created,updated,config) VALUES(?1,?2,?3,?3,?4)",
+            params![session.id, session.title, session.created, encoded],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(session)
     }
     /// Run settings of one session. Sessions saved before per-session settings existed (no or
@@ -447,6 +467,7 @@ impl Store {
         else {
             return Ok((context_size, settings));
         };
+        let stored = with_web_default(stored);
         let mut merged = serde_json::to_value(SessionConfig {
             context_size,
             settings,
@@ -466,6 +487,11 @@ impl Store {
     pub fn set_session_config(&self, session: &str, config: &SessionConfig) -> Result<(), String> {
         let mut config = config.clone();
         config.settings.normalize();
+        let workspace = config.settings.agent_workspace.trim();
+        if !workspace.is_empty() && !self.session_config(session).is_ok_and(|(_, current)| workspace == current.agent_workspace) {
+            crate::agent::workspace_root(workspace)?;
+        }
+        config.settings.agent_workspace = workspace.to_string();
         let config = &config;
         config.settings.validate()?;
         check_window(config.context_size, &config.settings)?;
@@ -493,10 +519,12 @@ impl Store {
             .map_err(|e| e.to_string())
             .map(|_| ())
     }
-    /// Deletes a session with its messages and runs. Refuses while a run is still active.
-    pub fn delete_session(&self, session: &str) -> Result<(), String> {
+    /// Deletes an idle session and returns a replacement if it was the last one.
+    pub fn delete_session(&self, session: &str) -> Result<Option<Session>, String> {
         let mut db = self.db()?;
-        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         let running: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM runs WHERE session_id=?1 AND status='running'",
@@ -515,7 +543,16 @@ impl Store {
         ] {
             tx.execute(sql, [session]).map_err(|e| e.to_string())?;
         }
-        tx.commit().map_err(|e| e.to_string())
+        let has_sessions: bool = tx
+            .query_row("SELECT EXISTS(SELECT 1 FROM sessions)", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let replacement = if has_sessions {
+            None
+        } else {
+            Some(Self::insert_session(&tx)?)
+        };
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(replacement)
     }
     pub fn session_exists(&self, session: &str) -> Result<bool, String> {
         self.db()?
@@ -905,6 +942,18 @@ impl Store {
 mod delete_tests {
     use super::*;
     #[test]
+    fn agent_sessions_migrate_web_only_when_missing() {
+        let legacy = with_web_default(serde_json::json!({"agentMode":true}));
+        let settings: InferenceSettings = serde_json::from_value(legacy).unwrap();
+        assert!(settings.agent_mode && settings.web_search);
+        assert!(settings.agent_workspace.is_empty());
+        let explicit = with_web_default(serde_json::json!({"agentMode":true,"webSearch":false}));
+        let settings: InferenceSettings = serde_json::from_value(explicit).unwrap();
+        assert!(settings.agent_mode && !settings.web_search);
+        assert!(!InferenceSettings::default().web_search);
+    }
+
+    #[test]
     fn deletes_idle_session_and_refuses_running_one() {
         let dir = std::env::temp_dir().join(format!("lim-del-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -928,6 +977,23 @@ mod delete_tests {
             .all(|s| s.id != idle));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_last_session_replaces_it_or_rolls_back() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let original = store.create_session().unwrap();
+        store.db().unwrap().execute_batch(
+            "CREATE TRIGGER fail_replacement BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'test failure'); END;",
+        ).unwrap();
+
+        assert!(store.delete_session(&original.id).is_err());
+        assert!(store.session_exists(&original.id).unwrap());
+
+        store.db().unwrap().execute_batch("DROP TRIGGER fail_replacement").unwrap();
+        let replacement = store.delete_session(&original.id).unwrap().unwrap();
+        assert_ne!(replacement.id, original.id);
+        assert_eq!(store.snapshot().unwrap().sessions[0].id, replacement.id);
     }
 }
 

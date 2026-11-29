@@ -83,6 +83,15 @@ async fn fetch_bytes(client:&reqwest::Client,url:&str,cap:usize)->Result<(Vec<u8
 fn plain(html:&str)->String{Regex::new(r"<[^>]+>").unwrap().replace_all(html," ").to_string().replace("&nbsp;"," ").replace("&amp;","&")}
 fn part(value:&str)->bool{!value.is_empty() && value.len()<=80 && value.bytes().all(|b|b.is_ascii_alphanumeric() || b"-_ .".contains(&b)) && !value.contains(' ')}
 async fn family_tags(client:&reqwest::Client,family:String)->Result<Vec<Tag>,String>{
+    read_family_tags(client, family, None).await
+}
+
+fn quant_edition(tag: &str) -> Option<&str> {
+    let quant = Regex::new(r"(?i)(?:^|-)(?:i?q[1-8](?:_[a-z0-9]+)*|bf16|fp16|f16|f32)$").unwrap();
+    quant.find(tag).map(|suffix| &tag[..suffix.start()])
+}
+
+async fn read_family_tags(client: &reqwest::Client, family: String, edition: Option<&str>) -> Result<Vec<Tag>, String> {
     let (bytes,_)=fetch_bytes(client,&format!("https://ollama.com/library/{family}/tags"),2_000_000).await?;
     let html=String::from_utf8(bytes).map_err(|_|"Trang tags không phải UTF-8")?;
     let links=Regex::new(&format!(r#"href="/library/{}:([^"/]+)""#,regex::escape(&family))).unwrap();
@@ -93,14 +102,18 @@ async fn family_tags(client:&reqwest::Client,family:String)->Result<Vec<Tag>,Str
         if !part(&tag) || tag.contains("cloud") || !seen.insert(tag.clone()){continue}
         // Only size/default variants whose links really appeared on the tags page.
         let simple=tag=="latest" || (tag.ends_with('b') || tag.ends_with('m')) && tag.bytes().all(|b|b.is_ascii_digit() || b".bmex".contains(&b));
-        if !simple{continue}
+        if let Some(edition) = edition {
+            if !quant_edition(&tag).is_some_and(|base| base.eq_ignore_ascii_case(edition)) {
+                continue;
+            }
+        } else if !simple { continue; }
         let end=matched.get(0).unwrap().end();
         let tail=&html[end..];let mut close=tail.find("</a>").unwrap_or(tail.len()).min(3000);while !tail.is_char_boundary(close){close-=1;}let nearby=plain(&tail[..close]);
         let max_context=context.captures(&nearby).and_then(|caps|{let value:f64=caps[1].parse().ok()?;let multiplier=match caps[2].to_lowercase().as_str(){"k"=>1024.,"m"=>1_048_576.,_=>1.};Some((value*multiplier)as u64)});
         let words:HashSet<String>=nearby.split_whitespace().map(|word|word.to_lowercase()).collect();
         let capabilities=["tools","thinking","vision","embedding","audio"].iter().filter(|capability|words.contains(**capability)).map(|s|s.to_string()).collect();
         tags.push(Tag{family:family.clone(),tag,context:max_context,capabilities});
-        if tags.len()>=6{break}
+        if tags.len() >= if edition.is_some() { 32 } else { 6 } { break; }
     }
     tags.sort_by_key(|tag|tag.tag=="latest");Ok(tags)
 }
@@ -164,7 +177,7 @@ fn hf_quant(path:&str)->Option<String>{
 }
 /// One GGUF repo on Hugging Face, pulled by Ollama as `hf.co/<repo>:<quant>`.
 /// Only the public model API and the repo file listing are read; no weights are requested.
-async fn hf_repo(client:&reqwest::Client,repo:Value)->Result<Vec<CatalogModel>,String>{
+async fn hf_repo(client:&reqwest::Client,repo:Value, all_quants: bool)->Result<Vec<CatalogModel>,String>{
     let id=repo["id"].as_str().ok_or("Repo Hugging Face thiếu id")?.to_string();
     let valid=id.split('/').count()==2 && id.split('/').all(|segment|!segment.is_empty() && segment.len()<=96 && segment.bytes().all(|b|b.is_ascii_alphanumeric() || b"-_.".contains(&b)));
     if !valid{return Err("Tên repo Hugging Face không hợp lệ".into())}
@@ -173,7 +186,8 @@ async fn hf_repo(client:&reqwest::Client,repo:Value)->Result<Vec<CatalogModel>,S
     let mmproj:Option<u64>=files.iter().filter(|file|file["path"].as_str().is_some_and(|path|!path.contains('/') && path.to_lowercase().contains("mmproj") && path.ends_with(".gguf"))).filter_map(|file|file["size"].as_u64()).min();
     let mut quants:Vec<(String,u64)>=files.iter().filter_map(|file|Some((hf_quant(file["path"].as_str()?)?,file["size"].as_u64().filter(|size|*size>0)?))).collect();
     quants.sort_by_key(|(quant,_)|HF_QUANT_ORDER.iter().position(|item|item==quant).unwrap_or(usize::MAX));
-    quants.dedup_by(|a,b|a.0==b.0);
+    let mut seen = HashSet::new();
+    quants.retain(|(quant, _)| seen.insert(quant.clone()));
     // Default quant (Q4_K_M or the closest available) plus Q8_0 when present.
     let mut chosen:Vec<(String,u64)>=quants.iter().take(1).cloned().collect();
     if let Some(q8)=quants.iter().find(|(quant,_)|quant=="Q8_0"){if !chosen.iter().any(|(quant,_)|quant=="Q8_0"){chosen.push(q8.clone())}}
@@ -187,6 +201,7 @@ async fn hf_repo(client:&reqwest::Client,repo:Value)->Result<Vec<CatalogModel>,S
     let downloads=repo["downloads"].as_u64();
     let architecture=gguf["architecture"].as_str().unwrap_or("chưa rõ");
     let extra=mmproj.unwrap_or(0);
+    if all_quants { chosen = quants.into_iter().take(32).collect(); }
     Ok(chosen.into_iter().map(|(quant,size)|{
         let tag=format!("hf.co/{id}:{quant}");
         CatalogModel{id:tag.clone(),name:tag,download_bytes:size+extra,weight_bytes:Some(size+extra),quantization:quant,
@@ -194,6 +209,37 @@ async fn hf_repo(client:&reqwest::Client,repo:Value)->Result<Vec<CatalogModel>,S
             description:format!("GGUF trên Hugging Face ({id}), kiến trúc {architecture}; Ollama tải trực tiếp qua hf.co."),source:format!("https://huggingface.co/{id}"),verified_at:Utc::now().to_rfc3339(),digest:None,
             metadata_status:if parameters.is_some() && context.is_some(){"verified"}else{"partial"}.into(),provider:Some("huggingface".into()),downloads}
     }).collect())
+}
+
+#[tauri::command]
+pub async fn get_model_variants(model: String) -> Result<Vec<CatalogModel>, String> {
+    let client = client()?;
+    if let Some(repo) = model.strip_prefix("hf.co/") {
+        let repo = repo.split(':').next().unwrap_or_default();
+        if repo.split('/').count() != 2 || !repo.split('/').all(|segment| part(segment) && segment != "." && segment != "..") {
+            return Err("Tên repo Hugging Face không hợp lệ".into());
+        }
+        let url = format!("https://huggingface.co/api/models/{repo}?expand%5B%5D=gguf&expand%5B%5D=pipeline_tag&expand%5B%5D=downloads");
+        let (bytes, _) = fetch_bytes(&client, &url, 128_000).await?;
+        let metadata: Value = serde_json::from_slice(&bytes).map_err(|_| "Metadata Hugging Face không hợp lệ")?;
+        return hf_repo(&client, metadata, true).await;
+    }
+
+    let (family, tag) = model.split_once(':').ok_or("Tag Ollama không hợp lệ")?;
+    if !part(family) || family == "." || family == ".." || !part(tag) {
+        return Err("Tag Ollama không hợp lệ".into());
+    }
+    let edition = quant_edition(tag).unwrap_or(if tag == "latest" { "" } else { tag });
+    let tags = read_family_tags(&client, family.to_owned(), Some(edition)).await?;
+    let results: Vec<_> = stream::iter(tags)
+        .map(|tag| tag_metadata(&client, tag))
+        .buffer_unordered(4)
+        .collect()
+        .await;
+    if !results.is_empty() && results.iter().all(Result::is_err) {
+        return Err("Không đọc được metadata các bản quant từ Ollama".into());
+    }
+    Ok(results.into_iter().filter_map(Result::ok).collect())
 }
 async fn fetch_huggingface(client:&reqwest::Client,query:Option<&str>,limit:usize)->Result<(Vec<CatalogModel>,usize),String>{
     let limit=limit.to_string();
@@ -205,7 +251,7 @@ async fn fetch_huggingface(client:&reqwest::Client,query:Option<&str>,limit:usiz
     let repos:Vec<Value>=serde_json::from_slice(&bytes).map_err(|_|"API Hugging Face trả dữ liệu không hợp lệ")?;
     // Gated/private repos need a token that Ollama does not have here; skip them.
     let repos:Vec<Value>=repos.into_iter().filter(|repo|repo["gated"].as_bool()!=Some(true) && repo["gated"].as_str().is_none() && repo["private"].as_bool()!=Some(true)).collect();
-    let results:Vec<_>=stream::iter(repos).map(|repo|{let client=client.clone();async move{hf_repo(&client,repo).await}}).buffer_unordered(4).collect().await;
+    let results:Vec<_>=stream::iter(repos).map(|repo|{let client=client.clone();async move{hf_repo(&client,repo,false).await}}).buffer_unordered(4).collect().await;
     let mut failures=0usize;let mut models=Vec::new();for result in results{match result{Ok(group)=>models.extend(group),Err(_)=>failures+=1}}
     Ok((models,failures))
 }
@@ -244,6 +290,31 @@ pub async fn search_model_catalog(query:String,provider:String)->Result<CatalogS
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn quant_variants_keep_the_edition_prefix() {
+        assert_eq!(quant_edition("8b-q4_K_M"), Some("8b"));
+        assert_eq!(quant_edition("8b-instruct-2507-q8_0"), Some("8b-instruct-2507"));
+        assert_eq!(quant_edition("8b-thinking-fp16"), Some("8b-thinking"));
+        assert_eq!(quant_edition("q4_K_M"), Some(""));
+        assert_eq!(quant_edition("8b"), None);
+    }
+
+    #[test]
+    #[ignore = "Requires public catalog metadata endpoints"]
+    fn live_model_variants() {
+        tauri::async_runtime::block_on(async {
+            let ollama = get_model_variants("qwen3:8b".into()).await.unwrap();
+            let base = ollama.iter().find(|model| model.id == "qwen3:8b-q4_K_M").unwrap();
+            let higher = ollama.iter().find(|model| model.id == "qwen3:8b-q8_0").unwrap();
+            assert!(higher.download_bytes > base.download_bytes);
+            assert!(ollama.iter().any(|model| model.id == "qwen3:8b-fp16"));
+
+            let hf = get_model_variants("hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M".into()).await.unwrap();
+            assert!(hf.iter().any(|model| model.quantization == "Q4_K_M" && model.download_bytes > 0));
+            assert!(hf.iter().any(|model| model.quantization == "Q8_0" && model.download_bytes > 0));
+        });
+    }
+
     #[test]
     fn reads_hf_quant_from_file_name(){
         assert_eq!(hf_quant("Qwen3-4B-Q4_K_M.gguf").as_deref(),Some("Q4_K_M"));

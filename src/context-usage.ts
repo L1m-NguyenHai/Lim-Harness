@@ -5,6 +5,12 @@ export const utf8Bytes = (text: string) => encoder.encode(text).length;
 // Mirrors storage.rs estimate_tokens: Ollama has no tokenizer API, so ~3 UTF-8 bytes per token
 // plus a few tokens of chat framing per message.
 export const estimateTokens = (text: string) => Math.ceil(utf8Bytes(text) / 3) + 4;
+const inputTokens = (contextSize: number, numPredict: number, systemPrompt: string) =>
+  Math.max(0, contextSize - numPredict - 256 - estimateTokens(systemPrompt));
+
+/** Same UTF-8 payload limit as runtime.rs start_turn. */
+export const maxMessageBytes = (contextSize: number, numPredict: number, systemPrompt: string) =>
+  Math.min(8000, Math.max(0, inputTokens(contextSize, numPredict, systemPrompt) - 16) * 3);
 
 /** Mirrors runtime.rs: compaction starts at 75% of the input budget. */
 export const COMPACT_AT = 0.75;
@@ -48,7 +54,7 @@ export function contextUsage(
   systemPrompt: string,
 ): ContextUsage {
   const systemTokens = systemPrompt ? estimateTokens(systemPrompt) : 0;
-  const inputBudget = Math.max(0, contextSize - numPredict - 256 - estimateTokens(systemPrompt));
+  const inputBudget = inputTokens(contextSize, numPredict, systemPrompt);
   const summaryTokens = session.summary?.trim() ? estimateTokens(summaryBlock(session.summary)) : 0;
   const cutIndex = session.summaryUntil ? session.messages.findIndex((m) => m.id === session.summaryUntil) : -1;
   const summarizedMessages = cutIndex + 1;

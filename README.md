@@ -1,4 +1,4 @@
-# Lim Harness
+# Open Harness
 
 AI harness desktop xây bằng Tauri v2, React, TypeScript và Rust. Odysseus được giữ nguyên trong `odysseus/` làm tài liệu tham khảo; implementation mới không sao chép mã từ dự án đó.
 
@@ -58,7 +58,7 @@ Mở Ollama tại `127.0.0.1:11434`, tải một model, rồi chạy `npm run ta
 - Cookbook, Bộ nhớ, Module và Cài đặt mở thành cửa sổ nổi trong app: kéo, đổi kích thước, thu gọn về dock và phóng to/khôi phục. Chat là vùng chính; chọn Hội thoại thu gọn các cửa sổ đang mở. Đóng cửa sổ không hủy công việc nền.
 - Logo hình học riêng dùng trong UI, favicon và icon Tauri; vector gốc tại `public/logo.svg` và `public/app-icon.svg`.
 - Ghi chú cục bộ và tùy chọn giao diện dùng localStorage; hội thoại native có SQLite làm nguồn chính.
-- Agent mode (nút **Agent** ở ô soạn tin): model dùng công cụ tra web, đọc trang, xem thư mục, và — khi bạn bấm **Cho phép** — đọc/ghi tệp, chạy lệnh terminal. Module vẫn là danh mục UI mẫu, chưa được chạy bởi lõi hội thoại.
+- Chọn **Chat** hoặc **Agent** ở ô soạn tin. **Tìm web** là tuỳ chọn riêng của hội thoại và dùng được ở cả hai chế độ. Module vẫn là danh mục UI mẫu.
 
 Đã kiểm tra với `qwen3.5:2b` qua Ollama trên Windows. Model nhỏ có thể trả lời sai hoặc bỏ qua chỉ dẫn; app luôn hiện các bước công cụ và cảnh báo khi câu trả lời chưa có nguồn web.
 
@@ -72,23 +72,20 @@ Chat có panel inference + system prompt bên phải, ẩn/mở từ thanh tiêu
 
 ## Agent mode và tìm web (SearXNG)
 
-Bật **Agent** ở ô soạn tin. Mỗi lượt Agent bắt đầu bằng xem ngày giờ trên máy; câu hỏi về "hiện tại / mới nhất / hôm nay…" được tìm web kèm năm hiện tại trước khi trả lời.
+| Chế độ | Quyền |
+|---|---|
+| **Chat** | Hội thoại và xem giờ cục bộ. |
+| **Chat + Tìm web** | Tra cứu, đọc trang công khai và hiện nguồn dưới câu trả lời. |
+| **Agent** | Mở URL có nguồn trong trình duyệt của app. Có thể đọc tệp trong thư mục đã chọn cho hội thoại. |
+| **Agent + Tìm web** | Thêm tra cứu web, đọc trang công khai và tìm trong trình duyệt của app. |
 
-| Công cụ | Việc làm | Cần bạn cho phép |
-|---|---|---|
-| `current_time` | Ngày giờ trên máy | Không |
-| `web_search` | Tìm web (SearXNG → DuckDuckGo → Bing) | Không |
-| `fetch_url` | Đọc nội dung trang http/https | Không |
-| `list_dir` | Liệt kê thư mục | Không |
-| `read_file` / `write_file` | Đọc / ghi tệp văn bản | **Có** |
-| `run_command` | Chạy lệnh PowerShell (tối đa 60 giây) | **Có** |
-| `browser_open` / `browser_search` | Mở trang (theo URL có trong kết quả, hoặc link số `[i]` trên trang) / tìm Google trong trình duyệt của app | Không |
-| `browser_read` / `browser_scroll` / `browser_back` / `browser_tabs` | Đọc trang, cuộn, quay lại, xem/chuyển/đóng tab | Không |
-| `browser_click` / `browser_type` | Bấm hoặc nhập vào phần tử số `[i]` trên trang | **Có** |
+Mở **Cài đặt → Thiết lập** để kiểm tra hoặc cài Ollama, SearXNG và model ra quyết định. Trên Windows có WinGet, Ollama có nút cài trong app. **Thư mục làm việc của Agent** nằm ngay bên dưới. Các phiên mới bắt đầu với Chat, Tìm web tắt và chưa có quyền tệp. Phiên Agent cũ giữ quyền tìm web cho đến khi bạn tắt.
+
+Agent cần xác nhận trước mỗi lần ghi hoặc xoá tệp, bấm link theo số, bấm nút hoặc nhập vào trang. Trình duyệt được kiểm tra lại sau khi bạn xác nhận. Terminal đã được gỡ khỏi công cụ Agent trong khi chờ cơ chế cô lập tiến trình.
 
 ### Model ra quyết định
 
-Mọi quyết định về yêu cầu (nối tiếp hay mới, mở trang / tra cứu / thao tác máy / trò chuyện, cần gì, trang web nào, loại nội dung, câu tìm kiếm, có cần thông tin hiện tại không) do một model nhỏ riêng đưa ra trong một lời gọi có ép dạng JSON (Ollama `format`); trong code không còn quy tắc hay danh sách từ để đoán ý. Mặc định là `granite4:3b` (IBM, Apache 2.0, ~2 GB), chạy trên CPU để luôn nằm cạnh model chat (trên GPU 6 GB, để cả hai trên GPU làm Ollama đổi model mỗi lượt, chậm thêm ~7 s); mỗi lượt tốn thêm ~3–4 s. Cài bằng nút **Cài** trong **Cài đặt → Agent: tra web và ra quyết định** (tải qua Ollama như Cookbook, có tiến độ), hoặc thủ công:
+Mọi quyết định về yêu cầu (nối tiếp hay mới, mở trang / tra cứu / thao tác máy / trò chuyện, cần gì, trang web nào, loại nội dung, câu tìm kiếm, có cần thông tin hiện tại không) do một model nhỏ riêng đưa ra trong một lời gọi có ép dạng JSON (Ollama `format`); trong code không còn quy tắc hay danh sách từ để đoán ý. Mặc định là `granite4:3b` (IBM, Apache 2.0, ~2 GB), chạy trên CPU để luôn nằm cạnh model chat (trên GPU 6 GB, để cả hai trên GPU làm Ollama đổi model mỗi lượt, chậm thêm ~7 s); mỗi lượt tốn thêm ~3–4 s. Cài bằng nút **Cài** trong **Cài đặt → Thiết lập** (tải qua Ollama như Cookbook, có tiến độ), hoặc thủ công:
 
 ```powershell
 ollama pull granite4:3b
@@ -100,9 +97,9 @@ Khi phiên đã có lượt trước, model quyết định làm hai bước: (1
 
 ### Trình duyệt trong app
 
-Nút hình quả địa cầu trên thanh trên cùng mở trình duyệt bên cạnh khung chat (tab, quay lại/tiến tới/tải lại, ô địa chỉ hoặc từ khóa). Mỗi tab là một WebView2 thật nằm trong cửa sổ app (`src-tauri/src/browser.rs`), nên trang hiển thị như Edge và đăng nhập được giữ trong hồ sơ của app. Khi Agent mở trang, khung trình duyệt tự hiện. Mỗi thao tác trả cho model nội dung chữ của trang và danh sách phần tử tương tác đánh số `[i]`, model dùng số đó để bấm/nhập. Model nhỏ hay tự đoán URL (ví dụ mã video YouTube) nên `browser_open` / `fetch_url` chỉ chạy với trang chủ của một site, hoặc URL có phần host+đường dẫn và các mã định danh trong query xuất hiện trong lời người dùng hay kết quả công cụ của lượt đó; URL tự đoán bị trả lỗi để model chép lại URL thật hoặc mở link theo số `[i]`. Trình duyệt tạm ẩn khi một cửa sổ (Cookbook, Bộ nhớ, Cài đặt…) đang mở, vì trang native luôn vẽ đè lên giao diện. Tối đa 8 tab.
+Nút hình quả địa cầu trên thanh trên cùng mở trình duyệt bên cạnh khung chat (tab, quay lại/tiến tới/tải lại, ô địa chỉ hoặc từ khóa). Mỗi tab là một WebView2 thật nằm trong cửa sổ app (`src-tauri/src/browser.rs`), nên trang hiển thị như Edge và đăng nhập được giữ trong hồ sơ của app. Khi Agent mở trang, khung trình duyệt tự hiện. Mỗi thao tác trả cho model nội dung chữ của trang và danh sách phần tử tương tác đánh số `[i]`, model dùng số đó để bấm/nhập. URL dùng với browser_open hoặc fetch_url phải đến từ lời người dùng hoặc kết quả công cụ. Mở link theo số cần xác nhận vì trang xử lý thao tác như một lần bấm. Trình duyệt tạm ẩn khi một cửa sổ (Cookbook, Bộ nhớ, Cài đặt…) đang mở, vì trang native luôn vẽ đè lên giao diện. Tối đa 8 tab.
 
-Khi người dùng nhờ mở một trang, lượt kết thúc ngay khi trang đó đã mở (trang thật, không phải trang tìm kiếm, đúng trang web nếu có) với câu "Đã mở **…**". Nếu hết lượt mà vẫn chưa mở được, hoặc model bịa link từ 2 lần, app tự tìm và mở kết quả tốt nhất, với mọi model.
+Khi người dùng nhờ mở một trang, lượt kết thúc ngay khi trang đó đã mở (trang thật, không phải trang tìm kiếm, đúng trang web nếu có) với câu "Đã mở **…**". Khi bật Tìm web, app có thể tìm kết quả để mở trang nếu model chưa thực hiện. Khi tắt, Agent cần URL do bạn đưa hoặc đã có trong kết quả công cụ.
 
 Chạy thử cả lượt Agent trong app thật (bản debug): đặt `LIM_AGENT_SMOKE` là tệp kết quả, `LIM_AGENT_SMOKE_PROMPTS="câu 1|câu 2"` (cùng một phiên) và tuỳ chọn `LIM_AGENT_MODEL`; app chạy từng câu với trình duyệt và model thật, từ chối mọi thao tác cần duyệt, rồi ghi các bước và câu trả lời vào tệp. Nên đặt thêm `LIM_HARNESS_TEST_DATA` để không ghi vào dữ liệu thật.
 
@@ -112,7 +109,7 @@ Kiểm tra nhanh không cần model (bản debug): đặt `LIM_BROWSER_SMOKE` l�
 
 DuckDuckGo/Bing hay chặn truy vấn tự động, nên Agent ưu tiên một SearXNG chạy trên máy (gộp kết quả Google, Brave…; miễn phí, không cần API key). Không cần Docker hay WSL. Cần Git và **Python 3.10+ cài từ python.org** (không dùng bản Microsoft Store vì nó chuyển hướng venv vào AppData).
 
-Cách nhanh: **Cài đặt → Agent: tra web và ra quyết định → SearXNG → Cài**. App kiểm tra Git/Python trước (thiếu thì báo cần cài gì), chạy đúng script bên dưới, hiện từng dòng tiến độ rồi tự bật SearXNG cùng vòng đời app. Khi bật Agent mà máy còn thiếu model quyết định hoặc SearXNG, app hiện gợi ý tới mục này. Cách thủ công:
+Cách nhanh: **Cài đặt → Thiết lập → SearXNG → Cài**. App kiểm tra Git/Python trước (thiếu thì báo cần cài gì), chạy đúng script bên dưới, hiện từng dòng tiến độ rồi tự bật SearXNG cùng vòng đời app. Cách thủ công:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-searxng.ps1
@@ -130,7 +127,7 @@ Chạy lại script để cập nhật SearXNG; file settings đã có được 
 
 - **Mở app → SearXNG tự bật** (nếu đã cài). Nếu cổng 8888 đã có SearXNG khác, app chỉ dùng, không quản lý.
 - **Đóng app → SearXNG tự tắt**, kể cả khi app bị dừng đột ngột: các tiến trình nằm trong Job Object của Windows và kết thúc cùng app.
-- Chưa cài SearXNG: Agent vẫn tìm qua DuckDuckGo/Bing; khi không có nguồn, câu trả lời có cảnh báo "Chưa lấy được nguồn web nào…".
+- Chưa cài SearXNG: Chat và Agent vẫn tìm qua DuckDuckGo/Bing; khi không có nguồn, câu trả lời có cảnh báo "Chưa lấy được nguồn web nào…".
 - Dùng SearXNG ở địa chỉ khác: đặt biến môi trường `LIM_SEARXNG_URL` (ví dụ `http://192.168.1.10:8080`) trước khi mở app; instance đó cần bật `formats: [html, json]`.
 
 ### Kiểm tra SearXNG có chạy

@@ -1,23 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
-import { defaultInference, native } from "./core";
+import { CONTEXT_SIZES, defaultInference, native } from "./core";
 import type { InferenceSettings } from "./core";
 
-const CONTEXT_SIZES = [4096, 8192, 16384, 32768, 65536, 131072];
 import "./inference.css";
 
 type Props = { sessionTitle: string; modelMax: number | null; open: boolean; settings: InferenceSettings; contextSize: number; ready: boolean; model: string; onClose: () => void; onDirty: (dirty: boolean) => void; onSave: (settings: InferenceSettings, contextSize: number) => Promise<void> };
+function modelParameters({ agentMode: _agent, webSearch: _web, agentWorkspace: _folder, ...parameters }: InferenceSettings) {
+  return parameters;
+}
+type ModelParameters = ReturnType<typeof modelParameters>;
+
 export function InferencePanel({ sessionTitle, modelMax, open, settings, contextSize, ready, model, onClose, onDirty, onSave }: Props) {
-  const [draft, setDraft] = useState(settings);
+  const savedParameters = JSON.stringify(modelParameters(settings));
+  const [draft, setDraft] = useState(() => modelParameters(settings));
   const [draftContext, setDraftContext] = useState(contextSize);
   const previousContext = useRef(contextSize);
   const pendingApplyContext = useRef<number | null>(null);
   const [contextNotice, setContextNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { setDraft(settings); }, [settings]);
+  useEffect(() => { setDraft(JSON.parse(savedParameters) as ModelParameters); }, [savedParameters]);
   const invalidNumbers = [draft.temperature, draft.topP, draft.topK, draft.repeatPenalty, draft.numPredict].some((value) => !Number.isFinite(value));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settings) || draftContext !== contextSize;
+  const dirty = JSON.stringify(draft) !== savedParameters || draftContext !== contextSize;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => {
     const previous = previousContext.current;
@@ -38,7 +43,7 @@ export function InferencePanel({ sessionTitle, modelMax, open, settings, context
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setSaving(true);
     pendingApplyContext.current = draftContext;
-    try { await onSave(draft, draftContext); setContextNotice(""); } catch (reason) { pendingApplyContext.current = null; setError(String(reason)); }
+    try { await onSave({ ...settings, ...draft }, draftContext); setContextNotice(""); } catch (reason) { pendingApplyContext.current = null; setError(String(reason)); }
     finally { setSaving(false); }
   }
   return <aside hidden={!open} className="inference-panel" aria-labelledby="inference-heading">
@@ -56,7 +61,7 @@ export function InferencePanel({ sessionTitle, modelMax, open, settings, context
         {promptBytes > 12000 && <p className="inference-error" role="alert">System prompt tối đa 12 000 byte UTF-8.</p>}
         {budget < 64 && <p className="inference-error" role="alert">Context chưa đủ cho prompt và output. Tăng context hoặc rút gọn cấu hình.</p>}
       </fieldset>
-        <footer className="inference-footer"><button type="button" className="secondary-button" disabled={!ready || saving} onClick={() => { setDraft({ ...defaultInference }); setDraftContext(4096); }}><RotateCcw size={14} /> Mặc định</button><button className="primary-button" disabled={!ready || saving || !dirty || invalidNumbers || promptBytes > 12000 || budget < 64}>{saving ? "Đang lưu…" : "Áp dụng"}</button><span role="status">{dirty ? "Có thay đổi chưa áp dụng" : !native ? "Bản xem trước · đã lưu trên trình duyệt" : "Đã lưu · áp dụng từ lượt tiếp theo"}</span><span>Mọi thông số ở đây lưu riêng cho phiên đang mở; phiên mới bắt đầu từ mặc định.</span>{contextNotice && <span className="inference-context-notice">{contextNotice}</span>}{error && <span role="alert">{error}</span>}</footer>
+        <footer className="inference-footer"><button type="button" className="secondary-button" disabled={!ready || saving} onClick={() => { setDraft(modelParameters(defaultInference)); setDraftContext(4096); }}><RotateCcw size={14} /> Mặc định</button><button className="primary-button" disabled={!ready || saving || !dirty || invalidNumbers || promptBytes > 12000 || budget < 64}>{saving ? "Đang lưu…" : "Áp dụng"}</button><span role="status">{dirty ? "Có thay đổi chưa áp dụng" : !native ? "Bản xem trước · đã lưu trên trình duyệt" : "Đã lưu · áp dụng từ lượt tiếp theo"}</span><span>Mọi thông số ở đây lưu riêng cho phiên đang mở; phiên mới bắt đầu từ mặc định.</span>{contextNotice && <span className="inference-context-notice">{contextNotice}</span>}{error && <span role="alert">{error}</span>}</footer>
     </form>
   </aside>;
 }

@@ -13,7 +13,8 @@
     "test:state": "node scripts/check-state.mjs",
     "test:colors": "node scripts/check-colors.mjs",
     "test:context": "node scripts/check-context.mjs",
-    "test:thinking": "node scripts/check-thinking.mjs"
+    "test:thinking": "node scripts/check-thinking.mjs",
+    "test:model-fit": "node scripts/check-model-fit.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

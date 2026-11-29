@@ -7,7 +7,7 @@
 .cookbook-tabs > button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .cookbook-tabs > button:hover { background: var(--hover); }
 .cookbook-tabs button > span { padding: 1px 5px; border-radius: 4px; background: var(--hover); font-size: 10px; }
-.cookbook-panel { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.cookbook-panel { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: inline-size; }
 .cookbook-callout { padding: 9px 14px; border-bottom: 1px solid var(--border); color: var(--muted); background: var(--background); overflow-wrap: anywhere; margin: 0; }
 .cookbook-error { color: var(--text); border-left: 3px solid var(--accent); }
 .cookbook h2 { font-size: 14px; font-weight: 600; margin: 0; line-height: 1.5; }
@@ -38,13 +38,38 @@
 .catalog-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; color: var(--muted); font-size: 10px; }
 .catalog-toolbar label { display: flex; gap: 5px; align-items: center; }
 .catalog-toolbar > button { margin-left: auto; }
-.cookbook select { min-height: 28px; border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; background: var(--background); color: var(--text); }
+.cookbook select { --select-height: 30px; --select-font: 12px; }
 .cookbook-context { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
 .cookbook-table-count { margin-left: auto; color: var(--muted); font-size: 11px; }
 .cookbook-hardware-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 0 9px; color: var(--muted); font-size: 11px; }
 .cookbook-hardware-chips > span { display: flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 5px; background: var(--hover); max-width: 100%; overflow-wrap: anywhere; }
 .cookbook-table-wrap { overflow-x: auto; border-top: 1px solid var(--border); }
 .cookbook-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 11px; }
+.cookbook-table-summary .cookbook-technical { display: none; }
+.cookbook-discovery { display: grid; gap: 6px; }
+.catalog-model { border: 1px solid var(--border); border-radius: 9px; background: var(--background); }
+.catalog-model.is-expanded { border-color: var(--accent-border); }
+.catalog-model-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; text-align: left; border-radius: 8px; }
+.catalog-model-header:hover { background: var(--hover); }
+.catalog-model-header[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.catalog-model-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+.catalog-model-identity, .catalog-variant-identity, .catalog-variant-stat { display: grid; gap: 3px; min-width: 0; }
+.catalog-model-identity strong { font-size: 14px; overflow-wrap: anywhere; }
+.catalog-model-identity small, .catalog-variants small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.catalog-model-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.catalog-variants { padding: 12px; border-top: 1px solid var(--border); background: var(--sidebar); border-radius: 0 0 8px 8px; }
+.catalog-variants h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.catalog-variants > p { margin: 6px 0 10px; color: var(--muted); }
+.catalog-variants ul { list-style: none; margin: 0; padding: 0; }
+.catalog-variants li { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(85px, 1fr)) auto; align-items: center; gap: 8px 14px; padding: 10px 0; border-top: 1px solid var(--border); }
+.catalog-variant-identity a { display: inline-flex; align-items: center; gap: 4px; width: fit-content; font-size: 11px; color: var(--accent); }
+.catalog-variants .catalog-variant-reason { grid-column: 1 / -1; margin: 0; color: var(--muted); line-height: 1.4; }
+@container (max-width: 680px) {
+  .catalog-model-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .catalog-model-summary { grid-column: 2; grid-row: 2; }
+  .catalog-model-header > svg { grid-column: 3; grid-row: 1; }
+  .catalog-variants li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .cookbook-table th { font-weight: 600; color: var(--muted); font-size: 10px; letter-spacing: .035em; text-align: left; height: 32px; padding: 0 7px; border-bottom: 1px solid var(--border); }
 .cookbook-table th button { display: flex; gap: 3px; align-items: center; min-height: 28px; color: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .cookbook-table th[aria-sort="ascending"], .cookbook-table th[aria-sort="descending"] { color: var(--accent); }
@@ -55,7 +80,7 @@
 .cookbook-model-name > span:first-of-type { max-width: 250px; overflow: hidden; text-overflow: ellipsis; }
 .cookbook-installed-dot { width: 5px; height: 5px; background: var(--accent); border-radius: 50%; flex-shrink: 0; }
 .cookbook-fit { color: var(--muted); font-size: 10px; font-weight: 600; }
-.cookbook-fit.recommended { color: var(--accent); }
+.cookbook-fit.recommended { color: var(--success); }
 .cookbook-fit.caution { color: var(--ochre); }
 .cookbook-fit.limited { color: var(--violet); }
 .cookbook-row-actions { text-align: right; }
@@ -76,6 +101,7 @@
 .setup-progress progress { display: block; width: 100%; height: 5px; margin: 8px 0 4px; accent-color: var(--accent); }
 .setup-progress small { display: block; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .cookbook-config-section { padding: 16px; }
+.floating-window:not(.is-maximized):has(#cookbook-tab-dependencies[aria-selected="true"]) { max-height: 340px; }
 .cookbook-dependency-row { display: flex; align-items: center; gap: 10px; padding: 14px 0 8px; }
 .cookbook-dependency-row > svg { color: var(--muted); }
 .cookbook-dependency-row > span { margin-left: auto; color: var(--muted); }
@@ -102,3 +128,18 @@
 .cookbook-delete-confirm { padding: 12px; border-top: 1px solid var(--border); }
 .cookbook-delete-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .cookbook-delete-confirm button + button { margin-left: 8px; }
+
+.airllm-lab { display: grid; gap: 12px; }
+.airllm-lab p { margin: 0; }
+.airllm-models { min-width: 0; display: grid; gap: 5px; margin: 0; padding: 4px 10px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.airllm-models legend { padding-inline: 4px; }
+.airllm-models label { display: flex; gap: 8px; align-items: center; padding: 7px; }
+.airllm-models label:has(:checked) { background: var(--accent-soft); border-radius: 6px; }
+.airllm-models small { display: block; margin-top: 3px; color: var(--muted); }
+.airllm-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.airllm-prompt { display: grid; gap: 5px; }
+.airllm-prompt textarea, .airllm-answer { margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.airllm-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.airllm-metrics { display: flex; gap: 12px 20px; flex-wrap: wrap; margin: 0; }
+.airllm-metrics dt { color: var(--muted); }
+.airllm-metrics dd { margin: 4px 0 0; font-family: var(--font-mono); }

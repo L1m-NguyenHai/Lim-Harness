@@ -12,7 +12,7 @@ function contrast(a, b) { const x = luminance(a), y = luminance(b); return (Math
 for (const block of css.matchAll(/:root[^{}]*\{([^}]+)\}/g)) {
   const colors = Object.fromEntries([...block[1].matchAll(/--([\w-]+):\s*(#[\da-f]+);/gi)].map(m => [m[1], m[2]]));
   const pairs = ['background', 'surface', 'sidebar', 'accent-soft', 'hover', 'avatar'].flatMap(bg => ['text', 'muted'].map(fg => [fg, bg]));
-  pairs.push(['on-accent', 'accent']);
+  pairs.push(['on-accent', 'accent'], ['on-accent', 'accent-hover'], ['accent', 'sidebar'], ['ochre', 'ochre-soft'], ['on-ochre', 'ochre'], ['success', 'background']);
   for (const [foreground, background] of pairs) assert.ok(contrast(colors[foreground], colors[background]) >= 4.5, `${foreground}/${background} must meet 4.5:1`);
   console.log(`Theme contrast passed; minimum ${Math.min(...pairs.map(([fg, bg]) => contrast(colors[fg], colors[bg]))).toFixed(2)}:1`);
 }

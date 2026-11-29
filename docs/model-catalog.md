@@ -17,6 +17,8 @@ Snapshot được tạo bằng `npm run catalog:refresh` (script `scripts/refres
 
 ## Các cột đánh giá
 
+Trong tab **Tải model**, mở một model để xem các bản quant cùng phiên bản. Lim lấy các tag Ollama và tệp GGUF tương thích từ nguồn công khai khi mở mục. Mỗi bản có dung lượng tải, bộ nhớ ước tính và điểm riêng theo context đang chọn. Các tag Ollama trùng digest được gộp và ưu tiên tag đã tải.
+
 - **FIT / EST. GiB:** ước lượng bộ nhớ theo weights thực, overhead, KV giả định và context đang chọn. Auto ưu tiên GPU vừa máy, sau đó xem khả năng RAM/offload; RAM/GPU chỉ đánh giá pool được chọn. Không cộng hai pool thành một.
 - **PARAMS / QUANT:** config registry hoặc metadata model đã cài. Đây là tổng params được nguồn báo, không phải active params của MoE.
 - **CTX:** context đang chọn/đang nạp; mức tối đa công bố xem trong chi tiết. Public K được quy đổi 1.024 token; metadata này không có nghĩa máy chạy nổi toàn bộ context tối đa.
@@ -26,6 +28,8 @@ Snapshot được tạo bằng `npm run catalog:refresh` (script `scripts/refres
 ## Công thức bộ nhớ và giới hạn
 
 Weights × 1,10 + 0,75 GiB runtime + KV ước lượng. KV chat ở 4K được giả định `clamp(0,15 × params tỷ, 0,25, 8) GiB`, tăng theo context; thiếu params dùng 2 GiB/4K. Embedding dùng allowance 0,25 GiB/4K cho activation/batch, không gọi đó là KV decoder chính xác. Chừa ít nhất 1 GiB/20% VRAM trống hoặc 2 GiB/20% RAM trống.
+
+Khi ước lượng model vừa VRAM, nhãn **Phù hợp** dựa trên ngân sách GPU và RAM hệ thống trống trên 2 GiB. Ngân sách RAM dành cho chạy bằng RAM được tính riêng. Nếu RAM trống thấp, thiếu số đo RAM hoặc thiếu metadata, app ghi **Cân nhắc** kèm lý do.
 
 Đây là heuristic bảo thủ, chưa suy từ số layer/head, GQA, loại KV hoặc cấu trúc MoE/hybrid, nên có thể dư hoặc thiếu so với runtime thật. Fit có lý do và giả định trong chi tiết; không phải lời bảo đảm nạp thành công. Giới hạn scan và ngày cache luôn được hiển thị. Context còn chứa lịch sử và trích đoạn Obsidian; không nạp cả vault.
 

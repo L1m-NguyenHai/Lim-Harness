@@ -1,4 +1,5 @@
 mod agent;
+mod airllm;
 mod browser;
 mod catalog;
 mod cookbook;
@@ -54,6 +55,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            airllm::airllm_status,
+            airllm::airllm_task,
+            airllm::airllm_stop,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,
@@ -74,7 +78,9 @@ pub fn run() {
             memory_runtime::retry_memory_job,
             runtime::list_models,
             runtime::agent_setup_status,
+            runtime::install_ollama,
             searxng::install_searxng,
+            searxng::start_searxng,
             runtime::start_turn,
             runtime::continue_turn,
             runtime::resolve_approval,
@@ -87,6 +93,7 @@ pub fn run() {
             cookbook::unload_model,
             cookbook::delete_model,
             catalog::get_model_catalog,
+            catalog::get_model_variants,
             catalog::search_model_catalog,
             browser::browser_state,
             browser::browser_set_bounds,
@@ -100,6 +107,7 @@ pub fn run() {
         .expect("failed to build Lim Harness")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
+                airllm::airllm_stop();
                 searxng::stop();
             }
         });

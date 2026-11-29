@@ -14,6 +14,13 @@ Native chỉ cho một thao tác setup và chặn setup/unload khi chat đang ch
 
 Nguồn tệp: `src/Cookbook.tsx`, `src/cookbook-api.ts`, `src/cookbook.css`, `src/model-catalog.ts`, `src-tauri/src/cookbook.rs`. Hardware dùng CIM Windows và NVIDIA `nvidia-smi` với giới hạn thời gian; thiếu dữ liệu được giữ là chưa xác định. Thư mục model lấy theo `OLLAMA_MODELS` của app hoặc mặc định người dùng; service dùng cấu hình khác có thể lưu nơi khác. Dung lượng trống hiển thị là thông tin tham khảo, lỗi ổ đĩa thực tế do Ollama xác nhận khi tải.
 
+## AirLLM thử nghiệm
+
+1. Trên Windows x64 có GPU NVIDIA, mở **Cài đặt → Thiết lập → AirLLM**. Cài Python 3.11 x64 với Python Launcher nếu máy chưa có, sau đó chọn **Cài** để tạo môi trường riêng và thử phép tính CUDA.
+2. Mở **Cookbook → AirLLM**. Chọn Qwen2.5 0.5B để kiểm tra luồng trước. Xem dung lượng trống rồi chọn **Tải và chuẩn bị**. App giữ checkpoint SafeTensors và các lớp đã tách trong %APPDATA%/dev.lim.harness/airllm.
+3. Chọn **Chạy thử** để xem chữ và số đo. Thời gian tới chữ đầu tiên tính từ lúc worker Python bắt đầu. Tốc độ token chỉ tính trong giai đoạn sinh. VRAM đỉnh là số byte PyTorch đặt trước. Mỗi lượt chạy tối đa 64 token đầu ra.
+4. **Dừng** kết thúc tiến trình thử nghiệm và giữ các tệp đã tải. Qwen2.5 7B là lựa chọn riêng với khoảng 15,2 GB checkpoint và dung lượng bổ sung để tách lớp. Hội thoại chính chạy qua Ollama.
+
 ## Catalog và đánh giá
 
 Catalog hiện có snapshot 67 tag từ 20 family, cùng cập nhật online và cache. [Nguồn metadata, công thức đánh giá và giới hạn](model-catalog.md).

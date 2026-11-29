@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { contextUsage, estimateTokens } from '../src/context-usage.ts';
+import { contextUsage, estimateTokens, maxMessageBytes } from '../src/context-usage.ts';
 
 const msg = (role, text, extra = {}) => ({ id: Math.random().toString(36).slice(2), role, text, status: 'completed', ...extra });
 const system = 'Bạn là Lim.';
@@ -7,6 +7,9 @@ const system = 'Bạn là Lim.';
 const empty = contextUsage({ messages: [] }, '', 4096, 2048, system);
 assert.equal(empty.inputBudget, 4096 - 2048 - 256 - estimateTokens(system));
 assert.equal(empty.nextPromptTokens, estimateTokens(system));
+assert.equal(maxMessageBytes(4096, 2048, system), 5301);
+assert.equal(maxMessageBytes(16384, 2048, system), 8000);
+assert.equal(maxMessageBytes(4096, 4096, system), 0);
 
 // Answered turns count; a question left unanswered (stopped while thinking) does not.
 const orphan = contextUsage({ messages: [msg('user', 'viết về con bò'), msg('assistant', '', { status: 'truncated' })] }, 'chào', 4096, 2048, system);

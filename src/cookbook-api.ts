@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Hardware, CatalogSnapshot } from "./model-catalog";
+import type { Hardware, CatalogModel, CatalogSnapshot } from "./model-catalog";
 
 export type InstalledModel = { name: string; sizeBytes: number; parameterSize?: string; quantizationLevel?: string; modifiedAt?: string };
 export type RunningModel = { name: string; sizeBytes: number; sizeVramBytes: number; contextLength?: number; expiresAt?: string };
@@ -19,6 +19,7 @@ export type SetupEvent = {
 export const cookbook = {
   snapshot: () => invoke<CookbookSnapshot>("cookbook_snapshot"),
   catalog: (refresh = false) => invoke<CatalogSnapshot>("get_model_catalog", { refresh }),
+  variants: (model: string) => invoke<CatalogModel[]>("get_model_variants", { model }),
   search: (query: string, provider: "all" | "ollama" | "huggingface") => invoke<CatalogSnapshot>("search_model_catalog", { query, provider }),
   setup: (model: string, contextSize: number, receive: (event: SetupEvent) => void) => {
     const onEvent = new Channel<SetupEvent>();

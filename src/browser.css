@@ -1,4 +1,10 @@
-.browser-panel { flex: 1 1 50%; min-width: 300px; max-width: 900px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
+.browser-panel { flex: 0 1 50%; min-width: min(260px, 42%); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+.browser-divider { flex: 0 0 12px; position: relative; cursor: col-resize; touch-action: none; user-select: none; background: var(--sidebar); }
+.browser-divider::before { content: ""; position: absolute; inset: 0 5px; background: var(--border); }
+.browser-divider::after { content: ""; position: absolute; top: 50%; left: 4px; width: 4px; height: 34px; transform: translateY(-50%); border-radius: 3px; background: var(--muted); }
+.browser-divider:hover::after, .browser-divider:focus-visible::after, .browser-divider.is-dragging::after { background: var(--accent); }
+.browser-divider:focus-visible { outline-offset: -2px; }
+.chat-layout:has(.browser-divider.is-dragging) { cursor: col-resize; user-select: none; }
 .browser-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .browser-tab { display: flex; align-items: center; max-width: 180px; min-width: 0; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--muted); }
 .browser-tab.active { background: var(--background); border-color: var(--border); color: var(--text); margin-bottom: -1px; }
@@ -15,4 +21,4 @@
 .browser-viewport p { max-width: 280px; margin: 0; padding: 16px; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .spin { animation: browser-spin 1s linear infinite; }
 @keyframes browser-spin { to { transform: rotate(360deg); } }
-.chat-layout:has(.browser-panel) > .chat-column { min-width: 340px; }
+.chat-layout:has(.browser-panel) > .chat-column { min-width: min(340px, 50%); }

@@ -47,7 +47,6 @@ a {
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-select:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--focus);
 }
@@ -59,6 +58,89 @@ textarea {
     background-color 0.15s,
     border-color 0.15s;
 }
+select {
+  appearance: none;
+  min-width: 0;
+  min-height: var(--select-height, 34px);
+  padding: 4px 28px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='m4 6 4 4 4-4' stroke='%23717887' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 13px;
+  color: var(--text);
+  font-size: var(--select-font, 13px);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+select:hover:not(:disabled) {
+  background-color: var(--hover);
+  border-color: var(--composer-border);
+}
+select:focus-visible {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
+}
+select:disabled {
+  color: var(--muted);
+  background-color: var(--hover);
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select; }
+  select { align-items: center; background-image: none; padding-inline-end: 9px; gap: 8px; }
+  select::picker-icon {
+    content: "";
+    flex: 0 0 auto;
+    align-self: center;
+    width: 6px;
+    height: 6px;
+    margin-inline: auto 2px;
+    color: var(--muted);
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  select:open { background-color: var(--hover); border-color: var(--composer-border); }
+  select:open::picker-icon { transform: translateY(1px) rotate(225deg); }
+  select::picker(select) {
+    margin-block: 4px;
+    min-inline-size: max(8rem, anchor-size(width));
+    max-inline-size: min(28rem, calc(100vw - 24px));
+    max-block-size: min(20rem, 55vh);
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 8px 22px #11182724;
+  }
+  select option {
+    min-height: 32px;
+    padding: 6px 9px;
+    gap: 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  select option:hover, select option:focus-visible { background: var(--hover); }
+  select option:checked { color: var(--accent); background: var(--accent-soft); }
+  select option::checkmark { order: 1; margin-inline-start: auto; }
+}
+
+@media (forced-colors: active) {
+  select { appearance: auto; background-image: none; }
+  @supports (appearance: base-select) {
+    select::picker(select) { appearance: auto; }
+  }
+  select:focus-visible { outline-color: Highlight; }
+}
+
 a {
   color: var(--accent);
 }
@@ -368,28 +450,6 @@ kbd {
   background: var(--surface);
   border: 1px solid var(--border);
   border-bottom-left-radius: 4px;
-}
-.message-thinking {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: var(--muted);
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
-  background: var(--background);
-  max-width: 100%;
-}
-.message-thinking > summary {
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 12px;
-}
-.message-thinking p {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .message-metrics {
   display: block;
@@ -823,8 +883,8 @@ kbd {
   font-size: 13px;
   font-weight: 500;
 }
+.field-row select { width: 100%; --select-height: 38px; }
 .field-row input,
-.field-row select,
 .note-dialog input,
 .note-dialog textarea {
   width: 100%;
@@ -1202,6 +1262,9 @@ dialog::backdrop {
 @media (max-width: 650px) { .memory-layout { grid-template-columns: 1fr; } .memory-records { max-height: 250px; } }
 
 /* Agent setup (Settings → Agent): one row per component, with state and an install button. */
+.setup-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.setup-heading h2 { margin: 0; }
+.setup-detail a { color: var(--link, var(--text)); text-underline-offset: 2px; }
 .setup-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
 .setup-row > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .setup-row strong { font-size: 13px; font-weight: 500; }

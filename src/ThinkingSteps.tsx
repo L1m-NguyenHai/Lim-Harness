@@ -1,18 +1,19 @@
+import { Brain, ChevronDown } from "lucide-react";
 import type { ThinkingStep } from "./thinking-steps";
 
-/** Reasoning shown as a numbered timeline; each step expands to its details. */
+/** Thinking steps share the compact activity timeline. */
 export function ThinkingSteps({ steps, live }: { steps: ThinkingStep[]; live: boolean }) {
-  return <ol className={`thinking-steps ${live ? "live" : ""}`}>
+  return <ol className="thinking-steps" aria-label="Các bước suy nghĩ">
     {steps.map((step, index) => {
       const current = live && index === steps.length - 1;
-      return <li key={index} className={current ? "current" : ""}>
-        <span className="thinking-marker" aria-hidden="true">{index + 1}</span>
+      const label = <><Brain size={14} aria-hidden="true" /><span className="activity-step-title">{step.title}</span></>;
+      return <li key={index} aria-current={current ? "step" : undefined}>
         {step.body.length
-          ? <details open={current}>
-              <summary>{step.title}</summary>
+          ? <details>
+              <summary className="activity-step-row">{label}<ChevronDown className="activity-caret" size={12} aria-hidden="true" /></summary>
               <div className="thinking-body">{step.body.map((line, i) => <p key={i} className={line.startsWith("• ") ? "bullet" : ""}>{line.startsWith("• ") ? line.slice(2) : line}</p>)}</div>
             </details>
-          : <div className="thinking-title">{step.title}</div>}
+          : <div className="activity-step-row">{label}</div>}
       </li>;
     })}
   </ol>;

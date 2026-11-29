@@ -1,18 +1,20 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { AgentSetup, agentSetupMissing } from "./AgentSetup";
+import { AgentSetup } from "./AgentSetup";
+import { useAirllm } from "./Airllm";
 import Logo from "./Logo";
+import { ModelAvatar } from "./ModelAvatar";
 import Cookbook from "./Cookbook";
+import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
-import { core, native, defaultInference } from "./core";
+import { CONTEXT_SIZES, core, native, defaultInference, browser } from "./core";
 import type { InferenceSettings, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
-import { ThinkingSteps } from "./ThinkingSteps";
-import { AgentSteps } from "./AgentSteps";
+import { MessageActivity, WebSources } from "./AgentSteps";
 import { BrowserPanel } from "./BrowserPanel";
 import { thinkingSteps } from "./thinking-steps";
-import { contextUsage } from "./context-usage";
+import { contextUsage, maxMessageBytes, utf8Bytes } from "./context-usage";
 import type { VaultHit, MemoryRecord, MemorySettings, MemorySnapshot } from "./core";
 import {
   ArrowUp,
@@ -39,8 +41,8 @@ import {
   Square,
   Trash2,
   Play,
-  Bot,
   Globe,
+  MoreHorizontal,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { moduleCatalog, newSession, readState, STORAGE_KEY } from "./state";
@@ -59,6 +61,13 @@ const moduleIcons: Record<string, LucideIcon> = {
   audio: AudioLines,
 };
 type ToolPage = Exclude<Page, "chat">;
+type Attachment = { name: string; text: string };
+type ComposerDraft = { text: string; attachment: Attachment | null };
+const emptyComposer: ComposerDraft = { text: "", attachment: null };
+const inferencePanelPreference = "lim-inference-open-v2";
+function messageText(draft: string, attachment: Attachment | null) {
+  return [draft.trim(), attachment ? `Tệp: ${attachment.name}\n${attachment.text}` : ""].filter(Boolean).join("\n\n").trim();
+}
 const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: "Bộ nhớ", modules: "Module", settings: "Cài đặt" };
 const formatDate = (value: string) =>
   !Number.isFinite(new Date(value).getTime()) ? "Ngày không hợp lệ" : new Intl.DateTimeFormat("vi-VN", {
@@ -132,26 +141,27 @@ export default function App() {
   const [page, setFocusedPage] = useState<Page>("chat");
   const [windows, setWindows] = useState<Record<ToolPage, WindowMode>>({ cookbook: "closed", memory: "closed", modules: "closed", settings: "closed" });
   const [windowOrder, setWindowOrder] = useState<ToolPage[]>(["memory", "modules", "settings", "cookbook"]);
+  const [cookbookTab, setCookbookTab] = useState<CookbookTab>("download");
+  const airllm = useAirllm(windows.settings === "open" || (windows.cookbook === "open" && cookbookTab === "airllm"));
   const [collapsed, setCollapsed] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({});
   const [notice, setNotice] = useState("");
   const [storageError, setStorageError] = useState(loaded.error);
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<Note | null>(null);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
-  const [attachment, setAttachment] = useState<{
-    name: string;
-    text: string;
-  } | null>(null);
   const [ready, setReady] = useState(!native);
   const [models, setModels] = useState<string[]>([]);
+  const [ollamaAvailable, setOllamaAvailable] = useState<boolean | null>(null);
   const [modelError, setModelError] = useState("");
   const [runtimeError, setRuntimeError] = useState("");
   const [running, setRunning] = useState<Record<string, string>>({});
   const [pendingDelete, setPendingDelete] = useState("");
   const [streamMeta, setStreamMeta] = useState<Record<string, { startedAt: number; chars: number; usage?: RunUsage; compacting?: boolean }>>({});
   const runLock = useRef(new Set<string>());
+  const sessionChange = useRef(false);
+  const attachmentRequest = useRef(0);
   const [vaultPath, setVaultPath] = useState("");
   const [vaultDraft, setVaultDraft] = useState("");
   const [memoryQuery, setMemoryQuery] = useState("");
@@ -160,9 +170,9 @@ export default function App() {
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [contextSize, setContextSize] = useState(() => {
     if (native) return 4096;
-    try { const size = JSON.parse(localStorage.getItem("lim-inference-preview") || "{}").contextSize; return [4096,8192,16384].includes(size) ? size : 4096; } catch { return 4096; }
+    try { const size = JSON.parse(localStorage.getItem("lim-inference-preview") || "{}").contextSize; return CONTEXT_SIZES.includes(size) ? size : 4096; } catch { return 4096; }
   });
-  const [inferenceOpen, setInferenceOpen] = useState(() => { try { return localStorage.getItem("lim-inference-open") !== "false"; } catch { return true; } });
+  const [inferenceOpen, setInferenceOpen] = useState(() => { try { return localStorage.getItem(inferencePanelPreference) === "true"; } catch { return false; } });
   const [browserOpen, setBrowserOpen] = useState(() => { try { return localStorage.getItem("lim-browser-open") === "true"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("lim-browser-open", String(browserOpen)); } catch { /* preference only */ } }, [browserOpen]);
   // Chat, browser and run settings don't all fit on a narrow window: show one side panel.
@@ -172,7 +182,7 @@ export default function App() {
   const [inferenceDirty, setInferenceDirty] = useState(false);
   const [inferenceSettings, setInferenceSettings] = useState<InferenceSettings>(() => {
     if (native) return defaultInference;
-    try { const { contextSize: _context, ...saved } = JSON.parse(localStorage.getItem("lim-inference-preview") || "{}"); return { ...defaultInference, ...saved }; }
+    try { const { contextSize: _context, ...saved } = JSON.parse(localStorage.getItem("lim-inference-preview") || "{}"); return { ...defaultInference, ...saved, webSearch: saved.webSearch ?? (saved.agentMode === true) }; }
     catch { return defaultInference; }
   });
   const searchDialog = useRef<HTMLDialogElement>(null);
@@ -180,23 +190,44 @@ export default function App() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const messageEnd = useRef<HTMLDivElement>(null);
   const session = state.sessions.find((s) => s.id === state.active)!;
+  const { text: draft, attachment } = drafts[session.id] ?? emptyComposer;
+  function updateDraft(id: string, changes: Partial<ComposerDraft>) {
+    setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? emptyComposer), ...changes } }));
+  }
+  function clearDraft(id: string) {
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
   const selectedModules = state.preferences.modules.length;
   // Run settings of the open session; everything in the panel follows the selected session.
   // Merged over full values so configs saved by older versions (only some fields) stay complete.
   // Configs from the build with separate thinking/answer limits fold thinkPredict into numPredict
   // (as the backend does) and drop it, so it is never sent back and counted twice.
   const { thinkPredict: legacyThink = 0, ...savedConfig } = (session.config ?? {}) as Partial<SessionConfig> & { thinkPredict?: number };
-  const effective: SessionConfig = { ...inferenceSettings, contextSize, ...savedConfig };
+  const effective: SessionConfig = { ...inferenceSettings, contextSize, ...savedConfig,
+    webSearch: savedConfig.webSearch ?? savedConfig.agentMode ?? inferenceSettings.webSearch };
   if (legacyThink > 0) effective.numPredict = Math.min(8192, effective.numPredict + legacyThink);
+  const messageLimit = maxMessageBytes(effective.contextSize, effective.numPredict, effective.systemPrompt);
+  const payload = messageText(draft, attachment);
+  const payloadBytes = utf8Bytes(payload);
+  const messageLimitLabel = messageLimit.toLocaleString("vi-VN");
+  const payloadTooLarge = payloadBytes > messageLimit;
   const effectiveKey = JSON.stringify(effective);
   // Keyed by value so a refreshed snapshot with identical settings does not reset the panel draft.
   const panelSettings = useMemo<InferenceSettings>(() => { const { contextSize: _context, ...settings } = JSON.parse(effectiveKey) as SessionConfig; return settings; }, [effectiveKey]);
   function applySessionConfig(id: string, config: SessionConfig) {
     setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id === id ? { ...s, config } : s) }));
   }
-  const activeSession = useRef(state.active);
-  activeSession.current = state.active;
+  const toolSavePending = useRef(false);
+  const [savingTools, setSavingTools] = useState(false);
   const busy = !!running[session.id];
+  const composerTools = <>
+    <button type="button" className="module-button" onClick={() => setPage("modules")}
+      aria-label={`Cấu hình module: ${selectedModules} đã chọn`}><Layers3 size={15} /><span>{selectedModules} module</span></button>
+  </>;
   function focusWindow(id: ToolPage) {
     setFocusedPage(id);
     setWindowOrder((current) => current.at(-1) === id ? current : [...current.filter((item) => item !== id), id]);
@@ -209,6 +240,17 @@ export default function App() {
     }
     setWindows((current) => ({ ...current, [id]: "open" }));
     focusWindow(id);
+  }
+  function openCookbook(tab: CookbookTab) {
+    setCookbookTab(tab);
+    setPage("cookbook");
+  }
+  const setupAction = ollamaAvailable !== true ? "Thiết lập Ollama" : models.length ? "Chọn model" : "Tải model";
+  const needsModel = !state.preferences.model || (ollamaAvailable === true && !models.includes(state.preferences.model));
+  function setupChat() {
+    if (ollamaAvailable !== true) setPage("settings");
+    else if (!models.length) openCookbook("download");
+    else setPage("settings");
   }
   function windowProps(id: ToolPage) {
     return { id, title: toolTitles[id], mode: windows[id], zIndex: 100 + windowOrder.indexOf(id),
@@ -251,13 +293,18 @@ export default function App() {
     try {
       const names = await core.models();
       setModels(names);
-      if (!names.length) setModelError("Ollama chưa có model. Chạy ollama pull <tên-model>, rồi tải lại danh sách.");
-    } catch (error) { setModelError(String(error)); }
+      setOllamaAvailable(true);
+      if (!names.length) setModelError("Ollama chưa có model. Mở Cookbook để tải model.");
+    } catch (error) {
+      setOllamaAvailable(false);
+      setModelError(String(error));
+    }
   }
   async function chooseModel(model: string) {
     try {
       await core.setModel(model);
       setState((c) => ({ ...c, preferences: { ...c.preferences, provider: "ollama", model } }));
+      if (model) { setPage("chat"); composer.current?.focus(); }
     } catch (error) { setRuntimeError(String(error)); }
   }
   // Context picked in Cookbook/Settings applies to the open session only.
@@ -276,7 +323,7 @@ export default function App() {
     core.modelContext(model).then((limit) => { if (live) setModelMax(limit); }).catch(() => { if (live) setModelMax(null); });
     return () => { live = false; };
   }, [state.preferences.model]);
-  useEffect(() => { try { localStorage.setItem("lim-inference-open", String(inferenceOpen)); } catch { /* UI remains usable without persistence. */ } }, [inferenceOpen]);
+  useEffect(() => { try { localStorage.setItem(inferencePanelPreference, String(inferenceOpen)); } catch { /* UI remains usable without persistence. */ } }, [inferenceOpen]);
   // Every parameter in the panel is saved on the open session only; other sessions keep theirs.
   async function saveInference(settings: InferenceSettings, size: number) {
     const config = { ...settings, contextSize: size };
@@ -370,58 +417,50 @@ export default function App() {
       ?.focus();
   }
   async function createSession() {
-    if (!ready) return;
+    if (!ready || sessionChange.current) return;
+    sessionChange.current = true;
     let next;
     try { next = native ? await core.createSession() : { ...newSession(), config: { ...defaultInference, contextSize: 4096 } }; }
     catch (error) { setRuntimeError(String(error)); return; }
+    finally { sessionChange.current = false; }
     setState((c) => ({
       ...c,
       active: next.id,
       sessions: [next, ...c.sessions],
     }));
-    setDraft("");
-    setAttachment(null);
     setPage("chat");
     composer.current?.focus();
   }
   // Two-step delete: the first click arms the button, the second removes the session.
   async function deleteSession(id: string) {
-    if (!ready) return;
+    if (!ready || sessionChange.current) return;
     if (running[id]) { setRuntimeError("Phiên đang chạy; dừng trả lời trước khi xoá."); return; }
     if (pendingDelete !== id) { setPendingDelete(id); return; }
     setPendingDelete("");
-    try { if (native) await core.deleteSession(id); }
+    sessionChange.current = true;
+    let replacement;
+    try { replacement = native ? await core.deleteSession(id) : state.sessions.length === 1 ? newSession() : null; }
     catch (error) { setRuntimeError(String(error)); return; }
-    let replacement = null;
-    if (state.sessions.length === 1) {
-      try { replacement = native ? await core.createSession() : newSession(); }
-      catch (error) { setRuntimeError(String(error)); }
-    }
+    finally { sessionChange.current = false; }
     setState((c) => {
       const rest = c.sessions.filter((s) => s.id !== id);
       const sessions = replacement ? [replacement, ...rest] : rest;
       if (!sessions.length) return c;
       return { ...c, sessions, active: c.active === id ? sessions[0].id : c.active };
     });
-    if (state.active === id) { setDraft(""); setAttachment(null); }
+    attachmentRequest.current++;
+    clearDraft(id);
   }
   function openSession(id: string) {
     setState((c) => ({ ...c, active: id }));
-    setDraft("");
-    setAttachment(null);
     setPage("chat");
   }
   async function send() {
-    const text = [
-      draft.trim(),
-      attachment ? `Tệp: ${attachment.name}\n${attachment.text}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    const text = payload;
     if (!text || !ready || runLock.current.has(session.id)) return;
     if (!native) { setRuntimeError("Mở ứng dụng desktop bằng npm run tauri dev để dùng Ollama và vault."); return; }
-    if (!state.preferences.model) { setPage("settings"); setModelError("Chọn một model Ollama trước khi gửi."); return; }
-    if (new TextEncoder().encode(text).length > 8000) { setRuntimeError("Tin nhắn và tệp đính kèm tối đa 8.000 byte UTF-8. Hãy rút gọn nội dung."); return; }
+    if (needsModel || ollamaAvailable === false) { setupChat(); return; }
+    if (payloadTooLarge) return;
     const sessionId = session.id;
     const userId = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
@@ -448,6 +487,7 @@ export default function App() {
                   role: "assistant",
                   text: "",
                   source: "model",
+                  model: state.preferences.model,
                   status: "running",
                 },
               ],
@@ -473,7 +513,7 @@ export default function App() {
       await start((event) => {
         if (ended || event.sessionId !== sessionId || event.sequence <= sequence) return;
         sequence = event.sequence;
-        if (event.type === "started" && userId && activeSession.current === sessionId) { setDraft(""); setAttachment(null); }
+        if (event.type === "started" && userId) clearDraft(sessionId);
         if (event.type === "started") setStreamMeta((c) => ({ ...c, [sessionId]: { startedAt: Date.now(), chars: 0 } }));
         if (event.type === "usage" && event.usage) { const usage = event.usage; setStreamMeta((c) => ({ ...c, [sessionId]: { startedAt: c[sessionId]?.startedAt ?? Date.now(), chars: c[sessionId]?.chars ?? 0, usage } })); }
         if (event.type === "text_delta") setStreamMeta((c) => ({ ...c, [sessionId]: { startedAt: c[sessionId]?.startedAt ?? Date.now(), chars: (c[sessionId]?.chars ?? 0) + (event.delta ?? "").length, usage: c[sessionId]?.usage } }));
@@ -546,15 +586,20 @@ export default function App() {
     } catch (error) { setRuntimeError(String(error)); }
   }
   // Agent mode is a per-session setting, saved like the other run parameters.
-  async function toggleAgent() {
-    const turningOn = !effective.agentMode;
-    try { await saveInference({ ...panelSettings, agentMode: turningOn }, effective.contextSize); }
-    catch (error) { setRuntimeError(String(error)); return; }
-    // New users: point to the one-click setup when the decision model or SearXNG is missing.
-    if (turningOn && native && await agentSetupMissing()) {
-      setNotice("Agent chạy tốt hơn với model quyết định và SearXNG. Có thể cài bằng một nút trong Cài đặt → Agent.");
+  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "webSearch" | "agentWorkspace">>) {
+    if (toolSavePending.current) return;
+    toolSavePending.current = true;
+    setSavingTools(true);
+    try {
+      await saveInference({ ...panelSettings, ...changes }, effective.contextSize);
+    } catch (error) {
+      setRuntimeError(String(error));
+    } finally {
+      toolSavePending.current = false;
+      setSavingTools(false);
     }
   }
+
   async function resolveApproval(approvalId: string, allow: boolean) {
     try {
       const pending = await core.resolveApproval(approvalId, allow);
@@ -603,13 +648,24 @@ export default function App() {
     setNotice("Đã lưu ghi chú cục bộ.");
   }
   async function attach(file?: File) {
-    if (!file) return;
-    if (!/\.(txt|md)$/i.test(file.name) || file.size > 1_000_000) {
-      setNotice("Chọn tệp .txt hoặc .md, tối đa 1 MB.");
+    if (!file || busy) return;
+    const request = ++attachmentRequest.current;
+    if (!/\.(txt|md)$/i.test(file.name)) {
+      setNotice("Chọn tệp văn bản .txt hoặc .md.");
+      return;
+    }
+    if (file.size > 8000) {
+      setNotice("Tệp vượt giới hạn 8.000 byte. Hãy đính kèm một đoạn ngắn hơn.");
       return;
     }
     try {
-      setAttachment({ name: file.name, text: await file.text() });
+      const next = { name: file.name, text: await file.text() };
+      if (request !== attachmentRequest.current || runLock.current.has(session.id)) return;
+      if (utf8Bytes(messageText(draft, next)) > messageLimit) {
+        setNotice(`Tin nhắn, tên tệp và nội dung tệp vượt giới hạn ${messageLimitLabel} byte UTF-8 của phiên này.`);
+        return;
+      }
+      updateDraft(session.id, { attachment: next });
     } catch {
       setNotice("Không đọc được tệp. Hãy chọn lại.");
     }
@@ -635,13 +691,13 @@ export default function App() {
           <div className="sidebar-header">
             <button
               className="brand"
-              aria-label="Lim Harness — mở hội thoại"
+              aria-label="Open Harness — mở hội thoại"
               onClick={() => setPage("chat")}
             >
               <span className="brand-mark">
                 <Logo />
               </span>
-              <span className="brand-name">Lim Harness</span>
+              <span className="brand-name">Open Harness</span>
             </button>
             <button
               className="icon-button"
@@ -768,7 +824,7 @@ export default function App() {
           {(
             <header className="topbar">
               <span className="session-title">{session.title}</span>
-              <div className="runtime-hud" aria-label="Cấu hình model hiện tại"><span className="hud-model" title={state.preferences.model}>{state.preferences.model || "Ollama · chưa chọn model"}</span><span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span><ContextMeter usage={contextUsage(session, draft, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={Boolean(vaultPath)} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} /></div>
+              <div className="runtime-hud" aria-label="Cấu hình model hiện tại"><span className="hud-model" title={state.preferences.model}>{state.preferences.model || "Ollama · chưa chọn model"}</span>{!needsModel && <span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span>}<ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={Boolean(vaultPath)} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} /></div>
               <button className={`icon-button browser-toggle ${browserOpen ? "on" : ""}`} aria-label="Trình duyệt" title={browserOpen ? "Ẩn trình duyệt" : "Mở trình duyệt bên cạnh"} aria-pressed={browserOpen} onClick={() => (browserOpen ? setBrowserOpen(false) : showBrowser())}><Globe size={17} /></button>
               <button className={`icon-button inference-toggle ${inferenceDirty ? "has-draft" : ""}`} aria-label={inferenceDirty ? "Tham số chạy model · có thay đổi chưa áp dụng" : "Tham số chạy model"} title="Tham số chạy model" aria-expanded={inferenceOpen} aria-controls="inference-heading" onClick={() => { if (!inferenceOpen && narrow()) setBrowserOpen(false); setInferenceOpen((open) => !open); }}><Settings2 size={17} /></button>
             </header>
@@ -785,7 +841,11 @@ export default function App() {
             className={`chat-main chat-column ${!session.messages.length ? "chat-empty" : ""}`}
           >
             <FloatingWindow {...windowProps("cookbook")} width={1100} height={780}>
-              <Cookbook visible={windows.cookbook === "open"} selectedModel={state.preferences.model} contextSize={effective.contextSize} chatBusy={Object.keys(running).length > 0} onContext={(size) => void chooseContext(size)} onChat={() => setPage("chat")} onDeleted={(model) => {
+              <Cookbook lab={airllm} onSetup={() => setPage("settings")} visible={windows.cookbook === "open"} tab={cookbookTab} onTabChange={setCookbookTab} selectedModel={state.preferences.model} contextSize={effective.contextSize} modelMax={modelMax} chatBusy={Object.keys(running).length > 0} onContext={(size) => void chooseContext(size)} onChat={() => { setPage("chat"); composer.current?.focus(); }} onInventory={(available, names) => {
+                setOllamaAvailable(available);
+                setModels(names);
+                if (available) setModelError(names.length ? "" : "Ollama chưa có model. Mở Cookbook để tải model.");
+              }} onDeleted={(model) => {
                 setState((c) => ({ ...c, preferences: { ...c.preferences, model: c.preferences.model.toLowerCase() === model.toLowerCase() ? "" : c.preferences.model } }));
                 void refreshModels();
                 setNotice(`Đã xoá ${model} khỏi máy.`);
@@ -811,9 +871,10 @@ export default function App() {
                         <span className="brand-mark">
                           <Logo />
                         </span>
-                        <h1>Lim Harness</h1>
+                        <h1>Open Harness</h1>
                       </div>
-                      <p>Bắt đầu một cuộc hội thoại.</p>
+                      <p>{!native ? "Mở bản desktop để chat với model trên máy." : !ready ? "Đang mở dữ liệu hội thoại…" : needsModel || ollamaAvailable === false ? "Thiết lập model để bắt đầu hội thoại." : "Bắt đầu một cuộc hội thoại."}</p>
+                      {native && ready && (needsModel || ollamaAvailable === false) && <button className="primary-button welcome-action" onClick={setupChat}>{setupAction}</button>}
                     </div>
                   ) : (
                     <div
@@ -825,7 +886,7 @@ export default function App() {
                     >
                       {session.messages.map((m) => {
                         const isUser = m.role === "user";
-                        const modelLabel = m.model || state.preferences.model || "Lim";
+                        const modelLabel = m.model || "Model chưa xác định";
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
                         const answer = isUser ? m.text : (parsed?.answer ?? m.text);
@@ -836,7 +897,7 @@ export default function App() {
                         <Fragment key={m.id}>
                         <article className={`message ${m.role}`}>
                           <span className="message-avatar" aria-hidden="true">
-                            {isUser ? "B" : <Logo />}
+                            {isUser ? "B" : <ModelAvatar model={modelLabel} />}
                           </span>
                           <div className="message-body">
                             <div className="message-author">
@@ -845,22 +906,20 @@ export default function App() {
                                 <span className="demo-label">UI thử</span>
                               )}
                             </div>
-                            {!isUser && thinking && (
-                              (() => {
-                                const steps = thinkingSteps(thinking);
-                                const live = isRunning && !answer.trim();
-                                return <details className="message-thinking" open={live}>
-                                  <summary>{live ? `Đang suy nghĩ · bước ${steps.length}` : "Quá trình suy nghĩ"}<span className="thinking-count">{steps.length} bước{m.metrics?.thinkingTokens ? ` · ~${m.metrics.thinkingTokens} token` : ""}</span></summary>
-                                  <ThinkingSteps steps={steps} live={live} />
-                                </details>;
-                              })()
-                            )}
-                            {!isUser && !!m.steps?.length && <AgentSteps steps={m.steps} onResolve={native ? resolveApproval : undefined} />}
+                            {!isUser && (thinking || !!m.steps?.length) && <MessageActivity
+                              model={modelLabel}
+                              thinking={thinking ? thinkingSteps(thinking) : []}
+                              thinkingTokens={m.metrics?.thinkingTokens ?? undefined}
+                              steps={m.steps} live={isRunning} onResolve={native ? resolveApproval : undefined}
+                            />}
                             {/* App-side warning, independent of what the model writes: the turn tried the web but got no usable source. */}
                             {!isUser && m.status !== "running" && m.steps?.some((s) => s.tool === "web_search" || s.tool === "fetch_url") && !m.steps.some((s) => (s.tool === "web_search" && s.status === "done") || (s.tool === "fetch_url" && s.status === "done" && !/\(HTTP [45]\d\d\)/.test(s.output ?? ""))) && <p className="agent-unverified" role="note">Chưa lấy được nguồn web nào trong lượt này. Câu trả lời dựa trên kiến thức có sẵn của model, có thể đã cũ hoặc sai.</p>}
                             <div className="message-bubble">
                               <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>
                             </div>
+                            {!isUser && m.steps?.length ? <WebSources steps={m.steps} onOpen={native
+                              ? (url) => void browser.open(url, true).catch((error) => setRuntimeError(String(error)))
+                              : undefined} /> : null}
                             {m.source === "ui_preview" && <small className="message-status">Thông báo từ bản UI thử</small>}
                             {m.status === "truncated" && !isUser && <div className="message-truncated"><small className="message-status">Đã dừng vì hết {(m.metrics?.outputLimit ?? effective.numPredict).toLocaleString("vi-VN")} token output{answer.trim() ? "" : " khi đang suy nghĩ"}.</small>{/* Only the newest answer can be continued; after a new question the old one stays as is. */}
                               {m.id === session.messages[session.messages.length - 1]?.id && <button className="secondary-button" disabled={!ready || !native || Boolean(running[session.id])} title={native ? "Viết tiếp câu trả lời với giới hạn output mới" : "Mở app desktop để tiếp tục"} onClick={() => void continueAnswer(m.id)}><Play size={13} aria-hidden="true" />Tiếp tục (+{effective.numPredict.toLocaleString("vi-VN")} token)</button>}</div>}
@@ -868,7 +927,7 @@ export default function App() {
                             {!isUser && m.metrics && (m.status === "completed" || m.status === "truncated") && formatMetrics(m.metrics, effective.numPredict) && (
                               <small className="message-metrics" title={metricsDetail(m.metrics, effective.numPredict)}>{formatMetrics(m.metrics, effective.numPredict)}</small>
                             )}
-                            {!!m.sources?.length && <details className="message-sources"><summary>Nguồn tham khảo ({m.sources.length})</summary>{m.sources.map((source, i) => <div key={source.path}><strong>[vault:{i + 1}] {source.title}</strong><small>{source.path}{source.memoryId ? ` · memory ${source.memoryId} · bản ${source.revision?.slice(0, 12) ?? ""}` : ""}</small><p>{source.excerpt}</p></div>)}</details>}
+                            {!!m.sources?.length && <details className="message-sources"><summary>Nguồn từ Obsidian · {m.sources[0].title}{m.sources.length > 1 ? ` +${m.sources.length - 1}` : ""}</summary>{m.sources.map((source, i) => <div key={source.path}><strong>[vault:{i + 1}] {source.title}</strong><small>{source.path}{source.memoryId ? ` · memory ${source.memoryId} · bản ${source.revision?.slice(0, 12) ?? ""}` : ""}</small><p>{source.excerpt}</p></div>)}</details>}
                             <button
                               className="message-copy"
                               aria-label="Sao chép tin nhắn"
@@ -906,7 +965,8 @@ export default function App() {
                           type="button"
                           className="icon-button"
                           aria-label="Gỡ tệp đính kèm"
-                          onClick={() => setAttachment(null)}
+                          disabled={busy}
+                          onClick={() => { attachmentRequest.current++; updateDraft(session.id, { attachment: null }); }}
                         >
                           <X size={14} />
                         </button>
@@ -918,12 +978,14 @@ export default function App() {
                     <textarea
                       id="message-input"
                       ref={composer}
-                      placeholder={effective.agentMode ? "Giao việc cho Lim: mở trang, tra cứu web, xem tệp, chạy lệnh…" : state.preferences.model ? `Nhắn cho ${state.preferences.model}...` : "Nhắn cho Lim..."}
+                      placeholder={effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : state.preferences.model ? `Nhắn cho ${state.preferences.model}...` : "Nhắn cho Lim..."}
                       value={draft}
                       readOnly={busy}
                       maxLength={20000}
                       rows={1}
-                      onChange={(e) => setDraft(e.target.value)}
+                      aria-invalid={payloadTooLarge || undefined}
+                      aria-describedby={payloadTooLarge ? "composer-limit" : undefined}
+                      onChange={(e) => updateDraft(session.id, { text: e.target.value })}
                       onKeyDown={(e) => {
                         if (
                           e.key === "Enter" &&
@@ -939,13 +1001,14 @@ export default function App() {
                       <div className="composer-options">
                         <label
                           className="icon-button attachment-button"
-                          title="Thêm tệp .txt hoặc .md"
+                          title={`Thêm tệp .txt hoặc .md · tổng giới hạn ${messageLimitLabel} byte UTF-8`}
                         >
                           <Paperclip size={18} />
                           <span className="sr-only">Thêm tệp văn bản</span>
                           <input
                             type="file"
                             accept=".txt,.md"
+                            disabled={busy}
                             onChange={(e) => {
                               void attach(e.target.files?.[0]);
                               e.target.value = "";
@@ -954,44 +1017,43 @@ export default function App() {
                         </label>
                         <button
                           type="button"
-                          className="model-button"
-                          onClick={() => setPage("settings")}
+                          className={`model-button ${needsModel ? "needs-model" : ""}`}
+                          onClick={native ? setupChat : undefined}
+                          disabled={!native}
+                          title={native ? state.preferences.model || "Chọn model" : "Mở bản desktop để chọn model"}
                         >
-                          <Cpu size={15} />
-                          <span>{state.preferences.model || "Chọn model"}</span>
+                          <ModelAvatar model={needsModel ? "" : state.preferences.model} size={15} />
+                          <span>{needsModel ? "Chọn model" : state.preferences.model}</span>
                           <ChevronDown size={13} />
                         </button>
-                        <button
-                          type="button"
-                          className={`module-button agent-toggle ${effective.agentMode ? "on" : ""}`}
-                          aria-pressed={effective.agentMode}
-                          disabled={!ready || Boolean(running[session.id])}
-                          title={effective.agentMode ? "Agent đang bật: Lim có thể tra web, mở trình duyệt, đọc thư mục và (khi bạn cho phép) bấm/nhập trên trang, chạy lệnh, đọc/ghi tệp" : "Bật Agent để Lim dùng công cụ: web, trình duyệt, tệp, terminal"}
-                          onClick={() => void toggleAgent()}
-                        >
-                          <Bot size={15} />
-                          <span>Agent</span>
+                        <select className="mode-select" aria-label="Chế độ hội thoại" value={effective.agentMode ? "agent" : "chat"}
+                          disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent" })}>
+                          <option value="chat">Chat</option>
+                          <option value="agent">Agent</option>
+                        </select>
+                        <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
+                          aria-pressed={effective.webSearch} aria-label="Tìm web"
+                          title={effective.webSearch ? "Tìm web đang bật" : "Bật tìm web cho hội thoại này"}
+                          disabled={!ready || busy || savingTools} onClick={() => void saveTools({ webSearch: !effective.webSearch })}>
+                          <Globe size={15} aria-hidden="true" /><span>Tìm web</span>
                         </button>
-                        <button
-                          type="button"
-                          className="module-button"
-                          onClick={() => setPage("modules")}
-                          aria-label={`Cấu hình module: ${selectedModules} đã chọn`}
-                        >
-                          <Layers3 size={15} />
-                          <span>{selectedModules} module</span>
-                        </button>
+                        <div className="composer-tools">{composerTools}</div>
+                        <details className="composer-tools-menu">
+                          <summary aria-label="Công cụ hội thoại" title="Công cụ hội thoại"><MoreHorizontal size={17} /></summary>
+                          <div onClick={(event) => { if ((event.target as Element).closest("button")) event.currentTarget.parentElement?.removeAttribute("open"); }}>{composerTools}</div>
+                        </details>
                       </div>
                       <button
                         className="send-button"
                         type={busy ? "button" : "submit"}
                         onClick={busy ? () => void stop() : undefined}
                         aria-label={busy ? "Dừng trả lời" : "Gửi tin nhắn"}
-                        disabled={!ready || (busy ? running[session.id] === "starting" : !draft.trim() && !attachment)}
+                        disabled={!ready || (busy ? running[session.id] === "starting" : payloadTooLarge || payloadBytes === 0)}
                       >
                         {busy ? <Square size={15} /> : <ArrowUp size={19} />}
                       </button>
                     </div>
+                    {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">Tin nhắn và tệp đính kèm dùng {payloadBytes.toLocaleString("vi-VN")} / {messageLimitLabel} byte UTF-8. Hãy rút gọn trước khi gửi.</p>}
                   </form>
                   <div className="composer-hint">
                     <span>{inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : vaultPath ? "Ollama · Memory từ Obsidian" : "Ollama local"}</span>
@@ -1083,21 +1145,14 @@ export default function App() {
               <>
                 <PageHeading
                   title="Cài đặt"
-                  description="Cấu hình cho Lim Harness."
+                  description="Cấu hình cho Open Harness."
                 />
                 <div className="settings-form">
+                  <AgentSetup lab={airllm} available={native && ready} visible={windows.settings === "open"} notify={setNotice} onModelsChanged={() => void refreshModels()} />
+                  <AgentWorkspace key={session.id + effective.agentWorkspace} value={effective.agentWorkspace}
+                    disabled={!native || !ready || busy || savingTools} onSave={(agentWorkspace) => saveTools({ agentWorkspace })} />
                   <section className="settings-section">
-                    <h2>Model</h2>
-                    <div className="field-row">
-                      <label htmlFor="provider">Provider</label>
-                      <select
-                        id="provider"
-                        value="ollama"
-                        disabled
-                      >
-                        <option value="ollama">Ollama local</option>
-                      </select>
-                    </div>
+                    <h2>Model hội thoại</h2>
                     <div className="field-row">
                       <label htmlFor="model">Tên model</label>
                       <select
@@ -1109,10 +1164,9 @@ export default function App() {
                     </div>
                     <button className="secondary-button" disabled={!native || !ready} onClick={() => void refreshModels()}>Tải lại danh sách</button>
                     <button className="secondary-button" onClick={() => setPage("cookbook")}>Mở Cookbook</button>
-                    <p className="settings-status" role="status">{modelError || "Ollama tại 127.0.0.1:11434. Model và hội thoại được lưu bởi lõi desktop."}</p>
-                    <div className="field-row"><label htmlFor="context-size">Context</label><select id="context-size" value={effective.contextSize} disabled={!native || !ready} onChange={(e) => void chooseContext(Number(e.target.value))}>{[4096, 8192, 16384, 32768, 65536, 131072].filter((size) => !modelMax || size <= modelMax || size === effective.contextSize).map((size) => <option key={size} value={size}>{size / 1024}K{size === 4096 ? " · tiết kiệm bộ nhớ" : size >= 32768 ? " · cần nhiều RAM/VRAM" : ""}</option>)}</select></div>
+                    <p className="settings-status" role="status">{modelError}</p>
+                    <div className="field-row"><label htmlFor="context-size">Context</label><select id="context-size" value={effective.contextSize} disabled={!native || !ready} onChange={(e) => void chooseContext(Number(e.target.value))}>{CONTEXT_SIZES.filter((size) => !modelMax || size <= modelMax || size === effective.contextSize).map((size) => <option key={size} value={size}>{size / 1024}K{size === 4096 ? " · tiết kiệm bộ nhớ" : size >= 32768 ? " · cần nhiều RAM/VRAM" : ""}</option>)}</select></div>
                   </section>
-                  <AgentSetup available={native && ready} notify={setNotice} onModelsChanged={() => void refreshModels()} />
                   <section className="settings-section">
                     <h2>Bộ nhớ Obsidian</h2>
                     <div className="vault-controls"><button className="secondary-button" disabled={!native || !ready || memoryBusy || !!vaultPath} onClick={() => void initializeVault()}>{memoryBusy ? "Đang xử lý…" : "Khởi tạo vault mặc định"}</button>{vaultPath && <button className="secondary-button" disabled={!native || !ready || memoryBusy} onClick={() => void openObsidian()}>Mở trong Obsidian</button>}</div>
@@ -1283,6 +1337,29 @@ export default function App() {
       </dialog>
     </>
   );
+}
+
+function AgentWorkspace({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (path: string) => Promise<void> }) {
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+  async function save(path: string) {
+    setSaving(true);
+    try { await onSave(path); } finally { setSaving(false); }
+  }
+
+  return <section className="settings-section">
+    <h2>Thư mục làm việc của Agent</h2>
+    <p>Áp dụng cho hội thoại hiện tại. Agent có thể liệt kê và đọc trong thư mục đã chọn. Ghi hoặc xoá tệp cần bạn xác nhận.</p>
+    <label htmlFor="agent-workspace">Đường dẫn thư mục</label>
+    <div className="vault-controls">
+      <input id="agent-workspace" value={draft} disabled={disabled || saving} placeholder={"C:\\Du-an\\Thu-muc"}
+        onChange={(event) => setDraft(event.target.value)} maxLength={4096} />
+      <button type="button" className="secondary-button" disabled={disabled || saving || !draft.trim() || draft.trim() === value}
+        onClick={() => void save(draft.trim())}>Lưu</button>
+      {value && <button type="button" className="secondary-button" disabled={disabled || saving} onClick={() => void save("")}>Bỏ quyền</button>}
+    </div>
+    <p className="settings-status">{value || "Chưa cấp quyền tệp cho Agent."}</p>
+  </section>;
 }
 
 function MemoryManager({ available, vaultPath, notify, connect, initialize, initializing }: { available: boolean; vaultPath: string; notify: (text: string) => void; connect: () => void; initialize: () => void; initializing: boolean }) {

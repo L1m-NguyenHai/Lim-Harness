@@ -206,6 +206,14 @@ fn active_id() -> Result<u32, String> {
     lock().active.ok_or_else(|| "Chưa có tab nào đang mở; hãy dùng browser_open trước".to_string())
 }
 
+pub(crate) fn active_target() -> Result<(u32, String), String> {
+    let state = lock();
+    let tab = state.tabs.iter().find(|tab| Some(tab.id) == state.active)
+        .filter(|tab| !tab.loading)
+        .ok_or("Chưa có trang đã tải xong.")?;
+    Ok((tab.id, tab.url.clone()))
+}
+
 fn is_loading(id: u32) -> bool {
     lock().tabs.iter().find(|t| t.id == id).map(|t| t.loading).unwrap_or(false)
 }
@@ -426,24 +434,11 @@ pub async fn run_tool(tool: &str, args: &Value, cap: usize) -> Result<String, St
                     })?;
                     id
                 }
-                _ => {
-                    let current = lock().active;
-                    let clicked = match current {
-                        Some(id) if !new_tab || is_redirect_link(&url) => {
-                            let wanted = serde_json::to_string(&url).map_err(|e| e.to_string())?;
-                            follow_link(id, &format!("[...document.querySelectorAll('a[href]')].find((a) => a.href === {wanted})")).await.ok().map(|()| id)
-                        }
-                        _ => None,
-                    };
-                    match clicked {
-                        Some(id) => id,
-                        None if is_redirect_link(&url) => match redirect_target(&url) {
-                            Some(target) => open(&target, new_tab).await?,
-                            None => return Err("Đây là link chuyển hướng của trang kết quả tìm kiếm, không mở trực tiếp được. Hãy dùng browser_open với index [i] của kết quả trên trang đang mở.".into()),
-                        },
-                        None => open(&url, new_tab).await?,
-                    }
-                }
+                _ if is_redirect_link(&url) => match redirect_target(&url) {
+                    Some(target) => open(&target, new_tab).await?,
+                    None => return Err("Không xác định được đích của link chuyển hướng. Dùng browser_open với index của link trên trang.".into()),
+                },
+                _ => open(&url, new_tab).await?,
             };
             publish(true);
             id

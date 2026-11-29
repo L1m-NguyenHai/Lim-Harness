@@ -1,9 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent, PointerEvent } from "react";
 import { ArrowLeft, ArrowRight, Globe, Loader2, Plus, RotateCw, X } from "lucide-react";
 import { browser, native } from "./core";
 import type { BrowserState } from "./core";
 import "./browser.css";
+
+const widthPreference = "lim-browser-width";
+function savedWidth() {
+  try {
+    const width = Number(localStorage.getItem(widthPreference));
+    return Number.isFinite(width) && width > 0 ? width : null;
+  } catch { return null; }
+}
+
+function panelWidths(panel: HTMLElement) {
+  const layout = panel.parentElement!;
+  const width = Math.round(panel.getBoundingClientRect().width);
+  const available = width + (layout.querySelector(".chat-column")?.getBoundingClientRect().width ?? 0);
+  const minimum = Math.min(260, Math.round(layout.clientWidth * 0.42));
+  const maximum = Math.max(minimum, Math.round(available - Math.min(340, layout.clientWidth * 0.5)));
+  return { width, minimum, maximum };
+}
 
 type Props = {
   open: boolean;
@@ -23,6 +40,11 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
+  const [width, setWidth] = useState(savedWidth);
+  const [sizes, setSizes] = useState({ width: 0, minimum: 0, maximum: 0 });
+  const [dragging, setDragging] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const drag = useRef<{ pointer: number; x: number; width: number; minimum: number; maximum: number } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
@@ -53,16 +75,73 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
 
   useEffect(() => { if (!editing) setAddress(active?.url === "about:blank" ? "" : active?.url ?? ""); }, [active?.url, active?.id, editing]);
 
+  useEffect(() => {
+    if (!open || !panel.current) {
+      drag.current = null;
+      setDragging(false);
+      return;
+    }
+    const element = panel.current;
+    const measure = () => {
+      const next = panelWidths(element);
+      setSizes((previous) => previous.width === next.width && previous.minimum === next.minimum && previous.maximum === next.maximum ? previous : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    const chat = element.parentElement?.querySelector(".chat-column");
+    if (chat) observer.observe(chat);
+    return () => observer.disconnect();
+  }, [open]);
+
+  useEffect(() => {
+    if (dragging) return;
+    try {
+      if (width === null) localStorage.removeItem(widthPreference);
+      else localStorage.setItem(widthPreference, String(width));
+    } catch { /* Width is a local UI preference. */ }
+  }, [dragging, width]);
+
+  function startResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !event.isPrimary || !panel.current) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointer: event.pointerId, x: event.clientX, ...panelWidths(panel.current) };
+    setDragging(true);
+  }
+
+  function moveResize(event: PointerEvent<HTMLDivElement>) {
+    const start = drag.current;
+    if (start?.pointer !== event.pointerId) return;
+    setWidth(Math.max(start.minimum, Math.min(start.maximum, Math.round(start.width + start.x - event.clientX))));
+  }
+
+  function endResize(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.pointer !== event.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+  }
+
+  function resizeWithKeys(event: KeyboardEvent<HTMLDivElement>) {
+    if (!panel.current || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const { width, minimum, maximum } = panelWidths(panel.current);
+    if (event.key === "Home") setWidth(minimum);
+    else if (event.key === "End") setWidth(maximum);
+    else setWidth(Math.max(minimum, Math.min(maximum, width + (event.key === "ArrowLeft" ? 24 : -24))));
+  }
+
   // Keep the native page glued to the viewport box: size changes, window resizes and layout
   // shifts (sidebar collapse) are all caught by comparing the rectangle.
-  const visible = open && !obscured && state.tabs.length > 0;
+  const visible = open && !obscured && !dragging && hasTabs;
   useEffect(() => {
     if (!native) return;
     let last = "";
     function report() {
       const box = viewport.current?.getBoundingClientRect();
       const bounds = box ? { x: box.left, y: box.top, width: box.width, height: box.height } : { x: 0, y: 0, width: 0, height: 0 };
-      const key = `${visible}:${Math.round(bounds.x)}:${Math.round(bounds.y)}:${Math.round(bounds.width)}:${Math.round(bounds.height)}`;
+      const key = visible ? `${Math.round(bounds.x)}:${Math.round(bounds.y)}:${Math.round(bounds.width)}:${Math.round(bounds.height)}` : "hidden";
       if (key === last) return;
       last = key;
       void browser.setBounds(bounds, visible && bounds.width > 0).catch(() => undefined);
@@ -91,7 +170,14 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
 
   if (!open) return null;
   return (
-    <section className="browser-panel" aria-label="Trình duyệt">
+    <>
+    <div className={`browser-divider${dragging ? " is-dragging" : ""}`} tabIndex={0}
+      role="separator" aria-orientation="vertical" aria-label="Độ rộng khung trình duyệt" aria-controls="lim-browser-panel"
+      aria-valuemin={sizes.minimum} aria-valuemax={sizes.maximum} aria-valuenow={sizes.width} aria-valuetext={`${sizes.width} pixel`}
+      title="Kéo để đổi độ rộng. Bấm đúp để khôi phục."
+      onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize} onLostPointerCapture={endResize}
+      onKeyDown={resizeWithKeys} onDoubleClick={() => setWidth(null)} />
+    <section ref={panel} id="lim-browser-panel" className="browser-panel" aria-label="Trình duyệt" style={width === null ? undefined : { flexBasis: width }}>
       <div className="browser-tabs" role="tablist">
         {state.tabs.map((tab) => (
           <div key={tab.id} role="tab" aria-selected={tab.id === state.active} className={`browser-tab ${tab.id === state.active ? "active" : ""}`} title={`${tab.title}\n${tab.url}`}>
@@ -118,5 +204,6 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
           : obscured ? <p>Trình duyệt tạm ẩn khi có cửa sổ đang mở.</p> : null}
       </div>
     </section>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Lim Harness",
+  "productName": "Open Harness",
   "version": "0.1.0",
   "identifier": "dev.lim.harness",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Lim Harness",
+        "title": "Open Harness",
         "width": 1100,
         "height": 800,
         "minWidth": 1000,

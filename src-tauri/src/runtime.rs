@@ -148,7 +148,7 @@ pub fn set_session_config(
     state.store.set_session_config(&session_id, &config)
 }
 #[tauri::command]
-pub fn delete_session(state: State<'_, Arc<Runtime>>, session_id: String) -> Result<(), String> {
+pub fn delete_session(state: State<'_, Arc<Runtime>>, session_id: String) -> Result<Option<Session>, String> {
     // Holding the active-run lock keeps a new turn from starting while the rows are removed.
     let active = state.active.lock().map_err(|_| "Runtime không khả dụng")?;
     if active.contains_key(&session_id) {
@@ -222,14 +222,47 @@ pub async fn search_memory(
         .await
         .map_err(|e| e.to_string())?
 }
-/// What Agent mode needs besides the chat model, for the setup buttons in Settings: the
-/// decision model (installed in Ollama or not) and the local SearXNG.
+#[cfg(windows)]
+fn ollama_installer() -> Option<std::path::PathBuf> {
+    let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("Microsoft/WindowsApps/winget.exe");
+    path.exists().then_some(path)
+}
+
+#[tauri::command]
+pub async fn install_ollama() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = INSTALL.try_lock().map_err(|_| "Ollama đang được cài.")?;
+        let installer = ollama_installer().ok_or("Không tìm thấy WinGet. Dùng bộ cài Ollama chính thức.")?;
+        let mut command = tokio::process::Command::new(installer);
+        command.args(["install", "--id", "Ollama.Ollama", "--exact", "--source", "winget",
+            "--scope", "user", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+            .creation_flags(0x0800_0000).kill_on_drop(true);
+        let output = tokio::time::timeout(Duration::from_secs(600), command.output()).await
+            .map_err(|_| "WinGet chưa hoàn tất trong 10 phút. Kiểm tra Ollama hoặc dùng bộ cài chính thức.")?
+            .map_err(|e| format!("Không mở được WinGet: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("WinGet kết thúc với mã {}. Thử bộ cài Ollama chính thức.", output.status));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Dùng bộ cài Ollama chính thức cho hệ điều hành của bạn.".into())
+}
+
 #[tauri::command]
 pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value, String> {
     let decision = state.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
     let models = list_models(state).await;
     let installed = models.as_ref().ok().map(|names| names.iter().any(|n| n == &decision || n.strip_suffix(":latest") == Some(decision.as_str())));
+    #[cfg(windows)]
+    let ollama_installer = ollama_installer().is_some();
+    #[cfg(not(windows))]
+    let ollama_installer = false;
     Ok(json!({
+        "ollamaInstaller": ollama_installer,
         "decisionModel": decision,
         "decisionInstalled": installed,
         "ollama": models.is_ok(),
@@ -582,8 +615,13 @@ async fn generate(
     }
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
-    if settings.agent_mode {
-        system = format!("{system}\n\n{}", crate::agent::instructions()).trim().to_string();
+    let tool_instructions = if settings.agent_mode {
+        crate::agent::instructions(settings.web_search, &settings.agent_workspace)
+    } else if settings.web_search {
+        "Dùng kết quả tra cứu để trả lời và dẫn nguồn URL cụ thể. Nếu tra cứu thất bại, nói rõ và không tự tạo nguồn.".into()
+    } else { String::new() };
+    if !tool_instructions.is_empty() {
+        system = format!("{system}\n\n{tool_instructions}").trim().to_string();
     }
     let mut history = Vec::new();
     if !system.is_empty() {
@@ -591,7 +629,7 @@ async fn generate(
     }
     let mut history_budget = input_budget(context_size, settings)
         .saturating_sub(summary.as_deref().map_or(0, |s| estimate_tokens(&summary_block(s))))
-        .saturating_sub(if settings.agent_mode { estimate_tokens(&crate::agent::instructions()) + 600 } else { 0 });
+        .saturating_sub(if tool_instructions.is_empty() { 0 } else { estimate_tokens(&tool_instructions) + 600 });
     let mut retrieved_context = None;
     // Notes get at most 4.500 bytes and never the room the new message needs.
     let memory_budget = history_budget.saturating_sub(estimate_tokens(text) + 16).saturating_mul(3).min(4_500);
@@ -691,19 +729,27 @@ async fn generate(
     }
     // One output limit shared by thinking and answer; Ollama counts it exactly.
     options["num_predict"] = json!(settings.num_predict);
-    let request = json!({"model":model,"messages":history,"stream":true,"options":options});
     let tools_capable = info.as_ref().is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools")));
-    if settings.agent_mode {
-        if !tools_capable {
-            return Err(format!("Model {model} không hỗ trợ gọi công cụ nên không chạy được chế độ Agent. Chọn model có khả năng tools (ví dụ qwen3, qwen3.5, llama3.1)."));
-        }
-        return agent_loop(runtime, session, run, model, history, options, crate::agent::tool_specs(), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics).await;
+    if settings.agent_mode && !tools_capable {
+        return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
-    // Normal chat on a tools-capable model goes through the same loop with only the local
-    // clock tool: that alone keeps Qwen-style reasoning short on simple prompts.
     if tools_capable {
-        return agent_loop(runtime, session, run, model, history, options, crate::agent::chat_tool_specs(), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics).await;
+        let tools = crate::agent::turn_tools(settings.agent_mode, settings.web_search, !settings.agent_workspace.is_empty());
+        return agent_loop(runtime, session, run, model, history, options, tools, question_without_attachment(text), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics).await;
     }
+    let question = question_without_attachment(text);
+    if settings.web_search && !question.is_empty() {
+        let client = crate::agent::client()?;
+        let (tool, args) = chat_lookup(question);
+        let step = app_runs(&client, 1_500, tool, args, channel, run, session, sequence).await;
+        if let Some(message) = history.last_mut() {
+            let input = message["content"].as_str().unwrap_or_default();
+            let result = step["output"].as_str().unwrap_or_default();
+            message["content"] = json!(format!("[Dữ liệu tra cứu tham khảo]\n{result}\n[Kết thúc dữ liệu tra cứu]\n\n{input}"));
+        }
+        assistant.steps = Some(vec![step]);
+    }
+    let request = json!({"model":model,"messages":history,"stream":true,"options":options});
     let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: false, tool_calls: Vec::new() };
     let _ = emit(channel, run, session, sequence, counts.usage());
     let step = stream_chat(
@@ -745,7 +791,7 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
         tokio::time::sleep(Duration::from_secs(6)).await;
         let prompts = std::env::var("LIM_AGENT_SMOKE_PROMPTS").unwrap_or_default();
         let model = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".into());
-        let settings = InferenceSettings { agent_mode: true, num_predict: 2048, ..Default::default() };
+        let settings = InferenceSettings { agent_mode: true, web_search: true, num_predict: 2048, ..Default::default() };
         let mut log = format!("model {model}\n");
         if let Ok(decider) = std::env::var("LIM_DECISION_MODEL") {
             let _ = runtime.store.set_setting("decision_model", &decider);
@@ -797,7 +843,7 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
 async fn app_runs(client: &reqwest::Client, cap: usize, tool: &str, args: Value, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> Value {
     let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":tool,"title":crate::agent::title(tool, &args),"args":args,"status":"running","output":""});
     let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-    let (status, result) = match crate::agent::run(client, tool, &step["args"].clone(), cap).await {
+    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None).await {
         Ok(text) => ("done", text),
         Err(error) => ("error", format!("Lỗi: {error}")),
     };
@@ -805,6 +851,19 @@ async fn app_runs(client: &reqwest::Client, cap: usize, tool: &str, args: Value,
     step["output"] = json!(crate::agent::truncate(&result, 4_000));
     let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
     step
+}
+
+fn question_without_attachment(text: &str) -> &str {
+    if text.starts_with("Tệp: ") { return ""; }
+    text.split("\n\nTệp: ").next().unwrap_or_default().trim()
+}
+
+fn chat_lookup(question: &str) -> (&'static str, Value) {
+    if let Some(url) = crate::agent::supplied_url(question) {
+        ("fetch_url", json!({"url": url}))
+    } else {
+        ("web_search", json!({"query": crate::agent::plain_query(question)}))
+    }
 }
 
 /// The last `count` user/assistant pairs before the current message, as plain text.
@@ -871,6 +930,29 @@ async fn structured(runtime: &Runtime, model: &str, thinks: bool, options: Value
     serde_json::from_str(reply["message"]["content"].as_str()?).ok()
 }
 
+#[test]
+fn chat_lookup_uses_the_user_question_and_detects_direct_links() {
+    let prompt = question_without_attachment("Mở https://example.com\n\nTệp: ghi-chu.txt\nprivate");
+    let (tool, args) = chat_lookup(prompt);
+    assert_eq!(tool, "fetch_url");
+    assert_eq!(args["url"], "https://example.com");
+    assert_eq!(question_without_attachment("Tệp: ghi-chu.txt\nprivate"), "");
+    assert_eq!(chat_lookup("thủ đô nước Úc").0, "web_search");
+}
+
+struct PendingApproval<'a> {
+    runtime: &'a Runtime,
+    id: &'a str,
+}
+
+impl Drop for PendingApproval<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut approvals) = self.runtime.approvals.lock() {
+            approvals.remove(self.id);
+        }
+    }
+}
+
 async fn agent_loop(
     runtime: &Runtime,
     session: &str,
@@ -879,6 +961,7 @@ async fn agent_loop(
     mut messages: Vec<Value>,
     options: Value,
     tools: Value,
+    question: &str,
     context_size: usize,
     settings: &InferenceSettings,
     info: Option<&Value>,
@@ -900,11 +983,10 @@ async fn agent_loop(
     let mut force_answer = false;
     let thinks = info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let _ = emit(channel, run, session, sequence, counts.usage());
-    // Memory v1 prepends recalled notes to the last user turn; only the question counts.
-    let question = {
-        let last_user = messages.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or_default();
-        last_user.rsplit("Current user message:\n").next().unwrap_or(last_user).trim().to_string()
-    };
+    let question = question.to_string();
+    let workspace = if settings.agent_mode && !settings.agent_workspace.is_empty() {
+        crate::agent::workspace_root(&settings.agent_workspace).ok()
+    } else { None };
     // Every decision about the request comes from the decision model (see agent.rs, "Decision").
     let history = recent_turns(&messages, 2);
     let intent = if settings.agent_mode && steps.is_empty() {
@@ -922,7 +1004,7 @@ async fn agent_loop(
     // A continued answer already has it.
     if settings.agent_mode && steps.is_empty() {
         let args = json!({});
-        let now = crate::agent::run(&client, "current_time", &args, cap).await?;
+        let now = crate::agent::run(&client, "current_time", &args, cap, None).await?;
         let step = json!({"id":Uuid::new_v4().to_string(),"tool":"current_time","title":crate::agent::title("current_time", &args),"args":args,"status":"done","output":now});
         let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
         steps.push(step);
@@ -941,39 +1023,44 @@ async fn agent_loop(
             messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"recent_context","arguments":{}}}]}));
             messages.push(json!({"role":"tool","tool_name":"recent_context","content":recent}));
         }
-        // Questions about the present are searched right away (dated); a weak model (no
-        // reasoning) gets every look-up searched for it.
-        let pre_search = intent.pre_search(&question, thinks);
-        if let Some(query) = pre_search {
-            let args = json!({"query": query});
-            let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":"web_search","title":crate::agent::title("web_search", &args),"args":args,"status":"running","output":""});
-            let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-            let (status, result) = match crate::agent::run(&client, "web_search", &args, cap).await {
-                Ok(text) => ("done", text),
-                Err(error) => ("error", format!("Lỗi: {error}")),
-            };
-            step["status"] = json!(status);
-            step["output"] = json!(crate::agent::truncate(&result, 4_000));
-            let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-            steps.push(step);
-            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"web_search","arguments":args}}]}));
-            messages.push(json!({"role":"tool","tool_name":"web_search","content":result}));
-        }
+    }
+    let lookup = if !settings.web_search || question.is_empty() {
+        None
+    } else if settings.agent_mode {
+        intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
+    } else {
+        Some(chat_lookup(&question))
+    };
+    if let Some((tool, args)) = lookup {
+        let step = app_runs(&client, cap.min(2_000), tool, args.clone(), channel, run, session, sequence).await;
+        messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":tool,"arguments":args}}]}));
+        messages.push(json!({"role":"tool","tool_name":tool,"content":step["output"]}));
+        steps.push(step);
+    }
+    if !steps.is_empty() {
+        assistant.steps = Some(steps.clone());
     }
     // Everything the user wrote and every tool result of this turn: URLs the model opens must
     // come from here (kept apart from `messages`, whose old results get shrunk).
-    let mut seen: String = messages.iter().filter(|m| m["role"] == "user" || m["role"] == "tool").filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
+    let mut seen = question.clone();
+    for step in &steps {
+        if step["status"] == "done" {
+            seen.push('\n');
+            seen.push_str(step["output"].as_str().unwrap_or_default());
+        }
+    }
     let mut nudged = false;
     // Made-up URLs refused this turn; after two, the app opens the best real link itself.
     let mut refused = 0;
     let site = intent.site_label(&question);
     // A question is answered from web_search (SearXNG) and fetch_url; the browser is for opening.
     let tools = crate::agent::tools_for(&intent, &tools);
+    let user_url = crate::agent::supplied_url(&question);
     for round in 0..=crate::agent::MAX_STEPS {
         let last_round = round == crate::agent::MAX_STEPS || force_answer;
         let mut request = json!({"model":model,"messages":messages,"stream":true,"options":options});
         // The final round has no tools so the model must answer with what it has.
-        if !last_round {
+        if !last_round && tools.as_array().is_some_and(|tools| !tools.is_empty()) {
             request["tools"] = tools.clone();
         }
         let before = content.len();
@@ -1026,16 +1113,23 @@ async fn agent_loop(
             // (when nothing was) and opens the best result itself, for any model. llama3.2:1b
             // opened the song in 1 of 3 tries on its own; qwen3.5:2b once said "Đã mở bài hát
             // Hello" with only a Google results page open.
-            if settings.agent_mode && intent.opens() && crate::agent::opened_page(&steps, &site).is_none() {
-                if crate::agent::first_result_url(&steps, &site).is_none() {
+            if !force_answer && settings.agent_mode && intent.opens() && crate::agent::opened_page(&steps, &site).is_none() {
+                if user_url.is_none() && settings.web_search && !question.is_empty()
+                    && crate::agent::first_result_url(&steps, &site).is_none() {
                     let args = json!({"query": intent.query(&question)});
-                    steps.push(app_runs(&client, cap, "web_search", args, channel, run, session, sequence).await);
+                    if !steps.iter().any(|step| crate::agent::same_search(step, "web_search", &args)) {
+                        steps.push(app_runs(&client, cap, "web_search", args, channel, run, session, sequence).await);
+                    }
                 }
-                if let Some(url) = crate::agent::first_result_url(&steps, &site) {
+                if let Some(url) = user_url.clone().or_else(|| crate::agent::first_result_url(&steps, &site)) {
                     let step_entry = app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await;
                     let done = step_entry["status"] == "done";
                     steps.push(step_entry);
                     if done {
+                        if let Some(output) = steps.last().and_then(|step| step["output"].as_str()) {
+                            seen.push('\n');
+                            seen.push_str(output);
+                        }
                         // What the model wrote did not open the page; say what was opened instead.
                         content.clear();
                         let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":""}));
@@ -1043,7 +1137,7 @@ async fn agent_loop(
                 }
             }
             // An answer that is only a broken call written as text is no answer.
-            if crate::agent::looks_like_call_text(&content[before..]) {
+            if crate::agent::looks_like_call_text(content.get(before..).unwrap_or_default()) {
                 content.truncate(before);
                 let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":content.clone()}));
             }
@@ -1063,7 +1157,7 @@ async fn agent_loop(
                 let _ = emit(channel, run, session, sequence, json!({"type":"text_delta","delta":note}));
             }
             // Links no tool returned are flagged, so a made-up address does not look verified.
-            let unverified = crate::agent::unverified_links(&content[before..], &seen);
+            let unverified = crate::agent::unverified_links(content.get(before..).unwrap_or(content), &seen);
             if !unverified.is_empty() {
                 let note = format!("\n\n> ⚠️ Link chưa kiểm chứng (không có trong kết quả tra cứu, có thể sai): {}", unverified.join(", "));
                 content.push_str(&note);
@@ -1080,42 +1174,77 @@ async fn agent_loop(
         for call in calls {
             let tool = call["function"]["name"].as_str().unwrap_or_default().to_string();
             // Weak models send the parameter schema instead of values; fix the call first.
-            let (tool, args, _repaired) = crate::agent::repair_call(&tool, crate::agent::arguments(&call), &intent.query(&question));
+            if !crate::agent::tool_enabled(&tools, &tool) || force_answer {
+                messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
+                continue;
+            }
+            let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, crate::agent::arguments(&call), &intent.query(&question));
+            if !crate::agent::tool_enabled(&tools, &tool) {
+                messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
+                continue;
+            }
+            if let Some(previous) = steps.iter().find(|step| crate::agent::same_search(step, &tool, &args)
+                || (tool == "fetch_url" && step["tool"] == tool && step["args"]["url"] == args["url"])) {
+                messages.push(json!({"role":"tool","tool_name":tool,"content":previous["output"]}));
+                force_answer = true;
+                continue;
+            }
+            let mut blocked = None;
+            if crate::agent::file_tool(&tool) {
+                let path = args["path"].as_str().unwrap_or_default();
+                match workspace.as_deref().ok_or_else(|| "Chọn thư mục làm việc trong Cài đặt.".to_string())
+                    .and_then(|root| crate::agent::workspace_path(root, &tool, path)) {
+                    Ok(target) => args["path"] = json!(target.display().to_string()),
+                    Err(error) => blocked = Some(error),
+                }
+            }
+            let url = args["url"].as_str().unwrap_or_default();
+            if matches!(tool.as_str(), "fetch_url" | "browser_open") && !url.is_empty()
+                && !crate::agent::exact_url_seen(url, &seen) {
+                blocked = crate::agent::ungrounded(&tool, &args, &seen)
+                    .or_else(|| Some("URL cần đến từ tin nhắn người dùng hoặc kết quả công cụ.".to_string()));
+            }
             let id = Uuid::new_v4().to_string();
-            let approval = crate::agent::needs_approval(&tool);
+            let browser_approval = matches!(tool.as_str(), "browser_click" | "browser_type")
+                || (tool == "browser_open" && url.is_empty());
+            let browser_target = if browser_approval { crate::browser::active_target().ok() } else { None };
+            if let Some((_, location)) = &browser_target {
+                args["page"] = json!(location);
+            } else if browser_approval {
+                blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
+            }
+            let approval = blocked.is_none() && (browser_approval || crate::agent::needs_approval(&tool));
             let mut entry = json!({"id":id,"tool":tool,"title":crate::agent::title(&tool, &args),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
             steps.push(entry.clone());
             let index = steps.len() - 1;
             // Once the user denied something this round, further risky calls are denied too.
-            let allowed = if approval && force_answer {
-                false
-            } else if approval {
+            let allowed = if approval {
                 let (sender, receiver) = tokio::sync::oneshot::channel();
                 runtime.approvals.lock().map_err(|_| "Runtime không khả dụng")?.insert(id.clone(), sender);
                 entry["approvalId"] = json!(id);
                 steps[index] = entry.clone();
                 let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":entry}));
-                let answer = tokio::time::timeout(Duration::from_secs(600), receiver).await;
-                if let Ok(mut pending) = runtime.approvals.lock() {
-                    pending.remove(&id);
-                }
+                let pending = PendingApproval { runtime, id: &id };
+                let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
+                drop(pending);
                 matches!(answer, Ok(Ok(true)))
             } else {
                 let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":entry}));
                 true
             };
-            let (status, result) = if !allowed {
+            let (status, result) = if let Some(error) = blocked {
+                refused += usize::from(matches!(tool.as_str(), "browser_open" | "fetch_url"));
+                ("error", format!("Lỗi: {error}"))
+            } else if !allowed {
                 force_answer = true;
                 ("denied", "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.".to_string())
             } else {
                 entry["status"] = json!("running");
                 let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":entry}));
-                let ran = match crate::agent::ungrounded(&tool, &args, &seen) {
-                    Some(refusal) => {
-                        refused += 1;
-                        Err(refusal)
-                    }
-                    None => crate::agent::run(&client, &tool, &args, cap).await,
+                let ran = if browser_target.as_ref().is_some_and(|approved| crate::browser::active_target().as_ref() != Ok(approved)) {
+                    Err("Trang đã thay đổi kể từ lúc xin phép. Hãy đọc lại trang trước khi thao tác.".into())
+                } else {
+                    crate::agent::run(&client, &tool, &args, cap, workspace.as_deref()).await
                 };
                 match ran {
                     Ok(text) => ("done", text),
@@ -1126,10 +1255,11 @@ async fn agent_loop(
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
             entry.as_object_mut().map(|o| o.remove("approvalId"));
             steps[index] = entry.clone();
+            assistant.steps = Some(steps.clone());
             let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":entry}));
             // Only real results count: an error (e.g. the refusal of a made-up URL) quotes that
             // URL, and must not make it "seen" for the model's next try.
-            if status == "done" {
+            if status == "done" && matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs") {
                 seen.push('\n');
                 seen.push_str(&result);
             }
@@ -1138,7 +1268,7 @@ async fn agent_loop(
         // An open request is done once the page is open: qwen3.5:2b kept opening more tabs and wrote
         // an essay after the song was playing. One that keeps inventing URLs (5 refused in a row
         // for vnexpress) gets the best real link opened by the app, for any model.
-        if settings.agent_mode && intent.opens() {
+        if !force_answer && settings.agent_mode && intent.opens() {
             if crate::agent::opened_page(&steps, &site).is_none() && refused >= 2 {
                 if let Some(url) = crate::agent::first_result_url(&steps, &site) {
                     steps.push(app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await);
@@ -2191,7 +2321,7 @@ mod agent_live_tests {
         let model = model_name.as_str();
         let (_, mut assistant) = runtime.store.begin(&session, &run, model, prompt).unwrap();
         let channel: Channel<Value> = Channel::new(|_| Ok(()));
-        let settings = InferenceSettings { agent_mode: true, num_predict: 1536, ..Default::default() };
+        let settings = InferenceSettings { agent_mode: true, web_search: true, num_predict: 1536, ..Default::default() };
         let (mut sequence, mut content, mut thinking, mut metrics) = (0, String::new(), String::new(), None);
         let result = tauri::async_runtime::block_on(async {
             let answer = async {
@@ -2358,15 +2488,9 @@ answer: {answer}");
     }
     /// `cargo test --lib agent_terminal -- --ignored --nocapture`
     #[test]
-    #[ignore]
-    fn agent_terminal() {
-        let (result, answer, steps) = agent_turn("Dùng lệnh terminal để cho tôi biết phiên bản PowerShell trên máy (lệnh $PSVersionTable.PSVersion).", true);
-        show(&steps);
-        println!("result {result:?}\nanswer: {answer}");
-        assert!(steps.iter().any(|s| s["tool"] == "run_command" && s["status"] == "done"));
-        let (_, _, denied) = agent_turn("Chạy lệnh terminal: Get-Date", false);
-        show(&denied);
-        assert!(denied.iter().any(|s| s["tool"] == "run_command" && s["status"] == "denied"));
+    fn agent_has_no_unrestricted_terminal() {
+        let tools = crate::agent::turn_tools(true, true, true);
+        assert!(!crate::agent::tool_enabled(&tools, "run_command"));
     }
 }
 #[cfg(test)]

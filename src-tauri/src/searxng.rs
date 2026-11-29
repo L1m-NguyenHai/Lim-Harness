@@ -40,8 +40,17 @@ fn listening() -> bool {
 /// Starts (or adopts) the local SearXNG. Safe to call repeatedly; returns what it did.
 pub fn start() -> &'static str {
     let Ok(mut state) = STATE.lock() else { return "busy" };
-    if state.is_some() {
-        return "running";
+    if let Some(managed) = state.as_mut() {
+        let stopped = match managed.child.as_mut() {
+            Some(child) => child.try_wait().ok().flatten().is_some(),
+            None => !listening(),
+        };
+        if !stopped {
+            return "running";
+        }
+        #[cfg(windows)]
+        job::close(managed.job);
+        *state = None;
     }
     if !installed() {
         return "not-installed";
@@ -132,6 +141,19 @@ pub fn status() -> serde_json::Value {
     })
 }
 
+#[tauri::command]
+pub async fn start_searxng() -> Result<(), String> {
+    let result = tauri::async_runtime::spawn_blocking(start).await.map_err(|e| e.to_string())?;
+    if !matches!(result, "started" | "running" | "adopted" | "external") {
+        return Err("Không khởi động được SearXNG. Kiểm tra cài đặt và thử lại.".into());
+    }
+    for _ in 0..32 {
+        if listening() { return Ok(()); }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Err("SearXNG chưa phản hồi ở cổng 8888. Bấm Kiểm tra lại sau ít giây.".into())
+}
+
 /// Runs scripts/setup-searxng.ps1 (the same script as the manual setup), streaming its output
 /// as `{"type":"log","line":…}`, then starts SearXNG with the app's lifecycle (not the script's
 /// -Start, whose process would outlive the app). Ends with `done` or `failed`.
@@ -220,7 +242,7 @@ pub fn stop() {
 }
 
 #[cfg(windows)]
-mod job {
+pub(crate) mod job {
     use std::{ffi::c_void, path::Path};
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
@@ -251,12 +273,13 @@ mod job {
         unsafe { CloseHandle(job as HANDLE) };
     }
     pub fn terminate(job: isize) {
-        unsafe {
-            TerminateJobObject(job as HANDLE, 0);
-            CloseHandle(job as HANDLE);
-        }
+        terminate_members(job);
+        close(job);
     }
-    fn assign(job: isize, pid: u32) -> bool {
+    pub fn terminate_members(job: isize) {
+        unsafe { TerminateJobObject(job as HANDLE, 0) };
+    }
+    pub fn assign(job: isize, pid: u32) -> bool {
         unsafe {
             let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
             if process.is_null() {

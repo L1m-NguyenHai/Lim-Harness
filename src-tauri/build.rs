@@ -1,4 +1,6 @@
 fn main() {
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/icon.png");
     // Tauri embeds its Common-Controls v6 manifest only into the app binary. With the
     // "unstable" feature the library also needs it at load time, so the unit-test binary
     // failed with STATUS_ENTRYPOINT_NOT_FOUND. Embed the same manifest into every target.

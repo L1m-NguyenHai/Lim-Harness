@@ -1,8 +1,8 @@
-# Lim Harness — Frontend design system v0.7
+# Open Harness — Frontend design system v0.7
 
 ## Direction
 
-Chat-first desktop harness inspired by Odysseus: one compact left sidebar and a broad chat canvas. Minimal zinc surfaces (white light, near-black dark) with a single green accent; visual direction referenced from canirun.ai (look only, no code or assets copied). Light is the default theme. Vietnamese copy and Tauri native window chrome. Keep chat, memory, modules and settings. Session history stays in the sidebar and search.
+Chat-first desktop harness inspired by Odysseus: one compact left sidebar and a broad chat canvas. Neutral surfaces support blue for primary actions, selection, and focus, and orange for the logo crossing and caution states. Green remains a success indicator. Light is the default theme. Vietnamese copy and Tauri native window chrome. Keep chat, memory, modules and settings. Session history stays in the sidebar and search.
 
 Verified reference: `odysseus/assets/branding/odysseus-browser.jpg`, `odysseus/static/index.html` (sidebar, welcome and composer) and `odysseus/static/css/01-agent-chat.css` (sidebar, history and compact-height rules). This is a visual/interaction reference; no Odysseus source code or assets are copied into the shipped UI. Odysseus remains unchanged.
 
@@ -10,7 +10,7 @@ UI UX Pro Max quick reference informs accessibility and interaction. Its CLI did
 
 ## Tokens
 
-Implementation source: `src/tokens.css`; theme layer `src/console.css`. Light: background/surface #ffffff, sidebar #fafafa, text #18181b, muted #52525b, border #e4e4e7, accent #15803d with white text. Dark: background #09090b, surface #111113, text #fafafa, muted #a1a1aa, border #27272a, accent #4ade80 with #052e16 text. `npm run test:colors`: minimum 5.02:1 light, 6.63:1 dark.
+Tokens live in `src/tokens.css` and theme styles in `src/console.css`. Light mode primary blue is #1d56ce with white labels. Dark mode uses #83b7ff with #08152c labels. The decorative orange in the logo has a separate token from the orange used for readable caution text. Run `npm run test:colors` to verify text contrast.
 
 Fonts: Geist (sans) for UI and prose, Geist Mono for technical labels (section labels in lowercase, model names, numbers, hints, chips). Bundled locally via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (OFL-1.1, includes Vietnamese subset); no font CDN. Body 14px, chat 15px, hints 12px, welcome title 34px mono. Pills (999px) for chips/model buttons, 7–8px radius for controls, 12–14px for composer and windows.
 
@@ -43,10 +43,12 @@ Use explicit state text, layer-specific progress, cancellation and retry. Preser
 
 ## Logo
 
-Original geometric connection mark: two open bracket shapes around a shared diamond core. No letter initial. The mark represents the harness connecting capabilities around a model/core.
+Model avatars are separate from the Open Harness logo. Chat and Cookbook share the same model-family mapping. The bundled SVGs come from [Lobe Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` 1.106.0, with its MIT license in `public/model-icons/LICENSE.txt`. Unrecognized model names use a generic chip icon.
+
+The Open Harness mark pairs an open O with interlaced H strokes. An orange crossing anchors the blue symbol. Small placements use the mark alone, matching the supplied logo reference without the wordmark or APP line.
 
 - `src/Logo.tsx`: inline vector with currentColor for adaptive UI themes; used in sidebar, welcome and assistant avatar.
 - `public/logo.svg`: transparent standalone vector.
-- `public/app-icon.svg`: dark rounded tile for app/browser identity.
+- `public/app-icon.svg`: blue, cyan, and orange mark on a rounded navy tile for app/browser identity.
 - `src-tauri/icons/icon.png` and `icon.ico`: generated from app-icon.svg using the Tauri icon CLI; generation previews in `artifacts/icon-build/`.
 - Keep the same geometry across assets; decorative instances are hidden from screen readers, while enclosing controls retain accessible names.

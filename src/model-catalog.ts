@@ -1,4 +1,4 @@
-import bundledCatalog from "./data/model-catalog.json";
+import bundledCatalog from "./data/model-catalog.json" with { type: "json" };
 
 export type Hardware = {
   cpu: string | null;
@@ -54,6 +54,7 @@ export type ModelFit = {
 export type AssessmentMode = "auto" | "gpu" | "ram";
 
 const GIB = 1024 ** 3;
+const HOST_RAM_RESERVE = 2 * GIB;
 function knownBytes(value: number | null): number | null {
   return value !== null && Number.isFinite(value) && value >= 0
     ? value
@@ -84,17 +85,17 @@ export function getModelFit(
   const ramFree = knownBytes(hardware.ramAvailableBytes);
   // Keep GPU and host RAM separate; never add the pools to claim a fit.
   const gpuBudget = gpuFree === null ? null : Math.max(0, gpuFree - Math.max(GIB, gpuFree * 0.2));
-  const ramBudget = ramFree === null ? null : Math.max(0, ramFree - Math.max(2 * GIB, ramFree * 0.2));
+  const ramBudget = ramFree === null ? null : Math.max(0, ramFree - Math.max(HOST_RAM_RESERVE, ramFree * 0.2));
   const gpuCanFit = gpuBudget !== null && estimated <= gpuBudget;
   const ramCanFit = ramBudget !== null && estimated <= ramBudget;
   const gpuFits = assessment !== "ram" && gpuCanFit;
   const ramFits = assessment !== "gpu" && ramCanFit;
   const suggestedBudget = gpuFits ? gpuBudget : ramFits ? ramBudget : null;
-  const contextTokens: 4096 | 8192 = suggestedBudget !== null && estimateMemoryBytes(model, 8192) <= suggestedBudget ? 8192 : 4096;
+  const contextTokens: 4096 | 8192 = suggestedBudget !== null && (!model.maxContext || model.maxContext >= 8192) && estimateMemoryBytes(model, 8192) <= suggestedBudget ? 8192 : 4096;
   const base = {
     contextTokens,
     estimatedMemoryGiB: Math.ceil(estimated / GIB * 10) / 10,
-    assumptions: "Weights × 1,10 + 0,75 GiB runtime + KV ước lượng theo params/context; dự phòng ≥1 GiB/20% GPU hoặc ≥2 GiB/20% RAM. Không phải benchmark.",
+    assumptions: "Weights × 1,10 + 0,75 GiB runtime + KV ước lượng theo params/context. Chừa ≥1 GiB/20% khi tính VRAM, ≥2 GiB/20% khi tính chế độ RAM. GPU vẫn cần RAM hệ thống cho quá trình nạp và runtime.",
   };
   const budget = assessment === "gpu" ? gpuBudget : assessment === "ram" ? ramBudget : gpuFits ? gpuBudget : ramFits ? ramBudget : Math.max(gpuBudget ?? 0, ramBudget ?? 0) || null;
   // SCORE is machine-fit only: 50 at the memory limit, 100 with >=2x headroom.
@@ -103,22 +104,21 @@ export function getModelFit(
   if (model.maxContext && context > model.maxContext) {
     return { ...base, status: "limited", mode: "unknown", score: 0, reason: `Context ${contextLabel} vượt mức ${model.maxContext.toLocaleString("vi-VN")} được công bố cho tag này.` };
   }
-  if (gpuFits && ramCanFit) {
-    return {
-      ...base, score, status: model.metadataStatus === "partial" ? "caution" : "recommended", mode: "gpu",
-      reason: `Ước lượng vừa VRAM trống ở context ${contextLabel}, đã chừa bộ nhớ dự phòng; RAM trống cũng đủ theo ước lượng. Ollama vẫn cần xác nhận GPU khi nạp.`,
-    };
-  }
   if (gpuFits) {
+    // A GPU fit does not require a second model-sized allocation in the host RAM budget.
+    const caveats = [
+      ramFree === null ? "chưa đo được RAM hệ thống" : ramFree <= HOST_RAM_RESERVE ? "RAM hệ thống trống từ 2 GiB trở xuống, có thể thiếu khi nạp" : "",
+      model.metadataStatus === "partial" ? "metadata model còn thiếu" : "",
+    ].filter(Boolean);
     return {
-      ...base, score, status: "caution", mode: "gpu",
-      reason: `VRAM có vẻ đủ ở context ${contextLabel}, nhưng ${ramBudget === null ? "chưa đo được RAM trống" : "RAM trống thấp theo ước lượng"}. Chưa xác nhận nạp được model.`,
+      ...base, score, status: caveats.length ? "caution" : "recommended", mode: "gpu",
+      reason: `Ước lượng vừa VRAM ở context ${contextLabel} sau khi chừa dự phòng.${caveats.length ? ` Cân nhắc vì ${caveats.join(" và ")}.` : ""} Khả năng nạp thực tế do Ollama xác nhận.`,
     };
   }
   if (ramFits) {
     return {
       ...base, score, status: assessment === "ram" && model.metadataStatus !== "partial" ? "recommended" : "caution", mode: "ram",
-      reason: assessment === "ram" ? `Ước lượng vừa RAM trống ở context ${contextLabel}, đã chừa dự phòng. Chưa xác nhận tốc độ CPU/offload.` : `Có thể dùng RAM ở context ${contextLabel} theo ước lượng; ${gpuBudget === null ? "chưa biết VRAM trống" : "VRAM trống chưa đủ cho toàn bộ model"}. Chưa xác nhận CPU/offload, tốc độ hoặc hỗ trợ GPU.`,
+      reason: assessment === "ram" ? `Ước lượng vừa RAM trống ở context ${contextLabel}, đã chừa dự phòng.${model.metadataStatus === "partial" ? " Cân nhắc vì metadata model còn thiếu." : ""} Chưa xác nhận tốc độ CPU/offload.` : `Có thể dùng RAM ở context ${contextLabel} theo ước lượng; ${gpuBudget === null ? "chưa biết VRAM trống" : "VRAM trống chưa đủ cho toàn bộ model"}. Chưa xác nhận CPU/offload, tốc độ hoặc hỗ trợ GPU.`,
     };
   }
   if (assessment === "gpu" ? gpuBudget === null : assessment === "ram" ? ramBudget === null : gpuBudget === null || ramBudget === null) {
