@@ -1,4 +1,5 @@
 use crate::{
+    chatgpt::{self, ChatGpt, PlanAccess},
     storage::{estimate_tokens, InferenceSettings, Message, Session, Snapshot, Store},
     vault,
 };
@@ -12,7 +13,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{ipc::Channel, State};
+use tauri::{ipc::Channel, State, Webview};
 use tokio::sync::{watch, OwnedRwLockReadGuard, RwLock};
 use uuid::Uuid;
 
@@ -271,9 +272,18 @@ pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value,
 }
 #[tauri::command]
 pub async fn list_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
-    let response = state
+    ollama_model_names(&state, "/api/tags").await
+}
+
+#[tauri::command]
+pub async fn list_running_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
+    ollama_model_names(&state, "/api/ps").await
+}
+
+async fn ollama_model_names(runtime: &Runtime, endpoint: &str) -> Result<Vec<String>, String> {
+    let response = runtime
         .client
-        .get(format!("{OLLAMA}/api/tags"))
+        .get(format!("{OLLAMA}{endpoint}"))
         .timeout(Duration::from_secs(8))
         .send()
         .await
@@ -297,30 +307,50 @@ pub async fn list_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, 
 #[tauri::command]
 pub async fn start_turn(
     state: State<'_, Arc<Runtime>>,
+    chatgpt: State<'_, ChatGpt>,
+    view: Webview,
     session_id: String,
     text: String,
     model: String,
+    cloud_preview: Option<String>,
+    reasoning_effort: Option<String>,
     on_event: Channel<Value>,
 ) -> Result<String, String> {
-    let model_guard = state.foreground_read().await?;
     let text = text.trim().to_string();
     let model = model.trim().to_string();
+    if model.is_empty() || model.len() > 200 || model.contains(['\r', '\n']) {
+        return Err("Chọn model hợp lệ trước khi gửi".into());
+    }
+    let cloud = if let Some(slug) = model.strip_prefix(chatgpt::MODEL_PREFIX) {
+        chatgpt::main_view(&view)?;
+        if slug.is_empty() || !slug.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)) {
+            return Err("Chọn model ChatGPT trong danh sách trước khi gửi.".into());
+        }
+        let approved = cloud_preview.as_deref().ok_or("Hãy kiểm tra nội dung trước khi gửi tới ChatGPT.")?;
+        let outgoing = crate::privacy::approved_payload(&text, approved)?;
+        chatgpt::validate_effort(reasoning_effort.as_deref())?;
+        let access = chatgpt.plan_access()?.ok_or("Kết nối lại gói ChatGPT trong Cookbook.")?;
+        Some(CloudTurn { access, outgoing, reasoning_effort })
+    } else {
+        if cloud_preview.is_some() || reasoning_effort.is_some() {
+            return Err("Bản xem trước và mức suy luận này chỉ áp dụng cho model ChatGPT.".into());
+        }
+        None
+    };
+    let model_guard = if cloud.is_none() { Some(state.foreground_read().await?) } else { None };
     let (context_size, settings) = state.store.session_config(&session_id)?;
-    let memory_target = crate::memory_runtime::capture_target(&state)?;
+    let memory_target = if cloud.is_none() { crate::memory_runtime::capture_target(&state)? } else { None };
     // Message size in bytes: what the window can hold (~3 bytes/token), capped at 8.000.
 
-    let maximum = input_budget(context_size, &settings)
+    let maximum = if cloud.is_some() { 8000 } else { input_budget(context_size, &settings)
         .saturating_sub(16)
         .saturating_mul(3)
-        .min(8_000);
+        .min(8000) };
     if maximum == 0 {
         return Err(format!("Context {context_size} không còn chỗ cho tin nhắn sau khi dành {} token output và system prompt. Giảm output/system prompt hoặc tăng context.",settings.output_reserve()));
     }
     if text.is_empty() || text.len() > maximum {
         return Err(format!("Tin nhắn cần từ 1 đến {maximum} byte UTF-8 với context {context_size}. Rút gọn nội dung, giảm system prompt/output hoặc tăng context trong cài đặt."));
-    }
-    if model.is_empty() || model.len() > 200 || model.contains(['\r', '\n']) {
-        return Err("Chọn model Ollama hợp lệ trước khi gửi".into());
     }
     let run_id = Uuid::new_v4().to_string();
     let (cancel, receiver) = watch::channel(false);
@@ -381,6 +411,7 @@ pub async fn start_turn(
             receiver,
             model_guard,
             memory_target,
+            cloud,
         )
         .await;
     });
@@ -398,6 +429,9 @@ pub async fn continue_turn(
     let model_guard = state.foreground_read().await?;
     let memory_target = state.store.memory_turn_target(&message_id)?;
     let model = model.trim().to_string();
+    if model.starts_with(chatgpt::MODEL_PREFIX) {
+        return Err("Gửi một tin nhắn mới để tiếp tục với ChatGPT.".into());
+    }
     if model.is_empty() || model.len() > 200 || model.contains(['\r', '\n']) {
         return Err("Chọn model Ollama hợp lệ trước khi tiếp tục".into());
     }
@@ -455,8 +489,9 @@ pub async fn continue_turn(
             on_event,
             sequence,
             receiver,
-            model_guard,
+            Some(model_guard),
             memory_target,
+            None,
         )
         .await;
     });
@@ -477,6 +512,12 @@ pub fn cancel_turn(
     Ok(false)
 }
 
+pub(crate) struct CloudTurn {
+    access: PlanAccess,
+    outgoing: String,
+    reasoning_effort: Option<String>,
+}
+
 pub(crate) async fn run_turn(
     runtime: Arc<Runtime>,
     session: String,
@@ -489,8 +530,9 @@ pub(crate) async fn run_turn(
     channel: Channel<Value>,
     mut sequence: u64,
     mut cancelled: watch::Receiver<bool>,
-    _model_guard: OwnedRwLockReadGuard<()>,
+    _model_guard: Option<OwnedRwLockReadGuard<()>>,
     memory_target: Option<(String, String)>,
+    cloud: Option<CloudTurn>,
 ) {
     // A continuation starts from the saved partial answer and reasoning.
     let mut content = assistant.text.clone();
@@ -502,6 +544,13 @@ pub(crate) async fn run_turn(
         tokio::select! {
             _=cancelled.changed()=>Err("__cancelled__".into()),
             result=tokio::time::timeout(Duration::from_secs(300),async {
+                if let Some(cloud) = &cloud {
+                    let slug = model.strip_prefix(chatgpt::MODEL_PREFIX).ok_or("Model ChatGPT không hợp lệ.")?;
+                    return cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
+                        content.push_str(delta);
+                        emit(&channel, &run, &session, &mut sequence, json!({"type":"text_delta","delta":delta}))
+                    }).await.map(|()| false);
+                }
                 match &text {
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                     None => continue_generate(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
@@ -524,7 +573,9 @@ pub(crate) async fn run_turn(
         Err(e) => ("failed", Some(e)),
     };
     assistant.status = Some(status.into());
-    let persisted = crate::memory_runtime::finish_turn(
+    let persisted = if cloud.is_some() {
+        runtime.store.finish(&session, &assistant, status, error.as_deref())
+    } else { crate::memory_runtime::finish_turn(
         &runtime,
         &session,
         &assistant,
@@ -533,7 +584,7 @@ pub(crate) async fn run_turn(
         &model,
         context_size,
         memory_target,
-    );
+    ) };
     if let Ok(mut active) = runtime.active.lock() {
         if active.get(&session).is_some_and(|a| a.id == run) {
             active.remove(&session);

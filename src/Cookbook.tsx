@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, Cpu, Download, ExternalLink, Flame, Globe, HardDrive, Layers3, RefreshCw, Search, Settings, Square, Trash2, Unplug, X } from "lucide-react";
 import { CONTEXT_SIZES, native } from "./core";
+import { ChatGptSettings } from "./ChatGptSettings";
 import { AirllmLab, type AirllmControls } from "./Airllm";
 import { cookbook } from "./cookbook-api";
 import type { CookbookSnapshot, InstalledModel, SetupEvent } from "./cookbook-api";
@@ -18,6 +19,7 @@ const tabs = [
   { id: "active", label: "Đang chạy", icon: Cpu },
   { id: "launch", label: "Nạp model", icon: Flame },
   { id: "download", label: "Tải model", icon: Download },
+  { id: "subscriptions", label: "Gói AI", icon: Globe },
   { id: "airllm", label: "AirLLM", icon: Layers3 },
   { id: "settings", label: "Cài đặt", icon: Settings },
 ] as const;
@@ -31,9 +33,11 @@ const compact = (value: number) => new Intl.NumberFormat("vi-VN", { notation: "c
 const variantBase = (id: string) => /^hf\.co\//i.test(id) ? id.split(":")[0] : id.replace(/-(?:i?q[1-8](?:_[a-z0-9]+)*|bf16|fp16|f16|f32)$/i, "");
 const variantGroup = (id: string) => variantBase(id).toLowerCase();
 
-export default function Cookbook({ lab, visible, tab, selectedModel, contextSize, modelMax, chatBusy, onTabChange, onInventory, onSelected, onDeleted, onContext, onChat, onSetup }: {
+export default function Cookbook({ lab, visible, tab, selectedModel, contextSize, modelMax, chatBusy, onTabChange, onInventory, subscriptionModelError, onSubscriptionsChanged, onSelected, onDeleted, onContext, onChat, onSetup }: {
   lab: AirllmControls; visible: boolean; tab: CookbookTab; selectedModel: string; contextSize: number; modelMax: number | null; chatBusy: boolean;
   onTabChange: (tab: CookbookTab) => void; onInventory: (available: boolean, names: string[]) => void;
+  onSubscriptionsChanged: () => void;
+  subscriptionModelError: string;
   onSelected: (model: string, context: number) => void; onDeleted: (model: string) => void; onContext: (context: number) => void; onChat: () => void; onSetup: () => void;
 }) {
   const [snapshot, setSnapshot] = useState<CookbookSnapshot | null>(null);
@@ -300,7 +304,10 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
     </div>
 
     <div className="cookbook-panel" id="cookbook-panel" role="tabpanel" aria-labelledby={`cookbook-tab-${tab}`}>
-      {tab === "airllm" ? <AirllmLab lab={lab} chatBusy={chatBusy} onSetup={onSetup} /> : <>
+      {tab === "subscriptions" ? <div className="cookbook-subscriptions">
+        <ChatGptSettings visible={visible} modelError={subscriptionModelError} onConnectionChange={onSubscriptionsChanged} />
+      </div>
+        : tab === "airllm" ? <AirllmLab lab={lab} chatBusy={chatBusy} onSetup={onSetup} /> : <>
       {!native && <p className="cookbook-callout">Mở ứng dụng desktop để đọc cấu hình máy, tải và nạp model.</p>}
       {error && <p className="cookbook-callout cookbook-error" role="alert">{error}</p>}
       {tab === "download" && catalogBusy && <p className="cookbook-callout" role="status">Đang cập nhật danh mục từ Ollama và Hugging Face. Bảng đang hiển thị dữ liệu có sẵn.</p>}

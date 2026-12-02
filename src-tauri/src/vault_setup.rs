@@ -129,8 +129,14 @@ fn registered_vault(registry: &serde_json::Value, target: &Path) -> bool {
         })
 }
 
-#[cfg(windows)]
 fn launch_uri(uri: &str) -> Result<(), String> {
+    open_external_uri(uri).map_err(|_| {
+        "Không mở được Obsidian. Cài và mở Obsidian một lần để đăng ký liên kết obsidian://.".into()
+    })
+}
+
+#[cfg(windows)]
+pub(crate) fn open_external_uri(uri: &str) -> std::io::Result<()> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
     #[link(name = "shell32")]
     extern "system" {
@@ -157,16 +163,13 @@ fn launch_uri(uri: &str) -> Result<(), String> {
         )
     };
     if result <= 32 {
-        return Err(
-            "Không mở được Obsidian. Cài và mở Obsidian một lần để đăng ký liên kết obsidian://."
-                .into(),
-        );
+        return Err(std::io::Error::other("ShellExecuteW could not open the URI"));
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn launch_uri(uri: &str) -> Result<(), String> {
+pub(crate) fn open_external_uri(uri: &str) -> std::io::Result<()> {
     let program = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -174,10 +177,9 @@ fn launch_uri(uri: &str) -> Result<(), String> {
     };
     let status = std::process::Command::new(program)
         .arg(uri)
-        .status()
-        .map_err(|e| e.to_string())?;
+        .status()?;
     if !status.success() {
-        return Err("Không mở được Obsidian. Kiểm tra ứng dụng và liên kết obsidian://.".into());
+        return Err(std::io::Error::other("The system opener rejected the URI"));
     }
     Ok(())
 }

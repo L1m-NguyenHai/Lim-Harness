@@ -11,6 +11,30 @@
 .cookbook-callout { padding: 9px 14px; border-bottom: 1px solid var(--border); color: var(--muted); background: var(--background); overflow-wrap: anywhere; margin: 0; }
 .cookbook-error { color: var(--text); border-left: 3px solid var(--accent); }
 .cookbook h2 { font-size: 14px; font-weight: 600; margin: 0; line-height: 1.5; }
+.cookbook-subscriptions {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: clamp(16px, 5cqw, 40px);
+}
+.chatgpt-connection {
+  width: min(100%, 460px);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: clamp(20px, 5cqw, 36px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--background);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.chatgpt-connection h2 { font-size: 20px; }
+.chatgpt-connection p { margin: 0; color: var(--muted); line-height: 1.55; }
+.chatgpt-connection p:empty { display: none; }
+.chatgpt-connection a { color: var(--accent); }
+.chatgpt-connection-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.cookbook .chatgpt-connection-actions button { min-height: 36px; padding-inline: 12px; white-space: normal; }
 .cookbook-direct { padding: 14px 16px 16px; background: var(--background); border-bottom: 1px solid var(--border); }
 .cookbook-direct:not([open]) { padding: 10px 16px; }
 .cookbook-direct > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; list-style: none; }

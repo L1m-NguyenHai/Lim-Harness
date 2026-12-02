@@ -2,9 +2,11 @@ mod agent;
 mod airllm;
 mod browser;
 mod catalog;
+mod chatgpt;
 mod cookbook;
 mod memory;
 mod memory_runtime;
+mod privacy;
 mod runtime;
 mod searxng;
 mod storage;
@@ -41,6 +43,7 @@ pub fn run() {
             std::fs::create_dir_all(&directory)?;
             let store = storage::Store::open(&directory.join("harness.sqlite3"))
                 .map_err(std::io::Error::other)?;
+            app.manage(chatgpt::ChatGpt::new(&store));
             let runtime = runtime::Runtime::new(store).map_err(std::io::Error::other)?;
             let runtime = Arc::new(runtime);
             memory_runtime::start_worker(Arc::clone(&runtime));
@@ -58,6 +61,12 @@ pub fn run() {
             airllm::airllm_status,
             airllm::airllm_task,
             airllm::airllm_stop,
+            chatgpt::chatgpt_status,
+            chatgpt::chatgpt_models,
+            chatgpt::chatgpt_preview,
+            chatgpt::chatgpt_sign_in,
+            chatgpt::chatgpt_sign_out,
+            chatgpt::chatgpt_test,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,
@@ -77,6 +86,7 @@ pub fn run() {
             memory_runtime::read_memory,
             memory_runtime::retry_memory_job,
             runtime::list_models,
+            runtime::list_running_models,
             runtime::agent_setup_status,
             runtime::install_ollama,
             searxng::install_searxng,

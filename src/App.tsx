@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AgentSetup } from "./AgentSetup";
 import { useAirllm } from "./Airllm";
 import Logo from "./Logo";
@@ -8,7 +8,7 @@ import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
 import { CONTEXT_SIZES, core, native, defaultInference, browser } from "./core";
-import type { InferenceSettings, RunEvent, RunUsage } from "./core";
+import type { ChatGptModel, InferenceSettings, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
 import { MessageActivity, WebSources } from "./AgentSteps";
@@ -21,7 +21,6 @@ import {
   AudioLines,
   BookOpen,
   Check,
-  ChevronDown,
   Cpu,
   FileText,
   Layers3,
@@ -63,6 +62,12 @@ const moduleIcons: Record<string, LucideIcon> = {
 type ToolPage = Exclude<Page, "chat">;
 type Attachment = { name: string; text: string };
 type ComposerDraft = { text: string; attachment: Attachment | null };
+type CloudReview = { session: string; model: string; effort: string; raw: string; text: string };
+const MarkdownReply = lazy(() => import("./MarkdownReply"));
+const chatGptPrefix = "chatgpt:";
+const effortLabel: Record<string, string> = {
+  none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
+};
 const emptyComposer: ComposerDraft = { text: "", attachment: null };
 const inferencePanelPreference = "lim-inference-open-v2";
 function messageText(draft: string, attachment: Attachment | null) {
@@ -153,6 +158,15 @@ export default function App() {
   const [noteContent, setNoteContent] = useState("");
   const [ready, setReady] = useState(!native);
   const [models, setModels] = useState<string[]>([]);
+  const [runningModels, setRunningModels] = useState<string[]>([]);
+  const [cloudModels, setCloudModels] = useState<ChatGptModel[]>([]);
+  const [cloudModelError, setCloudModelError] = useState("");
+  const [cloudModel, setCloudModel] = useState("");
+  const [effortByModel, setEffortByModel] = useState<Record<string, string>>({});
+  const [cloudReview, setCloudReview] = useState<CloudReview | null>(null);
+  const [reviewingCloud, setReviewingCloud] = useState(false);
+  const cloudRefresh = useRef(0);
+  const modelPicker = useRef<HTMLSelectElement>(null);
   const [ollamaAvailable, setOllamaAvailable] = useState<boolean | null>(null);
   const [modelError, setModelError] = useState("");
   const [runtimeError, setRuntimeError] = useState("");
@@ -211,10 +225,18 @@ export default function App() {
     webSearch: savedConfig.webSearch ?? savedConfig.agentMode ?? inferenceSettings.webSearch };
   if (legacyThink > 0) effective.numPredict = Math.min(8192, effective.numPredict + legacyThink);
   const messageLimit = maxMessageBytes(effective.contextSize, effective.numPredict, effective.systemPrompt);
-  const payload = messageText(draft, attachment);
+  const activeCloudModel = cloudModels.find(({ slug }) => slug === cloudModel);
+  const effortOptions = activeCloudModel?.reasoning_efforts ?? [];
+  const savedEffort = effortByModel[cloudModel];
+  const cloudEffort = effortOptions.includes(savedEffort) ? savedEffort : "";
+  const selectedModel = cloudModel ? chatGptPrefix + cloudModel : state.preferences.model;
+  const modelLabel = cloudModel ? activeCloudModel?.display_name ?? cloudModel : state.preferences.model;
+  const payload = messageText(draft, cloudModel ? null : attachment);
+  const review = cloudReview?.session === session.id && cloudReview.model === cloudModel
+    && cloudReview.effort === cloudEffort && cloudReview.raw === payload && !attachment ? cloudReview : null;
   const payloadBytes = utf8Bytes(payload);
   const messageLimitLabel = messageLimit.toLocaleString("vi-VN");
-  const payloadTooLarge = payloadBytes > messageLimit;
+  const payloadTooLarge = payloadBytes > (cloudModel ? 8000 : messageLimit);
   const effectiveKey = JSON.stringify(effective);
   // Keyed by value so a refreshed snapshot with identical settings does not reset the panel draft.
   const panelSettings = useMemo<InferenceSettings>(() => { const { contextSize: _context, ...settings } = JSON.parse(effectiveKey) as SessionConfig; return settings; }, [effectiveKey]);
@@ -245,12 +267,11 @@ export default function App() {
     setCookbookTab(tab);
     setPage("cookbook");
   }
-  const setupAction = ollamaAvailable !== true ? "Thiết lập Ollama" : models.length ? "Chọn model" : "Tải model";
-  const needsModel = !state.preferences.model || (ollamaAvailable === true && !models.includes(state.preferences.model));
+  const needsModel = cloudModel ? !activeCloudModel : !state.preferences.model
+    || ollamaAvailable !== true || ![...models, ...runningModels].includes(state.preferences.model);
   function setupChat() {
-    if (ollamaAvailable !== true) setPage("settings");
-    else if (!models.length) openCookbook("download");
-    else setPage("settings");
+    if (cloudModel && !activeCloudModel) openCookbook("subscriptions");
+    else modelPicker.current?.focus();
   }
   function windowProps(id: ToolPage) {
     return { id, title: toolTitles[id], mode: windows[id], zIndex: 100 + windowOrder.indexOf(id),
@@ -282,6 +303,7 @@ export default function App() {
         setInferenceSettings(snapshot.inferenceSettings);
         setReady(true);
         void refreshModels();
+        void refreshCloudModels();
       } catch (error) { if (alive) setRuntimeError(String(error)); }
     }
     void loadCore();
@@ -291,18 +313,35 @@ export default function App() {
   async function refreshModels() {
     setModelError("");
     try {
-      const names = await core.models();
+      const [names, loaded] = await Promise.all([core.models(), core.runningModels().catch(() => [])]);
       setModels(names);
+      setRunningModels(loaded);
       setOllamaAvailable(true);
       if (!names.length) setModelError("Ollama chưa có model. Mở Cookbook để tải model.");
     } catch (error) {
       setOllamaAvailable(false);
+      setModels([]);
+      setRunningModels([]);
       setModelError(String(error));
+    }
+  }
+  async function refreshCloudModels() {
+    const request = ++cloudRefresh.current;
+    try {
+      const available = await core.chatGptModels();
+      if (request === cloudRefresh.current) {
+        setCloudModels(available);
+        setCloudModelError("");
+      }
+    } catch (error) {
+      if (request === cloudRefresh.current) setCloudModelError(String(error));
     }
   }
   async function chooseModel(model: string) {
     try {
       await core.setModel(model);
+      setCloudModel("");
+      setCloudReview(null);
       setState((c) => ({ ...c, preferences: { ...c.preferences, provider: "ollama", model } }));
       if (model) { setPage("chat"); composer.current?.focus(); }
     } catch (error) { setRuntimeError(String(error)); }
@@ -455,12 +494,28 @@ export default function App() {
     setState((c) => ({ ...c, active: id }));
     setPage("chat");
   }
-  async function send() {
+  async function send(approved?: CloudReview) {
     const text = payload;
     if (!text || !ready || runLock.current.has(session.id)) return;
     if (!native) { setRuntimeError("Mở ứng dụng desktop bằng npm run tauri dev để dùng Ollama và vault."); return; }
-    if (needsModel || ollamaAvailable === false) { setupChat(); return; }
+    if (needsModel) { setupChat(); return; }
     if (payloadTooLarge) return;
+    if (cloudModel) {
+      if (attachment) { setRuntimeError("Gỡ tệp đính kèm trước khi gửi tới ChatGPT."); return; }
+      if (!approved) {
+        if (reviewingCloud) return;
+        setRuntimeError("");
+        setReviewingCloud(true);
+        try {
+          const filtered = await core.chatGptPreview(text);
+          setCloudReview({ session: session.id, model: cloudModel, effort: cloudEffort, raw: text, text: filtered });
+        } catch (error) { setRuntimeError(String(error)); }
+        finally { setReviewingCloud(false); }
+        return;
+      }
+      if (approved !== review) return;
+    }
+    setCloudReview(null);
     const sessionId = session.id;
     const userId = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
@@ -487,7 +542,7 @@ export default function App() {
                   role: "assistant",
                   text: "",
                   source: "model",
-                  model: state.preferences.model,
+                  model: selectedModel,
                   status: "running",
                 },
               ],
@@ -495,7 +550,8 @@ export default function App() {
           : s,
       ),
     }));
-    await streamRun(sessionId, assistantId, userId, (receive) => core.start(sessionId, text, state.preferences.model, receive));
+    const cloud = approved ? { cloudPreview: approved.text, reasoningEffort: approved.effort || undefined } : undefined;
+    await streamRun(sessionId, assistantId, userId, (receive) => core.start(sessionId, text, selectedModel, receive, cloud));
   }
   // Shared by send and continue: applies run events to the session's messages and
   // reloads the authoritative transcript when the run ends.
@@ -824,9 +880,15 @@ export default function App() {
           {(
             <header className="topbar">
               <span className="session-title">{session.title}</span>
-              <div className="runtime-hud" aria-label="Cấu hình model hiện tại"><span className="hud-model" title={state.preferences.model}>{state.preferences.model || "Ollama · chưa chọn model"}</span>{!needsModel && <span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span>}<ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={Boolean(vaultPath)} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} /></div>
+              <div className="runtime-hud" aria-label="Cấu hình model hiện tại">
+                <span className="hud-model" title={modelLabel}>{modelLabel || "Chưa chọn model"}</span>
+                {cloudModel ? <span>Gói ChatGPT</span> : <>
+                  {!needsModel && <span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span>}
+                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={Boolean(vaultPath)} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
+                </>}
+              </div>
               <button className={`icon-button browser-toggle ${browserOpen ? "on" : ""}`} aria-label="Trình duyệt" title={browserOpen ? "Ẩn trình duyệt" : "Mở trình duyệt bên cạnh"} aria-pressed={browserOpen} onClick={() => (browserOpen ? setBrowserOpen(false) : showBrowser())}><Globe size={17} /></button>
-              <button className={`icon-button inference-toggle ${inferenceDirty ? "has-draft" : ""}`} aria-label={inferenceDirty ? "Tham số chạy model · có thay đổi chưa áp dụng" : "Tham số chạy model"} title="Tham số chạy model" aria-expanded={inferenceOpen} aria-controls="inference-heading" onClick={() => { if (!inferenceOpen && narrow()) setBrowserOpen(false); setInferenceOpen((open) => !open); }}><Settings2 size={17} /></button>
+              {!cloudModel && <button className={`icon-button inference-toggle ${inferenceDirty ? "has-draft" : ""}`} aria-label={inferenceDirty ? "Tham số chạy model · có thay đổi chưa áp dụng" : "Tham số chạy model"} title="Tham số chạy model" aria-expanded={inferenceOpen} aria-controls="inference-heading" onClick={() => { if (!inferenceOpen && narrow()) setBrowserOpen(false); setInferenceOpen((open) => !open); }}><Settings2 size={17} /></button>}
             </header>
           )}
           {storageError && (
@@ -841,7 +903,7 @@ export default function App() {
             className={`chat-main chat-column ${!session.messages.length ? "chat-empty" : ""}`}
           >
             <FloatingWindow {...windowProps("cookbook")} width={1100} height={780}>
-              <Cookbook lab={airllm} onSetup={() => setPage("settings")} visible={windows.cookbook === "open"} tab={cookbookTab} onTabChange={setCookbookTab} selectedModel={state.preferences.model} contextSize={effective.contextSize} modelMax={modelMax} chatBusy={Object.keys(running).length > 0} onContext={(size) => void chooseContext(size)} onChat={() => { setPage("chat"); composer.current?.focus(); }} onInventory={(available, names) => {
+              <Cookbook lab={airllm} onSetup={() => setPage("settings")} visible={windows.cookbook === "open"} tab={cookbookTab} onTabChange={setCookbookTab} selectedModel={state.preferences.model} contextSize={effective.contextSize} modelMax={modelMax} chatBusy={Object.keys(running).length > 0} onContext={(size) => void chooseContext(size)} onChat={() => { setPage("chat"); composer.current?.focus(); }} subscriptionModelError={cloudModelError} onSubscriptionsChanged={() => void refreshCloudModels()} onInventory={(available, names) => {
                 setOllamaAvailable(available);
                 setModels(names);
                 if (available) setModelError(names.length ? "" : "Ollama chưa có model. Mở Cookbook để tải model.");
@@ -850,6 +912,8 @@ export default function App() {
                 void refreshModels();
                 setNotice(`Đã xoá ${model} khỏi máy.`);
               }} onSelected={(model, size) => {
+                setCloudModel("");
+                setCloudReview(null);
                 setContextSize(size);
                 setState((c) => ({ ...c, preferences: { ...c.preferences, provider: "ollama", model } }));
                 void refreshModels();
@@ -873,8 +937,8 @@ export default function App() {
                         </span>
                         <h1>Open Harness</h1>
                       </div>
-                      <p>{!native ? "Mở bản desktop để chat với model trên máy." : !ready ? "Đang mở dữ liệu hội thoại…" : needsModel || ollamaAvailable === false ? "Thiết lập model để bắt đầu hội thoại." : "Bắt đầu một cuộc hội thoại."}</p>
-                      {native && ready && (needsModel || ollamaAvailable === false) && <button className="primary-button welcome-action" onClick={setupChat}>{setupAction}</button>}
+                      <p>{!native ? "Mở bản desktop để chat với model." : !ready ? "Đang mở dữ liệu hội thoại…" : needsModel ? "Chọn model để bắt đầu hội thoại." : "Bắt đầu một cuộc hội thoại."}</p>
+                      {native && ready && needsModel && <button className="primary-button welcome-action" onClick={setupChat}>{cloudModel ? "Kết nối lại ChatGPT" : "Chọn model"}</button>}
                     </div>
                   ) : (
                     <div
@@ -886,7 +950,10 @@ export default function App() {
                     >
                       {session.messages.map((m) => {
                         const isUser = m.role === "user";
-                        const modelLabel = m.model || "Model chưa xác định";
+                        const cloudSlug = m.model?.startsWith(chatGptPrefix) ? m.model.slice(chatGptPrefix.length) : "";
+                        const modelLabel = cloudSlug
+                          ? `${cloudModels.find(({ slug }) => slug === cloudSlug)?.display_name ?? cloudSlug} · ChatGPT`
+                          : m.model || "Model chưa xác định";
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
                         const answer = isUser ? m.text : (parsed?.answer ?? m.text);
@@ -915,7 +982,9 @@ export default function App() {
                             {/* App-side warning, independent of what the model writes: the turn tried the web but got no usable source. */}
                             {!isUser && m.status !== "running" && m.steps?.some((s) => s.tool === "web_search" || s.tool === "fetch_url") && !m.steps.some((s) => (s.tool === "web_search" && s.status === "done") || (s.tool === "fetch_url" && s.status === "done" && !/\(HTTP [45]\d\d\)/.test(s.output ?? ""))) && <p className="agent-unverified" role="note">Chưa lấy được nguồn web nào trong lượt này. Câu trả lời dựa trên kiến thức có sẵn của model, có thể đã cũ hoặc sai.</p>}
                             <div className="message-bubble">
-                              <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>
+                              {!isUser && answer
+                                ? <Suspense fallback={<p>{answer}</p>}><MarkdownReply text={answer} onError={setRuntimeError} /></Suspense>
+                                : <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>}
                             </div>
                             {!isUser && m.steps?.length ? <WebSources steps={m.steps} onOpen={native
                               ? (url) => void browser.open(url, true).catch((error) => setRuntimeError(String(error)))
@@ -978,7 +1047,7 @@ export default function App() {
                     <textarea
                       id="message-input"
                       ref={composer}
-                      placeholder={effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : state.preferences.model ? `Nhắn cho ${state.preferences.model}...` : "Nhắn cho Lim..."}
+                      placeholder={!cloudModel && effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : modelLabel ? `Nhắn cho ${modelLabel}...` : "Nhắn cho Lim..."}
                       value={draft}
                       readOnly={busy}
                       maxLength={20000}
@@ -999,7 +1068,7 @@ export default function App() {
                     />
                     <div className="composer-bottom">
                       <div className="composer-options">
-                        <label
+                        {!cloudModel && <label
                           className="icon-button attachment-button"
                           title={`Thêm tệp .txt hoặc .md · tổng giới hạn ${messageLimitLabel} byte UTF-8`}
                         >
@@ -1014,19 +1083,46 @@ export default function App() {
                               e.target.value = "";
                             }}
                           />
-                        </label>
-                        <button
-                          type="button"
-                          className={`model-button ${needsModel ? "needs-model" : ""}`}
-                          onClick={native ? setupChat : undefined}
-                          disabled={!native}
-                          title={native ? state.preferences.model || "Chọn model" : "Mở bản desktop để chọn model"}
-                        >
-                          <ModelAvatar model={needsModel ? "" : state.preferences.model} size={15} />
-                          <span>{needsModel ? "Chọn model" : state.preferences.model}</span>
-                          <ChevronDown size={13} />
-                        </button>
-                        <select className="mode-select" aria-label="Chế độ hội thoại" value={effective.agentMode ? "agent" : "chat"}
+                        </label>}
+                        <select ref={modelPicker} className="chat-model-select" aria-label="Model hội thoại"
+                          title={modelLabel || "Chọn model"} value={selectedModel} disabled={!native || !ready || busy}
+                          onFocus={() => { void refreshModels(); void refreshCloudModels(); }}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            if (next === "@subscriptions") openCookbook("subscriptions");
+                            else if (next === "@local") openCookbook(models.length ? "launch" : "download");
+                            else if (next.startsWith(chatGptPrefix)) {
+                              setCloudModel(next.slice(chatGptPrefix.length));
+                              setCloudReview(null);
+                              composer.current?.focus();
+                            } else void chooseModel(next);
+                          }}>
+                          <option value="" disabled>Chọn model</option>
+                          {needsModel && selectedModel && <option value={selectedModel} disabled>{modelLabel} · chưa khả dụng</option>}
+                          {runningModels.length > 0 && <optgroup label="Ollama · Đang nạp">
+                            {runningModels.map((model) => <option key={model} value={model}>{model}</option>)}
+                          </optgroup>}
+                          {models.some((model) => !runningModels.includes(model)) && <optgroup label="Ollama · Đã tải">
+                            {models.filter((model) => !runningModels.includes(model)).map((model) => <option key={model} value={model}>{model}</option>)}
+                          </optgroup>}
+                          {cloudModels.length > 0 && <optgroup label="Gói ChatGPT">
+                            {cloudModels.map(({ slug, display_name }) => <option key={slug} value={chatGptPrefix + slug}>{display_name} · ChatGPT</option>)}
+                          </optgroup>}
+                          <optgroup label="Cookbook">
+                            <option value="@local">Quản lý model cục bộ</option>
+                            <option value="@subscriptions">{cloudModels.length ? "Quản lý gói AI" : "Kết nối gói ChatGPT"}</option>
+                          </optgroup>
+                        </select>
+                        {effortOptions.length > 0 && <select className="chat-effort-select" aria-label="Mức suy luận (effort)"
+                          value={cloudEffort} disabled={busy || reviewingCloud} onChange={(event) => {
+                            const effort = event.target.value;
+                            setEffortByModel((current) => ({ ...current, [cloudModel]: effort }));
+                            setCloudReview(null);
+                          }}>
+                          <option value="">Effort · Mặc định</option>
+                          {effortOptions.map((effort) => <option key={effort} value={effort}>Effort · {effortLabel[effort]}</option>)}
+                        </select>}
+                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={effective.agentMode ? "agent" : "chat"}
                           disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent" })}>
                           <option value="chat">Chat</option>
                           <option value="agent">Agent</option>
@@ -1036,7 +1132,7 @@ export default function App() {
                           title={effective.webSearch ? "Tìm web đang bật" : "Bật tìm web cho hội thoại này"}
                           disabled={!ready || busy || savingTools} onClick={() => void saveTools({ webSearch: !effective.webSearch })}>
                           <Globe size={15} aria-hidden="true" /><span>Tìm web</span>
-                        </button>
+                        </button></>}
                         <div className="composer-tools">{composerTools}</div>
                         <details className="composer-tools-menu">
                           <summary aria-label="Công cụ hội thoại" title="Công cụ hội thoại"><MoreHorizontal size={17} /></summary>
@@ -1047,16 +1143,25 @@ export default function App() {
                         className="send-button"
                         type={busy ? "button" : "submit"}
                         onClick={busy ? () => void stop() : undefined}
-                        aria-label={busy ? "Dừng trả lời" : "Gửi tin nhắn"}
-                        disabled={!ready || (busy ? running[session.id] === "starting" : payloadTooLarge || payloadBytes === 0)}
+                        aria-label={busy ? "Dừng trả lời" : cloudModel ? "Xem trước tin gửi tới ChatGPT" : "Gửi tin nhắn"}
+                        disabled={!ready || (busy ? running[session.id] === "starting" : reviewingCloud || payloadTooLarge || payloadBytes === 0)}
                       >
                         {busy ? <Square size={15} /> : <ArrowUp size={19} />}
                       </button>
                     </div>
-                    {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">Tin nhắn và tệp đính kèm dùng {payloadBytes.toLocaleString("vi-VN")} / {messageLimitLabel} byte UTF-8. Hãy rút gọn trước khi gửi.</p>}
+                    {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">Nội dung dùng {payloadBytes.toLocaleString("vi-VN")} / {cloudModel ? "8.000" : messageLimitLabel} byte UTF-8. Hãy rút gọn trước khi gửi.</p>}
+                    {review && <section className="cloud-review" aria-labelledby="cloud-review-title">
+                      <strong id="cloud-review-title">Tin sẽ gửi tới {modelLabel}{review.effort && ` · Effort ${effortLabel[review.effort]}`}</strong>
+                      <p>Đã lọc các mẫu nhạy cảm nhận diện được. Hãy kiểm tra tên riêng và chi tiết cần giữ kín.</p>
+                      <pre>{review.text}</pre>
+                      <div className="vault-controls">
+                        <button type="button" className="primary-button" onClick={() => void send(review)}>Gửi tới ChatGPT</button>
+                        <button type="button" className="secondary-button" onClick={() => { setCloudReview(null); composer.current?.focus(); }}>Sửa tin</button>
+                      </div>
+                    </section>}
                   </form>
                   <div className="composer-hint">
-                    <span>{inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : vaultPath ? "Ollama · Memory từ Obsidian" : "Ollama local"}</span>
+                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : vaultPath ? "Ollama · Memory từ Obsidian" : "Ollama local"}</span>
                     <span>
                       <kbd>Enter</kbd> gửi · <kbd>Shift Enter</kbd> xuống dòng
                     </span>
@@ -1180,7 +1285,7 @@ export default function App() {
             </FloatingWindow>
           </main>
           <BrowserPanel open={browserOpen} obscured={Object.values(windows).includes("open")} onOpen={showBrowser} onClose={() => setBrowserOpen(false)} />
-          <InferencePanel key={session.id} sessionTitle={session.title} modelMax={modelMax} open={inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />
+          <InferencePanel key={session.id} sessionTitle={session.title} modelMax={modelMax} open={!cloudModel && inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />
           </div>
         </div>
       </div>

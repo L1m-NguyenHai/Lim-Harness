@@ -1745,8 +1745,9 @@ mod tests {
                 channel,
                 0,
                 receiver,
-                guard,
+                Some(guard),
                 target,
+                None,
             )
             .await;
             let messages = runtime.store.messages(&session.id).unwrap();

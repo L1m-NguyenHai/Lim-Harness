@@ -52,6 +52,28 @@ body { font-size: 14px; letter-spacing: -0.005em; }
 .message.user .message-bubble { color: var(--text); background: var(--hover); border: 0; }
 .message.assistant .message-bubble { background: transparent; border: 0; padding: 0; border-radius: 0; }
 .message p { font-size: 15px; line-height: 1.7; }
+.markdown-reply { font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; white-space: normal; }
+.markdown-reply > * { margin: 0 0 0.75em; }
+.markdown-reply > :last-child { margin-bottom: 0; }
+.markdown-reply strong { font-weight: 650; }
+.markdown-reply :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; }
+.markdown-reply h1 { font-size: 1.4em; }
+.markdown-reply h2 { font-size: 1.25em; }
+.markdown-reply :is(h3, h4, h5, h6) { font-size: 1.1em; }
+.markdown-reply :is(ul, ol) { padding-inline-start: 1.5em; }
+.markdown-reply li + li { margin-top: 0.2em; }
+.markdown-reply li > p { margin: 0; }
+.markdown-reply a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.14em; }
+.markdown-reply blockquote { margin-inline: 0; border-inline-start: 3px solid var(--border); padding-inline-start: 1em; color: var(--muted); }
+.markdown-reply blockquote > :last-child { margin-bottom: 0; }
+.markdown-reply code { font-family: var(--font-mono); font-size: 0.87em; }
+.markdown-reply :not(pre) > code { border-radius: 4px; padding: 0.12em 0.3em; background: var(--hover); }
+.markdown-reply pre { max-width: 100%; overflow: auto; padding: 0.75em 1em; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
+.markdown-table { max-width: 100%; overflow-x: auto; }
+.markdown-table table { border-collapse: collapse; }
+.markdown-table :is(th, td) { padding: 0.33em 0.6em; border: 1px solid var(--border); }
+.markdown-table th { background: var(--hover); }
+.markdown-reply hr { border: 0; border-top: 1px solid var(--border); }
 .message-metrics { font-family: var(--font-mono); font-size: 12px; color: var(--success); }
 .message-copy { margin-top: 6px; font-size: 12px; }
 /* User turns: a single right-aligned bubble. Name stays for screen readers; copy shows on hover/focus. */
@@ -75,6 +97,11 @@ body { font-size: 14px; letter-spacing: -0.005em; }
 .model-button:hover, .module-button:hover { color: var(--text); }
 .model-button.needs-model { font-family: var(--font-ui); white-space: nowrap; flex-shrink: 0; }
 .mode-select { width: 76px; flex-shrink: 0; --select-height: 30px; --select-font: 12px; }
+.chat-model-select { width: clamp(112px, 18vw, 210px); max-width: 100%; --select-height: 30px; --select-font: 12px; }
+.chat-effort-select { width: 134px; max-width: 100%; --select-height: 30px; --select-font: 12px; }
+.cloud-review { margin: 10px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.cloud-review p { margin: 6px 0; color: var(--muted); font-size: 12px; }
+.cloud-review pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 12px; font: inherit; }
 .mode-select:has(option[value="agent"]:checked):not(:disabled) {
   color: var(--accent);
   background-color: var(--accent-soft);

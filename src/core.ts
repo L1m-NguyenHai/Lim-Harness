@@ -29,6 +29,8 @@ export const defaultInference: InferenceSettings = {
 
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
+export type ChatGptModel = { slug: string; display_name: string; reasoning_efforts: string[] };
+export type CloudSend = { cloudPreview: string; reasoningEffort?: string };
 export type RunEvent = {
   type: "started" | "text_delta" | "text_reset" | "thinking_delta" | "metrics" | "memory_sources" | "usage" | "compacting" | "compacted" | "notice" | "agent_step" | "completed" | "truncated" | "cancelled" | "failed";
   sessionId: string;
@@ -60,6 +62,9 @@ export const core = {
   modelContext: (model: string) => invoke<number | null>("model_context", { model }),
   setSessionConfig: (sessionId: string, config: import("./state").SessionConfig) => invoke<void>("set_session_config", { sessionId, config }),
   models: () => invoke<string[]>("list_models"),
+  runningModels: () => invoke<string[]>("list_running_models"),
+  chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
+  chatGptPreview: (text: string) => invoke<string>("chatgpt_preview", { text }),
   setModel: (model: string) => invoke<void>("set_model", { model }),
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),
@@ -72,10 +77,10 @@ export const core = {
   createMemory: (input: Pick<MemoryRecord, "title" | "category" | "content">) => invoke<MemoryRecord>("create_memory", { input }),
   updateMemory: (input: Pick<MemoryRecord, "id" | "revision" | "title" | "category" | "content" | "pinned" | "status">) => invoke<MemoryRecord>("update_memory", { input }),
   retryMemoryJob: (id: string) => invoke<void>("retry_memory_job", { id }),
-  start: (sessionId: string, text: string, model: string, receive: (event: RunEvent) => void) => {
+  start: (sessionId: string, text: string, model: string, receive: (event: RunEvent) => void, cloud?: CloudSend) => {
     const onEvent = new Channel<RunEvent>();
     onEvent.onmessage = receive;
-    return invoke<string>("start_turn", { sessionId, text, model, onEvent });
+    return invoke<string>("start_turn", { sessionId, text, model, onEvent, ...cloud });
   },
   /** Continues an answer that stopped at the output limit, in a new run with a fresh budget. */
   /** Answer an agent step that waits for Allow/Deny. */
