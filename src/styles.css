@@ -1275,3 +1275,58 @@ dialog::backdrop {
 .setup-detail progress { width: 100%; height: 5px; accent-color: var(--accent); }
 .agent-setup > .secondary-button { margin-top: 8px; }
 @media (max-width: 520px) { .setup-row { flex-wrap: wrap; } }
+
+/* Settings → Kho bộ nhớ: store choice and the database viewer (DatabaseView.tsx). */
+.store-choice { border: 0; margin: 8px 0 10px; padding: 0; display: grid; gap: 6px; }
+.store-choice label { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.store-choice label.selected { border-color: var(--accent-border); background: var(--accent-soft); }
+.store-choice label span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.store-choice strong { font-size: 13px; font-weight: 600; }
+.store-choice small { font-size: 12px; color: var(--muted); }
+.db-view { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--surface); min-width: 0; }
+.db-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.db-tabs button { font: inherit; font-size: 12px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--text); cursor: pointer; }
+.db-tabs button.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.db-tabs .db-refresh { margin-left: auto; }
+.db-path { font-size: 12px; color: var(--muted); margin: 0 0 10px; overflow-wrap: anywhere; }
+.db-tables { display: grid; gap: 10px; }
+.db-table { border: 1px solid var(--border); border-radius: 6px; overflow-x: auto; }
+.db-table header { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; background: var(--hover); font-size: 13px; }
+.db-table header span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.db-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.db-table th, .db-table td { text-align: left; padding: 4px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+.db-table th { color: var(--muted); font-weight: 500; }
+.db-table .mono { font-family: var(--font-mono); }
+.db-table small { display: block; padding: 5px 10px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--border); }
+.db-badge { display: inline-block; font-size: 10.5px; padding: 0 5px; margin-right: 4px; border-radius: 3px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.db-badge.pk { color: var(--ochre); border-color: var(--ochre); background: var(--ochre-soft); }
+.db-badge.fk { color: var(--blue); border-color: var(--blue); background: var(--blue-soft); }
+.db-diagram { overflow-x: auto; }
+.db-diagram svg { display: block; font-family: var(--font-mono); }
+.db-box { fill: var(--surface); stroke: var(--border); }
+.db-box-head { fill: var(--accent-soft); stroke: var(--accent-border); }
+.db-box-title { font-family: var(--font-ui); font-size: 12px; font-weight: 600; fill: var(--text); }
+.db-box-count { font-size: 10px; fill: var(--muted); }
+.db-col { font-size: 11px; fill: var(--text); }
+.db-col.pk { fill: var(--ochre); }
+.db-col.fk { fill: var(--blue); }
+.db-col-type { fill: var(--muted); font-size: 10px; }
+.db-link { fill: none; stroke: var(--blue); stroke-width: 1.4; }
+.db-arrow-head { fill: var(--blue); }
+.db-note { font-family: var(--font-ui); font-size: 11px; fill: var(--muted); }
+.db-legend { font-size: 11px; color: var(--muted); margin: 6px 0 0; }
+.db-memory-group h3 { font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+.db-memory-group h3 span { color: var(--muted); font-weight: 400; }
+.db-memory { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; }
+.db-memory.retracted { opacity: 0.6; }
+.db-memory header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.db-memory p { margin: 4px 0; font-size: 13px; }
+.db-memory small { font-size: 11px; color: var(--muted); }
+/* Reset dữ liệu DB: destructive action, confirmed in place (the app frame blocks confirm()). */
+.db-reset { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.db-reset strong { font-size: 13px; font-weight: 600; }
+.db-reset small { font-size: 12px; color: var(--muted); }
+.db-reset-confirm { width: 100%; border: 1px solid var(--ochre); background: var(--ochre-soft); border-radius: 6px; padding: 10px 12px; }
+.db-reset-confirm p { margin: 0 0 4px; font-size: 13px; color: var(--text); }
+.secondary-button.danger { color: var(--ochre); border-color: var(--ochre); }
+.primary-button.danger { background: var(--ochre); border-color: var(--ochre); color: var(--on-accent); }

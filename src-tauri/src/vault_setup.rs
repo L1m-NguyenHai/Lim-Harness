@@ -65,6 +65,85 @@ pub fn initialize_memory_vault(
     Ok(canonical)
 }
 
+/// Where an installed Obsidian is: the usual per-user and per-machine install folders, or the
+/// program the `obsidian://` link is registered to (any other install location).
+#[cfg(windows)]
+fn obsidian_install() -> Option<std::path::PathBuf> {
+    use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
+    let folders = [("LOCALAPPDATA", "Programs/Obsidian/Obsidian.exe"), ("ProgramFiles", "Obsidian/Obsidian.exe")];
+    if let Some(found) = folders.iter().filter_map(|(var, rel)| std::env::var_os(var).map(|base| PathBuf::from(base).join(rel))).find(|path| path.is_file()) {
+        return Some(found);
+    }
+    for key in [r"HKCU\Software\Classes\obsidian\shell\open\command", r"HKLM\Software\Classes\obsidian\shell\open\command"] {
+        let output = Command::new("reg").args(["query", key, "/ve"]).creation_flags(0x0800_0000).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        // `(Default)    REG_SZ    "C:\...\Obsidian.exe" "%1"` → the quoted program path.
+        if let Some(exe) = text.split('"').nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
+            return Some(exe);
+        }
+    }
+    None
+}
+
+/// For Settings → Bộ nhớ Obsidian: whether the Obsidian app is installed, where, whether it has
+/// been opened once (it then writes obsidian.json, needed to register vaults), and whether
+/// WinGet is there to install it.
+#[tauri::command]
+pub fn obsidian_status(app: tauri::AppHandle) -> serde_json::Value {
+    #[cfg(windows)]
+    let (path, installer) = (obsidian_install(), crate::runtime::ollama_installer().is_some());
+    #[cfg(not(windows))]
+    let (path, installer): (Option<std::path::PathBuf>, bool) = (None, false);
+    let opened = app.path().config_dir().ok().is_some_and(|dir| dir.join("obsidian/obsidian.json").is_file());
+    serde_json::json!({
+        "installed": path.is_some(),
+        "path": path.map(|p| p.display().to_string()),
+        "opened": opened,
+        "installer": installer,
+    })
+}
+
+/// Installs Obsidian for the current user with WinGet (same way as Ollama), silently.
+#[tauri::command]
+pub async fn install_obsidian() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::time::Duration;
+        static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = INSTALL.try_lock().map_err(|_| "Obsidian đang được cài.")?;
+        if obsidian_install().is_some() {
+            return Ok(());
+        }
+        let winget = crate::runtime::ollama_installer().ok_or("Không tìm thấy WinGet. Tải Obsidian tại obsidian.md.")?;
+        let mut command = tokio::process::Command::new(winget);
+        command.args(["install", "--id", "Obsidian.Obsidian", "--exact", "--source", "winget",
+            "--scope", "user", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+            .creation_flags(0x0800_0000).kill_on_drop(true);
+        let output = tokio::time::timeout(Duration::from_secs(600), command.output()).await
+            .map_err(|_| "WinGet chưa hoàn tất trong 10 phút. Thử tải Obsidian tại obsidian.md.")?
+            .map_err(|e| format!("Không mở được WinGet: {e}"))?;
+        if !output.status.success() || obsidian_install().is_none() {
+            return Err(format!("WinGet kết thúc với mã {}. Thử tải Obsidian tại obsidian.md.", output.status));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Tải Obsidian tại obsidian.md cho hệ điều hành của bạn.".into())
+}
+
+/// Starts Obsidian once, so it registers the obsidian:// link and writes its vault list.
+#[tauri::command]
+pub fn launch_obsidian() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = obsidian_install().ok_or("Chưa cài Obsidian.")?;
+        std::process::Command::new(exe).creation_flags(0x0000_0008).spawn().map(|_| ()).map_err(|e| format!("Không mở được Obsidian: {e}"))
+    }
+    #[cfg(not(windows))]
+    Err("Mở Obsidian từ menu ứng dụng.".into())
+}
+
 fn obsidian_uri(path: &str) -> String {
     let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{unc}")
@@ -187,6 +266,14 @@ pub(crate) fn open_external_uri(uri: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Whatever this machine has: a found Obsidian must be a real Obsidian.exe.
+    #[cfg(windows)]
+    #[test]
+    fn obsidian_detection_points_at_the_program() {
+        let found = obsidian_install();
+        println!("Obsidian: {found:?}");
+        assert!(found.is_none_or(|exe| exe.is_file() && exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Obsidian.exe"))));
+    }
     #[test]
     fn initializes_reuses_and_preserves_unrecognized_directory() {
         let root = std::env::temp_dir().join(format!("lim-setup-{}", uuid::Uuid::new_v4()));

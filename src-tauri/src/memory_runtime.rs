@@ -60,9 +60,28 @@ pub fn enable_initialized_vault(runtime: &Runtime, path: &str) -> Result<(), Str
         &serde_json::to_string(&config).map_err(|e| e.to_string())?,
     )
 }
+/// Which memory store the app uses (setting `memory_store`): "obsidian", "database", or ""
+/// (automatic: the Obsidian vault when one is connected, otherwise the app database).
+pub fn store_choice(runtime: &Runtime) -> Result<String, String> {
+    runtime.store.setting("memory_store")
+}
+/// The memory target every memory function works on: the vault path, the app database
+/// (`lim-db:…`, see memory.rs), or "" when Obsidian is chosen but no vault is connected.
+pub fn memory_target(runtime: &Runtime) -> Result<String, String> {
+    let vault = runtime.store.setting("vault")?;
+    let choice = store_choice(runtime)?;
+    Ok(if choice == "obsidian" || (choice.is_empty() && !vault.is_empty()) {
+        vault
+    } else {
+        memory::database_target(runtime.store.path())
+    })
+}
 pub fn settings(runtime: &Runtime, path: &str) -> Result<MemorySettings, String> {
     let raw = runtime.store.setting(&settings_key(path))?;
-    if raw.is_empty() {
+    if raw.is_empty() && memory::is_database(path) {
+        // The built-in store works from the first session: recall and auto memory on.
+        Ok(MemorySettings { enabled: true, use_memory: true, auto_memory: true })
+    } else if raw.is_empty() {
         Ok(MemorySettings::default())
     } else {
         serde_json::from_str(&raw).map_err(|_| "Cấu hình memory không hợp lệ".into())
@@ -78,11 +97,86 @@ pub fn invalidate(runtime: &Runtime) -> Result<(), String> {
     runtime.store.invalidate_memory_jobs()
 }
 fn enabled_path(runtime: &Runtime) -> Result<String, String> {
-    let path = runtime.store.setting("vault")?;
+    let path = memory_target(runtime)?;
     if path.is_empty() || !settings(runtime, &path)?.enabled {
         return Err("Bật memory cho vault trước khi ghi.".into());
     }
     Ok(path)
+}
+
+fn store_label(target: &str) -> &'static str {
+    if memory::is_database(target) { "database" } else { "obsidian" }
+}
+
+/// Settings → Kho bộ nhớ: the choice, the store in use, and what each store holds.
+#[tauri::command]
+pub fn memory_store_status(state: State<'_, Arc<Runtime>>) -> Result<Value, String> {
+    let _control = state.memory_control.lock().map_err(|_| "Memory không khả dụng")?;
+    let target = memory_target(&state)?;
+    let vault = state.store.setting("vault")?;
+    let database = memory::database_target(state.store.path());
+    let count = |target: &str| memory::list(target).ok().map(|list| list.records.iter().filter(|r| r.status == "active").count());
+    Ok(json!({
+        "choice": store_choice(&state)?,
+        "active": if target.is_empty() { "none" } else { store_label(&target) },
+        "vault": vault,
+        "databasePath": state.store.path().display().to_string().trim_start_matches(r"\\?\").to_string(),
+        "obsidianCount": if vault.is_empty() { None } else { count(&vault) },
+        "databaseCount": count(&database),
+    }))
+}
+
+/// Chooses the memory store for the whole app. Pending memory jobs of the old store stop.
+#[tauri::command]
+pub fn set_memory_store(state: State<'_, Arc<Runtime>>, choice: String) -> Result<Value, String> {
+    if !["", "obsidian", "database"].contains(&choice.as_str()) {
+        return Err("Kho bộ nhớ không hợp lệ.".into());
+    }
+    {
+        let _control = state.memory_control.lock().map_err(|_| "Memory không khả dụng")?;
+        state.store.set_setting("memory_store", &choice)?;
+        invalidate(&state)?;
+    }
+    memory_store_status(state)
+}
+
+/// Copies the active memories of the other store into `to` ("obsidian" or "database").
+/// Content already there is skipped; running it again copies nothing twice.
+#[tauri::command]
+pub fn copy_memories(state: State<'_, Arc<Runtime>>, to: String) -> Result<Value, String> {
+    let _control = state.memory_control.lock().map_err(|_| "Memory không khả dụng")?;
+    let vault = state.store.setting("vault")?;
+    if vault.is_empty() {
+        return Err("Kết nối vault Obsidian trước khi sao chép.".into());
+    }
+    let database = memory::database_target(state.store.path());
+    let (from, into) = match to.as_str() {
+        "obsidian" => (database, vault),
+        "database" => (vault, database),
+        _ => return Err("Kho đích không hợp lệ.".into()),
+    };
+    memory::initialize(&into)?;
+    let source = memory::list(&from)?;
+    let (mut copied, mut skipped) = (0usize, 0usize);
+    for record in source.records.iter().filter(|r| r.status == "active") {
+        match memory::create(&into, &record.title, &record.category, &record.content, &record.sources, &format!("copy:{}", record.id)) {
+            Ok(result) => {
+                copied += 1;
+                if record.pinned && !result.record.pinned {
+                    let r = result.record;
+                    memory::update(&into, &r.id, &r.revision, &r.title, &r.category, &r.content, true, &r.status, &[], &format!("copy-pin:{}", record.id))?;
+                }
+            }
+            Err(_) => skipped += 1,
+        }
+    }
+    Ok(json!({"copied": copied, "skipped": skipped}))
+}
+
+/// Structure of the app database (tables, columns, keys, row counts) for the viewer.
+#[tauri::command]
+pub fn database_schema(state: State<'_, Arc<Runtime>>) -> Result<Value, String> {
+    state.store.schema()
 }
 
 #[tauri::command]
@@ -91,7 +185,7 @@ pub fn get_memory_snapshot(state: State<'_, Arc<Runtime>>) -> Result<Value, Stri
         .memory_control
         .lock()
         .map_err(|_| "Memory không khả dụng")?;
-    let path = state.store.setting("vault")?;
+    let path = memory_target(&state)?;
     let config = settings(&state, &path)?;
     let list = if config.enabled && !path.is_empty() {
         Some(memory::list(&path)?)
@@ -111,7 +205,7 @@ pub fn get_memory_snapshot(state: State<'_, Arc<Runtime>>) -> Result<Value, Stri
         diagnostics.push(notice);
     }
     Ok(
-        json!({"settings":config,"records":records,"diagnostics":diagnostics,"truncated":list.as_ref().is_some_and(|v|v.truncated),"jobs":jobs}),
+        json!({"settings":config,"records":records,"diagnostics":diagnostics,"truncated":list.as_ref().is_some_and(|v|v.truncated),"jobs":jobs,"store":if path.is_empty() { "none" } else { store_label(&path) }}),
     )
 }
 #[tauri::command]
@@ -123,9 +217,9 @@ pub fn configure_memory(
         .memory_control
         .lock()
         .map_err(|_| "Memory không khả dụng")?;
-    let path = state.store.setting("vault")?;
+    let path = memory_target(&state)?;
     if path.is_empty() {
-        return Err("Chọn vault Obsidian trước.".into());
+        return Err("Đang chọn kho Obsidian nhưng chưa kết nối vault. Kết nối vault hoặc chọn kho DB của app.".into());
     }
     if settings.enabled {
         memory::initialize(&path)?;
@@ -234,7 +328,7 @@ pub fn capture_target(runtime: &Runtime) -> Result<Option<(String, String)>, Str
         .memory_control
         .lock()
         .map_err(|_| "Memory không khả dụng")?;
-    let path = runtime.store.setting("vault")?;
+    let path = memory_target(runtime)?;
     Ok(if !path.is_empty() {
         Some((path, runtime.store.setting("memory_generation")?))
     } else {
@@ -249,7 +343,7 @@ pub fn check_continuation_sources(runtime: &Runtime, assistant: &Message) -> Res
         .memory_control
         .lock()
         .map_err(|_| "Memory không khả dụng")?;
-    let path = runtime.store.setting("vault")?;
+    let path = memory_target(runtime)?;
     let origin = runtime
         .store
         .memory_turn_target(&assistant.id)?
@@ -291,7 +385,7 @@ pub fn finish_turn(
         .memory_control
         .lock()
         .map_err(|_| "Memory không khả dụng")?;
-    let path = runtime.store.setting("vault")?;
+    let path = memory_target(runtime)?;
     let config = settings(runtime, &path)?;
     let generation = runtime.store.setting("memory_generation")?;
     let job = if status == "completed"
@@ -750,7 +844,7 @@ async fn extract_from_url(
 }
 
 fn eligible(runtime: &Runtime, job: &MemoryJob) -> Result<bool, String> {
-    let path = runtime.store.setting("vault")?;
+    let path = memory_target(runtime)?;
     let config = settings(runtime, &path)?;
     Ok(runtime.store.session_exists(&job.session_id)?
         && path == job.vault
@@ -1043,6 +1137,62 @@ mod tests {
                 .unwrap();
             runtime
         }
+    }
+
+    /// Reset: sessions and DB memories go, settings stay, and the backup still has everything.
+    #[test]
+    fn reset_keeps_settings_and_backs_up_first() {
+        let fixture = Fixture::new();
+        let runtime = Runtime::new(crate::storage::Store::open(&fixture.0.join("reset.sqlite3")).unwrap()).unwrap();
+        runtime.store.create_session().unwrap();
+        runtime.store.set_setting("model", "qwen3.5:2b").unwrap();
+        let target = memory_target(&runtime).unwrap();
+        memory::create(&target, "Đồ uống", "preference", "Người dùng thích trà xanh.", &[], "op").unwrap();
+
+        let backup = runtime.store.reset_data().unwrap();
+        let rows = |table: &str| runtime.store.schema().unwrap()["tables"].as_array().unwrap().iter().find(|t| t["name"] == table).unwrap()["rows"].as_i64().unwrap();
+        assert_eq!((rows("sessions"), rows("memories")), (0, 0));
+        assert_eq!(runtime.store.setting("model").unwrap(), "qwen3.5:2b", "settings stay");
+        let saved = crate::storage::Store::open(std::path::Path::new(&backup)).unwrap();
+        let saved_rows = |table: &str| saved.schema().unwrap()["tables"].as_array().unwrap().iter().find(|t| t["name"] == table).unwrap()["rows"].as_i64().unwrap();
+        assert_eq!((saved_rows("sessions"), saved_rows("memories")), (1, 1), "backup has the old data");
+    }
+
+    /// No vault: the app database is the store, on from the start; choosing a store switches
+    /// the target; memories copy between stores once.
+    #[test]
+    fn database_store_by_default_and_copy_between_stores() {
+        let fixture = Fixture::new();
+        let runtime = Runtime::new(crate::storage::Store::open(&fixture.0.join("fresh.sqlite3")).unwrap()).unwrap();
+        let target = memory_target(&runtime).unwrap();
+        assert!(memory::is_database(&target), "no vault → database: {target}");
+        let config = settings(&runtime, &target).unwrap();
+        assert!(config.enabled && config.use_memory && config.auto_memory);
+        memory::create(&target, "Đồ uống", "preference", "Người dùng thích trà xanh.", &[], "op-db").unwrap();
+        assert_eq!(memory::recall(&target, "tra xanh").unwrap().records.len(), 1);
+
+        // A vault connected in automatic mode becomes the store; "database" forces the app DB back.
+        let vault_path = vault::validate_vault_path(fixture.0.to_str().unwrap()).unwrap();
+        runtime.store.set_setting("vault", &vault_path).unwrap();
+        assert_eq!(memory_target(&runtime).unwrap(), vault_path);
+        runtime.store.set_setting("memory_store", "database").unwrap();
+        assert_eq!(memory_target(&runtime).unwrap(), target);
+        runtime.store.set_setting("memory_store", "obsidian").unwrap();
+        assert_eq!(memory_target(&runtime).unwrap(), vault_path);
+
+        // Copy: same logic as the copy_memories command (database → vault), twice.
+        memory::initialize(&vault_path).unwrap();
+        for _ in 0..2 {
+            for record in memory::list(&target).unwrap().records {
+                let _ = memory::create(&vault_path, &record.title, &record.category, &record.content, &record.sources, &format!("copy:{}", record.id));
+            }
+        }
+        assert_eq!(memory::list(&vault_path).unwrap().records.len(), 1, "copied once");
+
+        let schema = runtime.store.schema().unwrap();
+        let memories = schema["tables"].as_array().unwrap().iter().find(|t| t["name"] == "memories").unwrap();
+        assert_eq!(memories["rows"], 1);
+        assert!(schema["tables"].as_array().unwrap().iter().any(|t| t["name"] == "messages" && t["foreignKeys"].as_array().unwrap().iter().any(|k| k["table"] == "sessions")));
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
