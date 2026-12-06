@@ -668,8 +668,11 @@ fn validate_extraction(
                     );
                 }
             }
-        } else if op.id.is_some() {
-            return Err("Create không nhận ID từ model".into());
+        } else {
+            // The schema makes the model write an `id` for every operation; small models
+            // (qwen3.5:2b) fill one in for a create too, which failed the whole job. A new memory
+            // always gets an ID from Lim, so whatever the model wrote is dropped.
+            op.id = None;
         }
         if all.iter().any(|r| {
             r.status == "retracted"
@@ -1371,6 +1374,11 @@ mod tests {
             canonical.operations[0].content, "Tôi thích trà xanh",
             "Unverified model paraphrase must not become canonical memory"
         );
+        // qwen3.5:2b writes an id for a create too; it is dropped, not a reason to fail the job.
+        let mut with_id = operation(&job);
+        with_id.id = Some("memory-1".into());
+        let accepted = validate_extraction(&job, Extraction { operations: vec![with_id] }, &[], &[]).unwrap();
+        assert_eq!(accepted.operations[0].id, None);
         let mut op = operation(&job);
         op.quote = "Tôi thích cà phê".into();
         assert!(validate_extraction(
