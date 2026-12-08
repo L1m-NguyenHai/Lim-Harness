@@ -203,6 +203,7 @@ pub struct Snapshot {
 
 pub struct Store {
     connection: Mutex<Connection>,
+    path: std::path::PathBuf,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +238,8 @@ impl Store {
           CREATE INDEX IF NOT EXISTS ordered_messages ON messages(session_id,position);
           CREATE TABLE IF NOT EXISTS memory_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL,error TEXT,changed_count INTEGER NOT NULL DEFAULT 0);
           CREATE TABLE IF NOT EXISTS memory_turn_targets(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,target TEXT NOT NULL);").map_err(|e| e.to_string())?;
+        // The default memory store when no Obsidian vault is used (see memory.rs).
+        connection.execute_batch(crate::memory::MEMORY_TABLE).map_err(|e| e.to_string())?;
         connection
             .execute(
                 "UPDATE memory_jobs SET status='pending',error=NULL WHERE status='running'",
@@ -263,7 +266,62 @@ impl Store {
         connection.execute("UPDATE runs SET status='interrupted',ended=?1,error='Ứng dụng đóng trước khi lượt hoàn tất' WHERE status='running'", [now()]).map_err(|e|e.to_string())?;
         Ok(Self {
             connection: Mutex::new(connection),
+            // Absolute, so the memory store's own connection opens the same file.
+            path: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
         })
+    }
+    /// The database file (the memory store opens its own connection to it).
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// Structure of the app database for the Settings viewer: every table with its columns,
+    /// foreign keys, indexes and row count. No row contents.
+    pub fn schema(&self) -> Result<serde_json::Value, String> {
+        let db = self.db()?;
+        let tables: Vec<String> = db
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for table in tables {
+            let quoted = format!("\"{}\"", table.replace('"', "\"\""));
+            let columns: Vec<serde_json::Value> = db
+                .prepare(&format!("PRAGMA table_info({quoted})"))
+                .and_then(|mut s| {
+                    s.query_map([], |r| {
+                        Ok(serde_json::json!({
+                            "name": r.get::<_, String>(1)?,
+                            "type": r.get::<_, String>(2)?,
+                            "notNull": r.get::<_, i64>(3)? != 0,
+                            "primaryKey": r.get::<_, i64>(5)? != 0,
+                        }))
+                    })?
+                    .collect()
+                })
+                .map_err(|e| e.to_string())?;
+            let foreign: Vec<serde_json::Value> = db
+                .prepare(&format!("PRAGMA foreign_key_list({quoted})"))
+                .and_then(|mut s| {
+                    s.query_map([], |r| {
+                        Ok(serde_json::json!({
+                            "column": r.get::<_, String>(3)?,
+                            "table": r.get::<_, String>(2)?,
+                            "to": r.get::<_, Option<String>>(4)?.unwrap_or_else(|| "id".into()),
+                        }))
+                    })?
+                    .collect()
+                })
+                .map_err(|e| e.to_string())?;
+            let indexes: Vec<String> = db
+                .prepare(&format!("PRAGMA index_list({quoted})"))
+                .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(1))?.collect())
+                .map_err(|e| e.to_string())?;
+            let rows: i64 = db
+                .query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            out.push(serde_json::json!({"name": table, "columns": columns, "foreignKeys": foreign, "indexes": indexes, "rows": rows}));
+        }
+        Ok(serde_json::json!({"path": self.path.display().to_string().trim_start_matches(r"\\?\").to_string(), "tables": out}))
     }
     fn db(&self) -> Result<MutexGuard<'_, Connection>, String> {
         self.connection
@@ -520,6 +578,40 @@ impl Store {
             .map(|_| ())
     }
     /// Deletes an idle session and returns a replacement if it was the last one.
+    /// Settings → Reset dữ liệu DB: first copies the whole database next to it
+    /// (`harness-backup-<UTC time>.sqlite3`), then deletes every session, message, run, memory
+    /// job and the memories of the built-in store. Settings stay. Returns the backup path.
+    pub fn reset_data(&self) -> Result<String, String> {
+        let mut db = self.db()?;
+        let running: i64 = db
+            .query_row("SELECT COUNT(*) FROM runs WHERE status='running'", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if running > 0 {
+            return Err("Đang có lượt chạy; dừng trả lời trước khi reset.".into());
+        }
+        let backup = self.path.with_file_name(format!("harness-backup-{}.sqlite3", Utc::now().format("%Y%m%d-%H%M%S")));
+        if backup.exists() {
+            return Err("Bản sao lưu cùng thời điểm đã tồn tại; thử lại sau một giây.".into());
+        }
+        // VACUUM INTO writes one consistent copy, including what is still in the WAL file.
+        db.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()])
+            .map_err(|e| format!("Không sao lưu được DB, chưa xoá gì: {e}"))?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        for sql in [
+            "DELETE FROM memory_turn_targets",
+            "DELETE FROM memory_jobs",
+            "DELETE FROM messages",
+            "DELETE FROM runs",
+            "DELETE FROM sessions",
+            "DELETE FROM memories",
+        ] {
+            tx.execute(sql, []).map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(backup.display().to_string().trim_start_matches(r"\\?\").to_string())
+    }
     pub fn delete_session(&self, session: &str) -> Result<Option<Session>, String> {
         let mut db = self.db()?;
         let tx = db
