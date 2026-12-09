@@ -1174,7 +1174,7 @@ export default function App() {
                       </div>
                     </section>}
                   </form>
-                  {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={session.id} session={session.id}
+                  {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={`connections:${session.id}`} session={session.id}
                     version={connectionVersion} openLink={(url) => { showBrowser(); void browser.open(url, true).catch((error: unknown) => setNotice(String(error))); }} />}
                   <div className="composer-hint">
                     <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
@@ -1229,7 +1229,7 @@ export default function App() {
                   title="Module"
                   description="Chạy báo cáo từ ghi chú của cậu."
                 />
-                <ReportPanel key={session.id + vaultPath + effective.agentWorkspace} session={session.id} available={native && ready}
+                <ReportPanel key={`report:${session.id}:${vaultPath}:${effective.agentWorkspace}`} session={session.id} available={native && ready}
                   visible={windows.modules === "open"} vault={vaultPath} workspace={effective.agentWorkspace}
                   model={state.preferences.model} openSettings={() => setPage("settings")} />
                 <details>
@@ -1275,11 +1275,11 @@ export default function App() {
                   description="Cấu hình cho Open Harness."
                 />
                 <div className="settings-form">
-                  <ConnectionSettings key={session.id} session={session.id} enabled={native && ready} visible={windows.settings === "open"}
+                  <ConnectionSettings key={`connection-settings:${session.id}`} session={session.id} enabled={native && ready} visible={windows.settings === "open"}
                     version={connectionVersion} onChanged={() => setConnectionVersion((value) => value + 1)} />
                   <AgentSetup lab={airllm} available={native && ready} visible={windows.settings === "open"} notify={setNotice} onModelsChanged={() => void refreshModels()} />
                   <NerSettings available={native && ready} visible={windows.settings === "open"} onChanged={() => setCloudReview(null)} />
-                  <AgentWorkspace key={session.id + effective.agentWorkspace} value={effective.agentWorkspace}
+                  <AgentWorkspace key={`workspace:${session.id}:${effective.agentWorkspace}`} value={effective.agentWorkspace}
                     disabled={!native || !ready || busy || savingTools} onSave={(agentWorkspace) => saveTools({ agentWorkspace })} />
                   <section className="settings-section">
                     <h2>Model hội thoại</h2>
@@ -1312,7 +1312,7 @@ export default function App() {
             </FloatingWindow>
           </main>
           <BrowserPanel open={browserOpen} obscured={Object.values(windows).includes("open")} onOpen={showBrowser} onClose={() => setBrowserOpen(false)} />
-          <InferencePanel key={session.id} sessionTitle={session.title} modelMax={modelMax} open={!cloudModel && inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />
+          <InferencePanel key={`inference:${session.id}`} sessionTitle={session.title} modelMax={modelMax} open={!cloudModel && inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />
           </div>
         </div>
       </div>
