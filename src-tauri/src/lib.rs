@@ -3,10 +3,14 @@ mod airllm;
 mod browser;
 mod catalog;
 mod chatgpt;
+mod connector_oauth;
+mod connectors;
 mod cookbook;
 mod memory;
 mod memory_runtime;
+mod ner;
 mod privacy;
+mod report;
 mod runtime;
 mod searxng;
 mod storage;
@@ -52,6 +56,9 @@ pub fn run() {
                 runtime::agent_smoke(Arc::clone(&runtime), path.into());
             }
             app.manage(runtime);
+            app.manage(connectors::Connectors::new()?);
+            app.manage(report::Reports::default());
+            app.manage(ner::Ner::new(directory.join("privacy-ner")));
             app.manage(Arc::new(cookbook::Cookbook::new()));
             // Local SearXNG for agent web search lives as long as the app (see searxng.rs).
             std::thread::spawn(searxng::start);
@@ -67,6 +74,26 @@ pub fn run() {
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_sign_out,
             chatgpt::chatgpt_test,
+            connectors::connector_status,
+            connectors::connector_discord_login,
+            connectors::connector_oauth_login,
+            connectors::connector_drive_pick,
+            connectors::connector_disconnect,
+            connectors::connector_targets,
+            connectors::connector_set_scope,
+            connectors::connector_read,
+            connectors::connector_suggest,
+            connectors::connector_preview,
+            connectors::connector_resolve,
+            report::report_search,
+            report::report_draft,
+            report::report_preview,
+            report::report_resolve,
+            report::report_audit,
+            ner::ner_status,
+            ner::ner_install,
+            ner::ner_set_enabled,
+            ner::ner_benchmark,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,

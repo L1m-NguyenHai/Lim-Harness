@@ -30,7 +30,7 @@ export const defaultInference: InferenceSettings = {
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
 export type ChatGptModel = { slug: string; display_name: string; reasoning_efforts: string[] };
-export type CloudSend = { cloudPreview: string; reasoningEffort?: string };
+export type CloudSend = { cloudApprovalId: string; reasoningEffort?: string };
 export type RunEvent = {
   type: "started" | "text_delta" | "text_reset" | "thinking_delta" | "metrics" | "memory_sources" | "usage" | "compacting" | "compacted" | "notice" | "agent_step" | "completed" | "truncated" | "cancelled" | "failed";
   sessionId: string;
@@ -64,7 +64,8 @@ export const core = {
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
-  chatGptPreview: (text: string) => invoke<string>("chatgpt_preview", { text }),
+  chatGptPreview: (session: string, model: string, text: string, effort?: string) =>
+    invoke<{ approvalId: string; text: string }>("chatgpt_preview", { session, model, text, effort }),
   setModel: (model: string) => invoke<void>("set_model", { model }),
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),

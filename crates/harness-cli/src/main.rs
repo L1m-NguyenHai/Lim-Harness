@@ -1,0 +1,509 @@
+mod engine;
+mod store;
+mod tasks;
+mod tui;
+mod workspace;
+
+use engine::{Event, Turn};
+use harness_core::ollama::{Ollama, BASE};
+use serde_json::json;
+use std::{
+    env,
+    io::{self, IsTerminal, Read, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::{Duration, Instant},
+};
+use store::Store;
+use tokio::sync::{mpsc, oneshot};
+use tui::{Command, Update};
+
+const HELP: &str = "\
+Open Harness CLI v0.1
+  open-harness [--workspace PATH] [--model NAME]    Mở giao diện terminal
+  open-harness run --stdin [--jsonl] [--model NAME] Đọc prompt UTF-8 từ stdin
+  open-harness run [--model NAME] \"prompt\"         Chạy một lượt chỉ đọc
+  open-harness models                              Xem model Ollama đã tải
+  open-harness doctor                              Kiểm tra Ollama
+  open-harness tasks add NAME -- EXE [ARGS...]      Đăng ký tác vụ của workspace
+  open-harness tasks list                          Xem tác vụ của workspace
+";
+
+struct Args {
+    workspace: Option<String>,
+    model: Option<String>,
+    command: Vec<String>,
+}
+
+fn parse() -> Result<Args, String> {
+    let mut args = env::args().skip(1);
+    let mut workspace = None;
+    let mut model = None;
+    let mut command = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--workspace" => workspace = Some(args.next().ok_or("Thiếu giá trị --workspace.")?),
+            "--model" => model = Some(args.next().ok_or("Thiếu giá trị --model.")?),
+            "--" => {
+                command.push(arg);
+                command.extend(args);
+                break;
+            }
+            _ => command.push(arg),
+        }
+    }
+    Ok(Args {
+        workspace,
+        model,
+        command,
+    })
+}
+
+fn root(path: Option<&str>) -> Result<PathBuf, String> {
+    let cwd = env::current_dir().map_err(|e| e.to_string())?;
+    let path = path.map(PathBuf::from).unwrap_or_else(|| cwd.clone());
+    // Resolve spellings such as "." without canonicalizing through junctions.
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    };
+    harness_core::workspace::workspace_root(
+        absolute.to_str().ok_or("Tên workspace không phải UTF-8.")?,
+    )
+}
+
+fn display(path: &Path) -> String {
+    path.to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string()
+}
+
+async fn choose(ollama: &Ollama, model: Option<&str>) -> Result<String, String> {
+    if let Some(model) = model.filter(|value| !value.trim().is_empty()) {
+        return validate_model(model).map(str::to_string);
+    }
+    let names = ollama.model_names().await?;
+    match names.as_slice() {
+        [model] => Ok(model.clone()),
+        [] => Err("Ollama chưa có model. Hãy tải model hỗ trợ công cụ.".into()),
+        _ => Err("Chọn model bằng /models hoặc --model NAME.".into()),
+    }
+}
+
+fn validate_model(model: &str) -> Result<&str, String> {
+    let model = model.trim();
+    if model.is_empty() || model.len() > 200 || model.chars().any(char::is_control) {
+        return Err("Tên model không hợp lệ.".into());
+    }
+    Ok(model)
+}
+
+fn safe_terminal(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+fn is_interactive() -> bool {
+    io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
+async fn one_shot(
+    ollama: &Ollama,
+    root: &Path,
+    model: &str,
+    prompt: &str,
+    jsonl: bool,
+) -> Result<u8, String> {
+    let (tx, mut rx) = mpsc::channel(24);
+    let job = engine::generate(
+        ollama,
+        Turn {
+            root,
+            model,
+            history: &[],
+            prompt,
+            files: &[],
+            build: false,
+            tasks: &[],
+        },
+        tx,
+    );
+    tokio::pin!(job);
+    let mut stdout = io::stdout().lock();
+    let mut open = true;
+    let mut metrics = None;
+    let mut completed = None;
+    let result = loop {
+        if !open {
+            if let Some(result) = completed.take() {
+                break result;
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = tokio::signal::ctrl_c() => break Ok(130),
+            update = rx.recv(), if open => match update {
+                Some(Event::FirstChunk(_) | Event::Activity(_) | Event::Thinking(_)) => {},
+                Some(Event::Delta(text)) => {
+                    let text = safe_terminal(&text);
+                    if jsonl { writeln!(stdout, "{}", json!({"type":"delta","text":text})) }
+                    else { write!(stdout, "{text}") }.map_err(|e| e.to_string())?;
+                    stdout.flush().map_err(|e| e.to_string())?;
+                }
+                Some(Event::Metrics { context_tokens, tokens_per_sec }) => metrics=Some((context_tokens,tokens_per_sec)),
+                Some(Event::Approval { reply, .. }) => { let _ = reply.send(false); }
+                None => open = false,
+            },
+            result = &mut job, if completed.is_none() => completed = Some(result.map(|_| 0)),
+        }
+    };
+    match result {
+        Ok(code) => {
+            if jsonl {
+                writeln!(
+                    stdout,
+                    "{}",
+                    json!({"type":"done","cancelled":code==130,
+                    "context_tokens":metrics.map(|m|m.0),"tokens_per_sec":metrics.map(|m|m.1)})
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                writeln!(stdout).map_err(|e| e.to_string())?;
+            }
+            Ok(code)
+        }
+        Err(error) if jsonl => {
+            writeln!(stdout, "{}", json!({"type":"error","message":error}))
+                .map_err(|e| e.to_string())?;
+            Ok(1)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+struct Interactive {
+    root: PathBuf,
+    store: Store,
+    ollama: Ollama,
+    session: String,
+    model: String,
+    build: bool,
+}
+
+enum Exit {
+    Finished,
+    Cancelled,
+    Quit,
+}
+
+impl Interactive {
+    async fn turn(
+        &mut self,
+        text: String,
+        files: Vec<String>,
+        commands: &mut mpsc::Receiver<Command>,
+        ui: &mpsc::Sender<Update>,
+    ) -> Result<Exit, String> {
+        if text.trim().is_empty() || text.len() > 8000 {
+            return Err("Nhập yêu cầu từ 1 đến 8.000 byte UTF-8.".into());
+        }
+        let was_unset = self.model.is_empty();
+        self.model = choose(&self.ollama, Some(&self.model)).await?;
+        if was_unset {
+            self.store.set_model(&self.model)?;
+            let _ = ui.send(Update::Model(self.model.clone())).await;
+        }
+        let history = self.store.history(&self.session)?;
+        let registered = self.store.tasks()?;
+        let id = self.store.begin(&self.session, &text)?;
+        let (tx, mut rx) = mpsc::channel(24);
+        let mut written = Instant::now();
+        let mut output = String::new();
+        let mut pending: Option<oneshot::Sender<bool>> = None;
+        let (exit, status, error) = {
+            let generate = engine::generate(
+                &self.ollama,
+                Turn {
+                    root: &self.root,
+                    model: &self.model,
+                    history: &history,
+                    prompt: &text,
+                    files: &files,
+                    build: self.build,
+                    tasks: &registered,
+                },
+                tx,
+            );
+            tokio::pin!(generate);
+            let mut open = true;
+            let mut completed = None;
+            loop {
+                if !open {
+                    if let Some(result) = completed.take() {
+                        break result;
+                    }
+                }
+                tokio::select! {
+                    biased;
+                    command = commands.recv() => match command {
+                        Some(Command::Cancel) => break (Exit::Cancelled, "cancelled", None),
+                        Some(Command::Approve(value)) => {
+                            if let Some(reply) = pending.take() { let _ = reply.send(value); }
+                        }
+                        Some(Command::Quit) | None => break (Exit::Quit, "interrupted", None),
+                        _ => {}
+                    },
+                    event = rx.recv(), if open => match event {
+                        Some(Event::Activity(label)) => { let _ = ui.send(Update::Activity(label)).await; }
+                        Some(Event::Thinking(text)) => { let _ = ui.send(Update::Thinking(text)).await; }
+                        Some(Event::FirstChunk(at)) => { let _ = ui.send(Update::FirstChunk(at)).await; }
+                        Some(Event::Delta(text)) => {
+                            let text = safe_terminal(&text);
+                            output.push_str(&text);
+                            if written.elapsed() >= Duration::from_millis(750) {
+                                self.store.checkpoint(&id, &output)?;
+                                written = Instant::now();
+                            }
+                            if ui.send(Update::Delta(text)).await.is_err() { break (Exit::Quit, "interrupted", None); }
+                        }
+                        Some(Event::Approval { title, detail, reply }) => {
+                            pending = Some(reply);
+                            if ui.send(Update::Approval { title: safe_terminal(&title), detail: safe_terminal(&detail) }).await.is_err() {
+                                break (Exit::Quit, "interrupted", None);
+                            }
+                        }
+                        Some(Event::Metrics { context_tokens, tokens_per_sec }) => {
+                            let _ = ui.send(Update::Metrics { context_tokens, tokens_per_sec }).await;
+                        }
+                        None => open = false,
+                    },
+                    result = &mut generate, if completed.is_none() => {
+                        completed = Some(match result {
+                            Ok(()) => (Exit::Finished, "done", None),
+                            Err(error) => (Exit::Finished, "error", Some(error)),
+                        });
+                    }
+                }
+            }
+        };
+        self.store.finish(&id, &output, status)?;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        Ok(exit)
+    }
+
+    async fn idle(
+        &mut self,
+        command: Command,
+        commands: &mut mpsc::Receiver<Command>,
+        ui: &mpsc::Sender<Update>,
+    ) -> Result<bool, String> {
+        match command {
+            Command::Quit => return Ok(false),
+            Command::New | Command::SwitchSession(_) => {
+                let (id, title) = match command {
+                    Command::SwitchSession(id) => self.store.switch_session(&id)?,
+                    _ => self.store.create_session()?,
+                };
+                self.session = id;
+                self.build = false;
+                let history = self.store.history(&self.session)?;
+                let _ = ui.send(Update::Session { title, history }).await;
+            }
+            Command::Sessions => {
+                let _ = ui.send(Update::Sessions(self.store.list_sessions()?)).await;
+            }
+            Command::Models => {
+                let _ = ui
+                    .send(Update::Models(self.ollama.model_names().await?))
+                    .await;
+            }
+            Command::SetModel(model) => {
+                let model = validate_model(&model)?;
+                self.store.set_model(model)?;
+                self.model = model.to_string();
+                let _ = ui.send(Update::Model(self.model.clone())).await;
+            }
+            Command::SetBuild(build) => self.build = build,
+            Command::FindFiles(query) => {
+                let root = self.root.clone();
+                let found = tokio::task::spawn_blocking(move || {
+                    let paths = workspace::files(&root, &query);
+                    (query, paths)
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                let _ = ui
+                    .send(Update::Files {
+                        query: found.0,
+                        paths: found.1,
+                    })
+                    .await;
+            }
+            Command::Prompt { text, files } => {
+                let _ = ui.send(Update::Busy(true)).await;
+                match self.turn(text, files, commands, ui).await {
+                    Ok(Exit::Quit) => return Ok(false),
+                    Ok(Exit::Cancelled) => {
+                        let _ = ui.send(Update::Notice("Đã dừng lượt.".into())).await;
+                    }
+                    Ok(Exit::Finished) => {}
+                    Err(error) => {
+                        let _ = ui.send(Update::Notice(safe_terminal(&error))).await;
+                    }
+                }
+                let _ = ui.send(Update::Done).await;
+            }
+            Command::Cancel | Command::Approve(_) => {}
+        }
+        Ok(true)
+    }
+}
+
+async fn interactive(
+    ollama: Ollama,
+    root: PathBuf,
+    requested: Option<String>,
+) -> Result<u8, String> {
+    if !is_interactive() {
+        return Err("Mở trong Windows Terminal, hoặc dùng run --stdin.".into());
+    }
+    let store = Store::open_interactive(&root)?;
+    let (session, title) = store.session()?;
+    let model = match requested {
+        Some(model) => {
+            store.set_model(validate_model(&model)?)?;
+            model
+        }
+        None => store.model()?.unwrap_or_default(),
+    };
+    let ui = tui::UiState::new(
+        display(&root),
+        model.clone(),
+        title,
+        store.history(&session)?,
+    );
+    let mut app = Interactive {
+        root,
+        store,
+        ollama,
+        session,
+        model,
+        build: false,
+    };
+    let (tx, mut commands) = mpsc::channel(20);
+    let (updates, rx) = mpsc::channel(48);
+    let terminal = tui::run(ui, tx, rx);
+    let controller = async move {
+        while let Some(command) = commands.recv().await {
+            match app.idle(command, &mut commands, &updates).await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    let _ = updates.send(Update::Notice(safe_terminal(&error))).await;
+                }
+            }
+        }
+    };
+    let (result, ()) = tokio::join!(terminal, controller);
+    result.map_err(|e| e.to_string())?;
+    Ok(0)
+}
+
+async fn app() -> Result<u8, String> {
+    let args = parse()?;
+    let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
+    if matches!(cmd.first(), Some(&"--help" | &"-h" | &"help")) {
+        print!("{HELP}");
+        return Ok(0);
+    }
+    if matches!(cmd.first(), Some(&"--version" | &"-V")) {
+        println!("open-harness {}", env!("CARGO_PKG_VERSION"));
+        return Ok(0);
+    }
+    let ollama = Ollama::new()?;
+    match cmd.as_slice() {
+        ["models"] | ["doctor"] => {
+            let names = ollama.model_names().await?;
+            if cmd[0] == "doctor" {
+                println!("Ollama sẵn sàng ở {BASE} · {} model", names.len());
+            } else {
+                for name in names {
+                    println!("{}", safe_terminal(&name));
+                }
+            }
+            Ok(0)
+        }
+        ["tasks", action, rest @ ..] => {
+            let root = root(args.workspace.as_deref())?;
+            let store = Store::open(&root)?;
+            match (*action, rest) {
+                ("list", []) => {
+                    for task in store.tasks()? {
+                        println!(
+                            "{}\n{}",
+                            safe_terminal(&task.name),
+                            safe_terminal(&task.detail(&root))
+                        );
+                    }
+                }
+                ("add", [name, "--", exe, parameters @ ..]) => {
+                    let task = tasks::Task::new(
+                        name,
+                        exe,
+                        parameters.iter().map(|arg| arg.to_string()).collect(),
+                    )?;
+                    store.add_task(&task)?;
+                    println!("Đã đăng ký {}", safe_terminal(&task.name));
+                }
+                _ => return Err("Dùng tasks list hoặc tasks add NAME -- EXE [ARGS...].".into()),
+            }
+            Ok(0)
+        }
+        ["run", rest @ ..] => {
+            let root = root(args.workspace.as_deref())?;
+            let input: Vec<_> = rest
+                .iter()
+                .copied()
+                .filter(|s| !matches!(*s, "--stdin" | "--jsonl"))
+                .collect();
+            let from_stdin = rest.contains(&"--stdin");
+            let jsonl = rest.contains(&"--jsonl");
+            let prompt = match (from_stdin, input.as_slice()) {
+                (true, []) => {
+                    let mut value = String::new();
+                    io::stdin()
+                        .take(8001)
+                        .read_to_string(&mut value)
+                        .map_err(|e| format!("Prompt UTF-8 không hợp lệ: {e}"))?;
+                    value
+                }
+                (false, [text]) => text.to_string(),
+                _ => return Err("Dùng run --stdin hoặc run \"prompt\".".into()),
+            };
+            let model = if args.model.is_some() {
+                args.model
+            } else {
+                Store::open(&root)?.model()?
+            };
+            let name = choose(&ollama, model.as_deref()).await?;
+            one_shot(&ollama, &root, &name, &prompt, jsonl).await
+        }
+        [] | ["chat"] => interactive(ollama, root(args.workspace.as_deref())?, args.model).await,
+        _ => Err("Lệnh không hợp lệ. Dùng open-harness --help.".into()),
+    }
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() -> ExitCode {
+    match app().await {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => {
+            eprintln!("{}", safe_terminal(&error));
+            ExitCode::FAILURE
+        }
+    }
+}

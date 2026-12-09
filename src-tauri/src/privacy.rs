@@ -15,6 +15,9 @@ pub enum Kind {
     Bank,
     Plate,
     Dob,
+    Person,
+    Location,
+    Organization,
 }
 impl Kind {
     fn label(self) -> &'static str {
@@ -28,6 +31,9 @@ impl Kind {
             Kind::Bank => "BANK",
             Kind::Plate => "PLATE",
             Kind::Dob => "DOB",
+            Kind::Person => "PERSON",
+            Kind::Location => "LOCATION",
+            Kind::Organization => "ORGANIZATION",
         }
     }
 }
@@ -66,7 +72,7 @@ impl RegexDetector {
             ),
             (
                 Kind::Password,
-                r#"(?i)\b(?:password|passwd|pwd|mật khẩu|mat khau|api[_ -]?key|access[_ -]?token|client[_ -]?secret)\s*(?:là|la|is|:|=)\s*["'`]?([^\s"'`]{4,})"#,
+                r#"(?i)\b(?:password|passwd|pwd|mật khẩu|mat khau|api[_ -]?key|access[_ -]?token|(?:discord\s+)?bot[_ -]?token|client[_ -]?secret)\s*(?:là|la|is|:|=)\s*["'`]?([^\s"'`]{4,})"#,
                 false,
             ),
             (
@@ -161,8 +167,7 @@ fn detectors() -> &'static [Box<dyn Detector>] {
     static DETECTORS: OnceLock<Vec<Box<dyn Detector>>> = OnceLock::new();
     DETECTORS.get_or_init(|| vec![Box::new(RegexDetector::new())])
 }
-fn merged(detectors: &[Box<dyn Detector>], text: &str) -> Vec<Span> {
-    let mut spans: Vec<Span> = detectors.iter().flat_map(|d| d.detect(text)).collect();
+fn merged(mut spans: Vec<Span>) -> Vec<Span> {
     spans.sort_by_key(|s| (s.start, s.end));
     let mut result: Vec<Span> = Vec::with_capacity(spans.len());
     for span in spans {
@@ -178,13 +183,13 @@ fn merged(detectors: &[Box<dyn Detector>], text: &str) -> Vec<Span> {
 }
 
 /// Produces the exact outgoing text for one approved cloud turn.
-pub(crate) fn cloud_preview(text: &str) -> Result<String, String> {
+pub(crate) fn prepare(text: &str) -> Result<(String, Vec<Span>), String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 8000 {
         return Err("Tin nhắn ChatGPT cần từ 1 đến 8.000 byte UTF-8.".into());
     }
     let text: String = text.nfc().collect();
-    let spans = merged(detectors(), &text);
+    let spans: Vec<Span> = detectors().iter().flat_map(|detector| detector.detect(&text)).collect();
     if spans
         .iter()
         .any(|span| matches!(span.kind, Kind::Secret | Kind::Password))
@@ -193,10 +198,14 @@ pub(crate) fn cloud_preview(text: &str) -> Result<String, String> {
             "Phát hiện khóa hoặc mật khẩu. Hãy xóa thông tin này trước khi gửi tới ChatGPT.".into(),
         );
     }
+    Ok((text, spans))
+}
+
+pub(crate) fn redact(text: &str, spans: Vec<Span>) -> String {
     let mut labels = BTreeMap::new();
     let mut output = String::new();
     let mut cursor = 0;
-    for span in spans {
+    for span in merged(spans) {
         output.push_str(&text[cursor..span.start]);
         let next = labels.len() + 1;
         let index = labels
@@ -206,9 +215,16 @@ pub(crate) fn cloud_preview(text: &str) -> Result<String, String> {
         cursor = span.end;
     }
     output.push_str(&text[cursor..]);
-    Ok(output)
+    output
 }
 
+#[cfg(test)]
+pub(crate) fn cloud_preview(text: &str) -> Result<String, String> {
+    let (text, spans) = prepare(text)?;
+    Ok(redact(&text, spans))
+}
+
+#[cfg(test)]
 pub(crate) fn approved_payload(text: &str, approved: &str) -> Result<String, String> {
     let preview = cloud_preview(text)?;
     if preview != approved {

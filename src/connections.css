@@ -1,0 +1,139 @@
+.connection-settings h2,
+.connection-lab > summary,
+.connection-account {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.connection-tabs,
+.connection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.connection-tabs button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.connection-dot {
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.connection-fields,
+.connection-fields label {
+  display: grid;
+  gap: 7px;
+}
+
+.connection-fields textarea,
+.connection-fields input,
+.connection-fields select {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+}
+
+.connection-fields textarea {
+  resize: vertical;
+}
+
+.connection-lab {
+  margin: 6px 0;
+  font-size: .87rem;
+}
+
+.connection-lab > summary,
+.connection-lab details > summary {
+  padding: 5px 0;
+  cursor: pointer;
+}
+
+.connection-lab > summary {
+  width: fit-content;
+}
+
+.connection-lab-content {
+  display: grid;
+  gap: 10px;
+  max-height: min(47vh, 510px);
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overscroll-behavior: contain;
+}
+
+.connection-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.connection-lab p {
+  margin: 0;
+}
+
+.connection-lab pre {
+  margin: 6px 0;
+  padding: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.connection-audit {
+  padding-inline-start: 18px;
+}
+
+.connection-audit li > * {
+  display: block;
+  margin-bottom: 3px;
+}
+
+.report-source-list label {
+  display: flex;
+  align-items: baseline;
+  margin-block: 5px;
+}
+
+.report-source-list input {
+  width: auto;
+}
+
+.report-source-list small {
+  display: block;
+  color: var(--muted);
+}
+
+.report-review pre {
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ner-metrics {
+  border-collapse: collapse;
+  text-align: left;
+  font-size: .83rem;
+  margin-top: 10px;
+}
+
+.ner-metrics caption {
+  text-align: left;
+}
+
+.ner-metrics th,
+.ner-metrics td {
+  border-bottom: 1px solid var(--border);
+  padding: 5px;
+}
+

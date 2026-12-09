@@ -1,0 +1,27 @@
+[package]
+name = "open-harness"
+version = "0.1.0"
+edition = "2021"
+description = "Open Harness local coding agent"
+
+[dependencies]
+harness-core = { path = "../harness-core" }
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.38", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-util", "process", "sync", "time"] }
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+unicode-width = "0.2"
+sha2 = "0.10"
+similar = "2.7"
+fs2 = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+
+[profile.release]
+strip = "symbols"
+lto = "thin"

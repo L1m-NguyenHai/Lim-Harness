@@ -1,5 +1,7 @@
 # Open Harness
 
+[Open Harness CLI cho Windows Terminal](docs/cli.md) có luồng Plan, Build, duyệt diff và chạy tác vụ kiểm tra trên repo với Ollama local.
+
 AI harness desktop xây bằng Tauri v2, React, TypeScript và Rust. Odysseus được giữ nguyên trong `odysseus/` làm tài liệu tham khảo; implementation mới không sao chép mã từ dự án đó.
 
 ## Khởi động nhanh trên Windows
@@ -15,6 +17,8 @@ Script kiểm tra môi trường, cài dependency từ lockfile khi cần, rồi
 Chi tiết công cụ cần cài, Git push lần đầu và cách cùng làm: [Hướng dẫn setup](docs/getting-started.md). Ollama/model/vault được cấu hình riêng trên mỗi máy; không cần Odysseus để chạy Lim.
 
 Muốn Agent tra cứu web ổn định, cài thêm SearXNG cục bộ (một lần mỗi máy): xem [Agent mode và tìm web (SearXNG)](#agent-mode-và-tìm-web-searxng).
+
+Xem [cách dùng Module Báo cáo, kết nối Discord, Slack, Google Drive, Jira và cài NER](docs/connections.md).
 
 ## Chạy frontend
 
@@ -53,12 +57,12 @@ Mở Ollama tại `127.0.0.1:11434`, tải một model, rồi chạy `npm run ta
 ## Giao diện hiện tại
 
 - Hội thoại, tạo/chuyển phiên, tìm phiên và ghi chú, đính kèm tệp .txt/.md, sao chép tin nhắn.
-- Tạo/sửa ghi chú cục bộ; chọn module mẫu; cấu hình Ollama/context/vault và sáng/tối.
+- Tạo/sửa ghi chú cục bộ, soạn báo cáo từ Obsidian và duyệt thay đổi Markdown, cấu hình Ollama/context/vault và sáng/tối.
 - Bố cục lấy cảm hứng từ Odysseus: sidebar thu gọn, lịch sử phiên ngay bên trái, chat rộng và composer gọn. Điều hướng gồm Hội thoại, Bộ nhớ, Cookbook, Module và Cài đặt.
 - Cookbook, Bộ nhớ, Module và Cài đặt mở thành cửa sổ nổi trong app: kéo, đổi kích thước, thu gọn về dock và phóng to/khôi phục. Chat là vùng chính; chọn Hội thoại thu gọn các cửa sổ đang mở. Đóng cửa sổ không hủy công việc nền.
 - Logo hình học riêng dùng trong UI, favicon và icon Tauri; vector gốc tại `public/logo.svg` và `public/app-icon.svg`.
 - Ghi chú cục bộ và tùy chọn giao diện dùng localStorage; hội thoại native có SQLite làm nguồn chính.
-- Chọn **Chat** hoặc **Agent** ở ô soạn tin. **Tìm web** là tuỳ chọn riêng của hội thoại và dùng được ở cả hai chế độ. Module vẫn là danh mục UI mẫu.
+- Chọn **Chat** hoặc **Agent** ở ô soạn tin. **Tìm web** là tuỳ chọn riêng của hội thoại và dùng được ở cả hai chế độ. **Agent → Nguồn của phiên** đọc nguồn từ dịch vụ đã kết nối và xin duyệt từng thao tác gửi.
 
 Đã kiểm tra với `qwen3.5:2b` qua Ollama trên Windows. Model nhỏ có thể trả lời sai hoặc bỏ qua chỉ dẫn; app luôn hiện các bước công cụ và cảnh báo khi câu trả lời chưa có nguồn web.
 

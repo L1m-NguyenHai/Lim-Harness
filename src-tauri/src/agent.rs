@@ -3,9 +3,11 @@
 //! request, (3) turn context, (4) weak-model repairs, (5) URL checks, (6) tool implementations.
 //!
 //! File tools stay inside the session workspace. Changes and browser clicks/typing require approval.
+pub use harness_core::workspace::{workspace_path, workspace_root};
+use harness_core::workspace::is_link;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::{fs, io, path::{Component, Path, PathBuf}, time::Duration};
+use std::{fs, io, path::Path, time::Duration};
 
 pub const MAX_STEPS: usize = 10;
 /// Sent once when the model ended an agent turn without doing or saying anything.
@@ -1010,92 +1012,6 @@ async fn fetch_url(url: &str) -> Result<String, String> {
         return Ok(format!("Nội dung trang {target} (HTTP {}):\n{text}", status.as_u16()));
     }
     Err("Trang chuyển hướng quá nhiều lần.".into())
-}
-
-pub(crate) fn workspace_root(value: &str) -> Result<PathBuf, String> {
-    let path = Path::new(value);
-    if !path.is_absolute() {
-        return Err("Nhập đường dẫn tuyệt đối tới thư mục làm việc.".into());
-    }
-    #[cfg(windows)]
-    if !matches!(path.components().next(), Some(Component::Prefix(prefix))
-        if matches!(prefix.kind(), std::path::Prefix::Disk(_))) {
-        return Err("Chọn một thư mục trên ổ đĩa cục bộ.".into());
-    }
-    if path.components().any(|part| part == Component::ParentDir)
-        || path.ancestors().any(|ancestor| fs::symlink_metadata(ancestor).is_ok_and(|metadata| is_link(&metadata))) {
-        return Err("Chọn thư mục gốc trực tiếp, không qua liên kết hoặc thư mục cha (..).".into());
-    }
-    let root = fs::canonicalize(path).map_err(|_| "Không mở được thư mục làm việc.")?;
-    if !root.is_dir() || root.parent().is_none() {
-        return Err("Chọn một thư mục làm việc cụ thể.".into());
-    }
-    verify_workspace_root(&root)?;
-    Ok(root)
-}
-
-fn verify_workspace_root(root: &Path) -> Result<(), String> {
-    let actual = fs::canonicalize(root).map_err(|_| "Thư mục làm việc không còn khả dụng.")?;
-    if actual != root || !root.is_dir() {
-        return Err("Thư mục làm việc đã thay đổi. Hãy chọn lại.".into());
-    }
-    Ok(())
-}
-
-fn is_link(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
-}
-
-pub fn workspace_path(root: &Path, tool: &str, value: &str) -> Result<PathBuf, String> {
-    verify_workspace_root(root)?;
-    let path = Path::new(value);
-    let relative = if path.is_absolute() {
-        if let Ok(path) = path.strip_prefix(root) {
-            path
-        } else {
-            #[cfg(windows)]
-            {
-                let display = root.to_string_lossy();
-                path.strip_prefix(display.trim_start_matches(r"\\?\"))
-                    .map_err(|_| "Đường dẫn nằm ngoài thư mục làm việc.")?
-            }
-            #[cfg(not(windows))]
-            return Err("Đường dẫn nằm ngoài thư mục làm việc.".into());
-        }
-    } else {
-        path
-    };
-    let mut target = root.to_path_buf();
-    let mut components = relative.components().peekable();
-    while let Some(part) = components.next() {
-        let Component::Normal(name) = part else {
-            if part == Component::CurDir { continue; }
-            return Err("Đường dẫn tệp không hợp lệ trong thư mục làm việc.".into());
-        };
-        let label = name.to_string_lossy();
-        if label.contains(':') || label.ends_with(['.', ' ']) {
-            return Err("Tên tệp không hợp lệ trong thư mục làm việc.".into());
-        }
-        target.push(name);
-        let last = components.peek().is_none();
-        match fs::symlink_metadata(&target) {
-            Ok(metadata) if !is_link(&metadata) && if !last || tool == "list_dir" { metadata.is_dir() } else { metadata.is_file() } => {}
-            Err(error) if last && tool == "write_file" && error.kind() == io::ErrorKind::NotFound => {}
-            _ => return Err("Tệp hoặc thư mục không khả dụng trong thư mục làm việc.".into()),
-        }
-    }
-    if tool != "list_dir" && target == root {
-        return Err("Chọn một tệp trong thư mục làm việc.".into());
-    }
-    Ok(target)
 }
 
 fn list_dir(dir: &Path) -> Result<String, String> {

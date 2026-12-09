@@ -240,7 +240,7 @@ fn validate(record: &MemoryRecord) -> Result<(), String> {
     }
     Ok(())
 }
-fn parse(text: &str) -> Result<MemoryRecord, String> {
+pub(crate) fn parse(text: &str) -> Result<MemoryRecord, String> {
     let normalized = text.replace("\r\n", "\n");
     let rest = normalized
         .strip_prefix("---\n")
@@ -445,7 +445,7 @@ fn atomic_write(
     outcome
 }
 #[cfg(windows)]
-fn replace(from: &Path, to: &Path, overwrite: bool) -> Result<(), String> {
+pub(crate) fn replace(from: &Path, to: &Path, overwrite: bool) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     extern "system" {
@@ -460,7 +460,7 @@ fn replace(from: &Path, to: &Path, overwrite: bool) -> Result<(), String> {
     Ok(())
 }
 #[cfg(not(windows))]
-fn replace(from: &Path, to: &Path, overwrite: bool) -> Result<(), String> {
+pub(crate) fn replace(from: &Path, to: &Path, overwrite: bool) -> Result<(), String> {
     if overwrite {
         fs::rename(from, to).map_err(|e| e.to_string())?;
     } else {

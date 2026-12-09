@@ -584,9 +584,12 @@ pub async fn chatgpt_models(
 }
 
 #[tauri::command]
-pub fn chatgpt_preview(view: Webview, text: String) -> Result<String, String> {
+pub async fn chatgpt_preview(
+    view: Webview, runtime: State<'_, std::sync::Arc<crate::runtime::Runtime>>,
+    ner: State<'_, crate::ner::Ner>, session: String, model: String, effort: Option<String>, text: String,
+) -> Result<crate::ner::CloudReview, String> {
     main_view(&view)?;
-    crate::privacy::cloud_preview(&text)
+    ner.preview(&runtime.store, session, model, effort, &text).await
 }
 
 #[derive(Serialize)]

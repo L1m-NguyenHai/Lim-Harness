@@ -12,6 +12,9 @@ import type { ChatGptModel, InferenceSettings, RunEvent, RunUsage } from "./core
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
 import { MessageActivity, WebSources } from "./AgentSteps";
+import { AgentConnections, ConnectionSettings } from "./Connections";
+import { ReportPanel } from "./ReportPanel";
+import { NerSettings } from "./NerSettings";
 import { BrowserPanel } from "./BrowserPanel";
 import { thinkingSteps } from "./thinking-steps";
 import { contextUsage, maxMessageBytes, utf8Bytes } from "./context-usage";
@@ -62,7 +65,7 @@ const moduleIcons: Record<string, LucideIcon> = {
 type ToolPage = Exclude<Page, "chat">;
 type Attachment = { name: string; text: string };
 type ComposerDraft = { text: string; attachment: Attachment | null };
-type CloudReview = { session: string; model: string; effort: string; raw: string; text: string };
+type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string };
 const MarkdownReply = lazy(() => import("./MarkdownReply"));
 const chatGptPrefix = "chatgpt:";
 const effortLabel: Record<string, string> = {
@@ -137,6 +140,7 @@ function metricsDetail(m: import("./state").ChatMetrics | undefined, limit: numb
 }
 
 export default function App() {
+  const [connectionVersion, setConnectionVersion] = useState(0);
   const [loaded] = useState(() => {
     const loaded = readState();
     try { if (!localStorage.getItem("lim-minimal-style-v1")) loaded.state.preferences.theme = "light"; } catch { /* Keep app usable without browser storage. */ }
@@ -507,8 +511,8 @@ export default function App() {
         setRuntimeError("");
         setReviewingCloud(true);
         try {
-          const filtered = await core.chatGptPreview(text);
-          setCloudReview({ session: session.id, model: cloudModel, effort: cloudEffort, raw: text, text: filtered });
+          const filtered = await core.chatGptPreview(session.id, selectedModel, text, cloudEffort || undefined);
+          setCloudReview({ session: session.id, model: cloudModel, effort: cloudEffort, raw: text, ...filtered });
         } catch (error) { setRuntimeError(String(error)); }
         finally { setReviewingCloud(false); }
         return;
@@ -550,7 +554,7 @@ export default function App() {
           : s,
       ),
     }));
-    const cloud = approved ? { cloudPreview: approved.text, reasoningEffort: approved.effort || undefined } : undefined;
+    const cloud = approved ? { cloudApprovalId: approved.approvalId, reasoningEffort: approved.effort || undefined } : undefined;
     await streamRun(sessionId, assistantId, userId, (receive) => core.start(sessionId, text, selectedModel, receive, cloud));
   }
   // Shared by send and continue: applies run events to the session's messages and
@@ -1160,6 +1164,8 @@ export default function App() {
                       </div>
                     </section>}
                   </form>
+                  {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={session.id} session={session.id}
+                    version={connectionVersion} openLink={(url) => { showBrowser(); void browser.open(url, true).catch((error: unknown) => setNotice(String(error))); }} />}
                   <div className="composer-hint">
                     <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : vaultPath ? "Ollama · Memory từ Obsidian" : "Ollama local"}</span>
                     <span>
@@ -1211,8 +1217,13 @@ export default function App() {
               <>
                 <PageHeading
                   title="Module"
-                  description="Chọn khả năng cho hội thoại."
+                  description="Chạy báo cáo từ ghi chú của cậu."
                 />
+                <ReportPanel key={session.id + vaultPath + effective.agentWorkspace} session={session.id} available={native && ready}
+                  visible={windows.modules === "open"} vault={vaultPath} workspace={effective.agentWorkspace}
+                  model={state.preferences.model} openSettings={() => setPage("settings")} />
+                <details>
+                  <summary>Danh mục thử nghiệm</summary>
                 <div className="section-toolbar">
                   <span>Danh mục mẫu · Chưa có executor</span>
                   <span>{selectedModules} đã chọn</span>
@@ -1244,6 +1255,7 @@ export default function App() {
                     );
                   })}
                 </div>
+                </details>
               </>
             </FloatingWindow>
             <FloatingWindow {...windowProps("settings")} width={650} height={660} offset={60}>
@@ -1253,7 +1265,10 @@ export default function App() {
                   description="Cấu hình cho Open Harness."
                 />
                 <div className="settings-form">
+                  <ConnectionSettings key={session.id} session={session.id} enabled={native && ready} visible={windows.settings === "open"}
+                    version={connectionVersion} onChanged={() => setConnectionVersion((value) => value + 1)} />
                   <AgentSetup lab={airllm} available={native && ready} visible={windows.settings === "open"} notify={setNotice} onModelsChanged={() => void refreshModels()} />
+                  <NerSettings available={native && ready} visible={windows.settings === "open"} onChanged={() => setCloudReview(null)} />
                   <AgentWorkspace key={session.id + effective.agentWorkspace} value={effective.agentWorkspace}
                     disabled={!native || !ready || busy || savingTools} onSave={(agentWorkspace) => saveTools({ agentWorkspace })} />
                   <section className="settings-section">

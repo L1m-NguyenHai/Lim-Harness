@@ -3,7 +3,8 @@ use crate::{
     storage::{estimate_tokens, InferenceSettings, Message, Session, Snapshot, Store},
     vault,
 };
-use futures_util::StreamExt;
+use futures_util::{pin_mut, StreamExt};
+use harness_core::ollama::{Ollama, BASE as OLLAMA};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -17,7 +18,6 @@ use tauri::{ipc::Channel, State, Webview};
 use tokio::sync::{watch, OwnedRwLockReadGuard, RwLock};
 use uuid::Uuid;
 
-const OLLAMA: &str = "http://127.0.0.1:11434";
 /// Tokens left for summary, notes and conversation after the system prompt, the output
 /// reservation and a framing margin.
 fn input_budget(context_size: usize, settings: &InferenceSettings) -> usize {
@@ -47,8 +47,7 @@ fn system_with_summary(system: &str, summary: Option<&str>) -> String {
 }
 /// `/api/show` for a model, or None when Ollama does not answer.
 async fn model_show(runtime: &Runtime, model: &str) -> Option<Value> {
-    let response = runtime.client.post(format!("{OLLAMA}/api/show")).json(&json!({"model":model})).send().await.ok()?;
-    response.json::<Value>().await.ok()
+    runtime.ollama.model_info(model).await.ok()
 }
 /// The model's trained context length from GGUF metadata (e.g. qwen35.context_length).
 fn context_limit(info: &Value) -> Option<usize> {
@@ -87,6 +86,7 @@ pub struct Runtime {
     pub store: Store,
     active: Mutex<HashMap<String, ActiveRun>>,
     pub(crate) client: reqwest::Client,
+    ollama: Ollama,
     pub(crate) model_gate: Arc<RwLock<()>>,
     /// Agent steps waiting for the user's Allow/Deny, keyed by approval id.
     approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
@@ -97,16 +97,12 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn new(store: Store) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(3))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let ollama = Ollama::new()?;
         Ok(Self {
             store,
             active: Mutex::new(HashMap::new()),
-            client,
+            client: ollama.client().clone(),
+            ollama,
             model_gate: Arc::new(RwLock::new(())),
             approvals: Mutex::new(HashMap::new()),
             memory_control: Mutex::new(()),
@@ -272,47 +268,24 @@ pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value,
 }
 #[tauri::command]
 pub async fn list_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
-    ollama_model_names(&state, "/api/tags").await
+    state.ollama.model_names().await
 }
 
 #[tauri::command]
 pub async fn list_running_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
-    ollama_model_names(&state, "/api/ps").await
+    state.ollama.running_model_names().await
 }
 
-async fn ollama_model_names(runtime: &Runtime, endpoint: &str) -> Result<Vec<String>, String> {
-    let response = runtime
-        .client
-        .get(format!("{OLLAMA}{endpoint}"))
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|_| "Không kết nối được Ollama tại 127.0.0.1:11434. Hãy mở Ollama.".to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("Ollama trả HTTP {}", response.status()));
-    }
-    let data: Value = response
-        .json()
-        .await
-        .map_err(|_| "Danh sách model từ Ollama không hợp lệ".to_string())?;
-    let models = data
-        .get("models")
-        .and_then(Value::as_array)
-        .ok_or("Ollama không trả danh sách models")?;
-    Ok(models
-        .iter()
-        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
-        .collect())
-}
 #[tauri::command]
 pub async fn start_turn(
     state: State<'_, Arc<Runtime>>,
     chatgpt: State<'_, ChatGpt>,
+    ner: State<'_, crate::ner::Ner>,
     view: Webview,
     session_id: String,
     text: String,
     model: String,
-    cloud_preview: Option<String>,
+    cloud_approval_id: Option<String>,
     reasoning_effort: Option<String>,
     on_event: Channel<Value>,
 ) -> Result<String, String> {
@@ -326,13 +299,13 @@ pub async fn start_turn(
         if slug.is_empty() || !slug.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)) {
             return Err("Chọn model ChatGPT trong danh sách trước khi gửi.".into());
         }
-        let approved = cloud_preview.as_deref().ok_or("Hãy kiểm tra nội dung trước khi gửi tới ChatGPT.")?;
-        let outgoing = crate::privacy::approved_payload(&text, approved)?;
+        let approved = cloud_approval_id.as_deref().ok_or("Hãy kiểm tra nội dung trước khi gửi tới ChatGPT.")?;
         chatgpt::validate_effort(reasoning_effort.as_deref())?;
         let access = chatgpt.plan_access()?.ok_or("Kết nối lại gói ChatGPT trong Cookbook.")?;
+        let outgoing = ner.approved(approved, &session_id, &model, reasoning_effort.as_deref(), &text).await?;
         Some(CloudTurn { access, outgoing, reasoning_effort })
     } else {
-        if cloud_preview.is_some() || reasoning_effort.is_some() {
+        if cloud_approval_id.is_some() || reasoning_effort.is_some() {
             return Err("Bản xem trước và mức suy luận này chỉ áp dụng cho model ChatGPT.".into());
         }
         None
@@ -1654,103 +1627,38 @@ async fn stream_from(
     context_size: usize,
     counts: &mut Counts,
 ) -> Result<Step, String> {
-    let response = runtime
-        .client
-        .post(format!("{OLLAMA}{path}"))
-        .json(request)
-        .send()
-        .await
-        .map_err(|_| {
-            "Không kết nối được Ollama. Kiểm tra Ollama đang mở và model đã tải.".to_string()
-        })?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Ollama trả HTTP {}. Kiểm tra model đã tải và đang khả dụng.",
-            response.status()
-        ));
-    }
-    // Dropping the response on an early return closes the connection, which stops Ollama.
-    let mut stream = response.bytes_stream();
-    let mut pending = Vec::new();
-    loop {
-        let next = tokio::time::timeout(Duration::from_secs(120), stream.next())
-            .await
-            .map_err(|_| "Ollama không gửi dữ liệu trong 2 phút; lượt đã dừng.")?;
-        match next {
-            Some(Ok(bytes)) => {
-                pending.extend_from_slice(&bytes);
-                if pending.len() > 1_000_000 {
-                    return Err("Khung stream từ Ollama quá lớn".into());
-                }
-                while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                    let line: Vec<u8> = pending.drain(..=end).collect();
-                    let line = match split.as_deref_mut() {
-                        Some(split) => raw_frame(&line, split)?,
-                        None => line,
-                    };
-                    match consume(
-                        &line,
-                        runtime,
-                        assistant,
-                        channel,
-                        run,
-                        session,
-                        sequence,
-                        content,
-                        thinking,
-                        metrics,
-                        model,
-                        context_size,
-                        counts,
-                    )? {
-                        Step::Continue => {}
-                        step => return Ok(step),
-                    }
-                }
-            }
-            Some(Err(_)) => {
-                return Err("Kết nối Ollama bị gián đoạn; phần đã nhận được giữ lại.".into())
-            }
-            None => {
-                if !pending.is_empty() {
-                    let pending = match split.as_deref_mut() {
-                        Some(split) => raw_frame(&pending, split)?,
-                        None => pending,
-                    };
-                    match consume(
-                        &pending,
-                        runtime,
-                        assistant,
-                        channel,
-                        run,
-                        session,
-                        sequence,
-                        content,
-                        thinking,
-                        metrics,
-                        model,
-                        context_size,
-                        counts,
-                    )? {
-                        Step::Continue => {}
-                        step => return Ok(step),
-                    }
-                }
-                return Err("Ollama đóng stream trước tín hiệu hoàn tất.".into());
-            }
+    let frames = runtime.ollama.stream(path, request).await?;
+    pin_mut!(frames);
+    while let Some(frame) = frames.next().await {
+        let mut frame = frame?;
+        if let Some(split) = split.as_deref_mut() {
+            raw_frame(&mut frame, split);
+        }
+        match consume(
+            &frame,
+            runtime,
+            assistant,
+            channel,
+            run,
+            session,
+            sequence,
+            content,
+            thinking,
+            metrics,
+            model,
+            context_size,
+            counts,
+        )? {
+            Step::Continue => {}
+            step => return Ok(step),
         }
     }
+    Err("Ollama đóng stream trước tín hiệu hoàn tất.".into())
 }
-fn raw_frame(line: &[u8], split: &mut ThinkSplit) -> Result<Vec<u8>, String> {
-    if line.iter().all(u8::is_ascii_whitespace) {
-        return Ok(line.to_vec());
-    }
-    let mut frame: Value =
-        serde_json::from_slice(line).map_err(|_| "Ollama trả khung JSON không hợp lệ")?;
+fn raw_frame(frame: &mut Value, split: &mut ThinkSplit) {
     let done = frame.get("done").and_then(Value::as_bool) == Some(true);
     let (thought, answer) = split.push(frame["response"].as_str().unwrap_or_default(), done);
     frame["message"] = json!({"role":"assistant","thinking":thought,"content":answer});
-    serde_json::to_vec(&frame).map_err(|e| e.to_string())
 }
 /// True for models whose chat format is ChatML with a <think> block (Qwen3 family, including
 /// Qwen GGUFs from Hugging Face), which lets a continuation resume the reasoning itself.
@@ -1884,7 +1792,7 @@ fn completed(content: &str) -> Result<(), String> {
     }
 }
 fn consume(
-    line: &[u8],
+    frame: &Value,
     runtime: &Runtime,
     assistant: &Message,
     channel: &Channel<Value>,
@@ -1898,17 +1806,6 @@ fn consume(
     context_size: usize,
     counts: &mut Counts,
 ) -> Result<Step, String> {
-    if line.iter().all(u8::is_ascii_whitespace) {
-        return Ok(Step::Continue);
-    }
-    let frame: Value =
-        serde_json::from_slice(line).map_err(|_| "Ollama trả khung JSON không hợp lệ")?;
-    if let Some(error) = frame.get("error").and_then(Value::as_str) {
-        return Err(format!(
-            "Ollama: {}",
-            error.chars().take(300).collect::<String>()
-        ));
-    }
     if let Some(calls) = frame["message"]["tool_calls"].as_array().filter(|a| !a.is_empty()) {
         if !counts.agent {
             return Err("Model yêu cầu dùng công cụ; bật chế độ Agent để cho phép.".into());
