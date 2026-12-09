@@ -24,7 +24,7 @@ pub struct VaultHit {
     pub revision: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultSearchResult {
     pub hits: Vec<VaultHit>,

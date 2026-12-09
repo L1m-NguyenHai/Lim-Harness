@@ -160,6 +160,18 @@ pub fn delete_session(state: State<'_, Arc<Runtime>>, session_id: String) -> Res
         .send_modify(|value| *value = value.wrapping_add(1));
     state.store.delete_session(&session_id)
 }
+/// Settings → Reset dữ liệu DB (see Store::reset_data). Refused while a turn runs; pending
+/// memory work is cancelled first. The Obsidian vault is not touched.
+#[tauri::command]
+pub fn reset_database(state: State<'_, Arc<Runtime>>) -> Result<String, String> {
+    let active = state.active.lock().map_err(|_| "Runtime không khả dụng")?;
+    if !active.is_empty() {
+        return Err("Đang có lượt chạy; dừng trả lời trước khi reset.".into());
+    }
+    let _control = state.memory_control.lock().map_err(|_| "Memory không khả dụng")?;
+    crate::memory_runtime::invalidate(&state)?;
+    state.store.reset_data()
+}
 #[tauri::command]
 pub fn import_sessions(
     state: State<'_, Arc<Runtime>>,
@@ -220,7 +232,7 @@ pub async fn search_memory(
         .map_err(|e| e.to_string())?
 }
 #[cfg(windows)]
-fn ollama_installer() -> Option<std::path::PathBuf> {
+pub(crate) fn ollama_installer() -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
         .join("Microsoft/WindowsApps/winget.exe");
     path.exists().then_some(path)
@@ -658,16 +670,19 @@ async fn generate(
     // Notes get at most 4.500 bytes and never the room the new message needs.
     let memory_budget = history_budget.saturating_sub(estimate_tokens(text) + 16).saturating_mul(3).min(4_500);
 
-    let path = runtime.store.setting("vault")?;
+    let path = crate::memory_runtime::memory_target(runtime)?;
     if !path.is_empty() {
         let config = crate::memory_runtime::settings(runtime, &path)?;
         let note_path = path.clone();
         let query = text.to_string();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            vault::search_vault(&note_path, &query, 4)
-        })
-        .await
-        .map_err(|_| "Không đọc được bộ nhớ vault")??;
+        // Obsidian notes are searched only when the store is a vault; the app database has only memories.
+        let result = if crate::memory::is_database(&path) {
+            vault::VaultSearchResult::default()
+        } else {
+            tauri::async_runtime::spawn_blocking(move || vault::search_vault(&note_path, &query, 4))
+                .await
+                .map_err(|_| "Không đọc được bộ nhớ vault")??
+        };
         let mut context_truncated = result.truncated;
         let mut hits = Vec::new();
         let mut memory_diagnostics = Vec::new();
@@ -1080,7 +1095,41 @@ async fn agent_loop(
     // A question is answered from web_search (SearXNG) and fetch_url; the browser is for opening.
     let tools = crate::agent::tools_for(&intent, &tools);
     let user_url = crate::agent::supplied_url(&question);
+    // Pages already open before this turn do not finish an open request (except the URL the user gave).
+    let open_before: Vec<String> = crate::browser::tab_lines()
+        .lines()
+        .filter_map(|line| line.rsplit(" — ").next().map(|u| u.trim().to_string()))
+        .filter(|u| !u.is_empty() && Some(u) != user_url.as_ref())
+        .collect();
+    // "mở https://…": the user gave the page, so the app opens it before asking the model
+    // (qwen3.5:2b searched twice before opening vnexpress.net it was given). Done when it opened.
+    if settings.agent_mode && intent.opens() && crate::agent::tool_enabled(&tools, "browser_open") {
+        if let Some(url) = &user_url {
+            let step = app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await;
+            if step["status"] == "done" {
+                seen.push('\n');
+                seen.push_str(step["output"].as_str().unwrap_or_default());
+            }
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"browser_open","arguments":{"url": url}}}]}));
+            messages.push(json!({"role":"tool","tool_name":"browser_open","content":step["output"]}));
+            steps.push(step);
+        }
+    }
     for round in 0..=crate::agent::MAX_STEPS {
+        // Finish before calling the model when the page asked for is already open (the URL the
+        // user gave, above), or when it turned out to be a bot check.
+        if round == 0 && settings.agent_mode && intent.opens() {
+            let finished = crate::agent::opened_new_page(&steps, &site, &open_before)
+                .map(|(title, url)| format!("Đã mở **{}** trong trình duyệt bên cạnh: {url}", if title.is_empty() { &url } else { &title }))
+                .or_else(|| crate::agent::blocked_open(&steps).map(|(_, url)| crate::agent::blocked_answer(&url)));
+            if let Some(note) = finished {
+                content.push_str(&note);
+                let _ = emit(channel, run, session, sequence, json!({"type":"text_delta","delta":note}));
+                assistant.steps = Some(steps.clone());
+                let _ = emit(channel, run, session, sequence, counts.usage());
+                return Ok(false);
+            }
+        }
         let last_round = round == crate::agent::MAX_STEPS || force_answer;
         let mut request = json!({"model":model,"messages":messages,"stream":true,"options":options});
         // The final round has no tools so the model must answer with what it has.
@@ -1137,7 +1186,7 @@ async fn agent_loop(
             // (when nothing was) and opens the best result itself, for any model. llama3.2:1b
             // opened the song in 1 of 3 tries on its own; qwen3.5:2b once said "Đã mở bài hát
             // Hello" with only a Google results page open.
-            if !force_answer && settings.agent_mode && intent.opens() && crate::agent::opened_page(&steps, &site).is_none() {
+            if !force_answer && settings.agent_mode && intent.opens() && crate::agent::opened_new_page(&steps, &site, &open_before).is_none() {
                 if user_url.is_none() && settings.web_search && !question.is_empty()
                     && crate::agent::first_result_url(&steps, &site).is_none() {
                     let args = json!({"query": intent.query(&question)});
@@ -1293,15 +1342,17 @@ async fn agent_loop(
         // an essay after the song was playing. One that keeps inventing URLs (5 refused in a row
         // for vnexpress) gets the best real link opened by the app, for any model.
         if !force_answer && settings.agent_mode && intent.opens() {
-            if crate::agent::opened_page(&steps, &site).is_none() && refused >= 2 {
+            if crate::agent::opened_new_page(&steps, &site, &open_before).is_none() && refused >= 2 {
                 if let Some(url) = crate::agent::first_result_url(&steps, &site) {
                     steps.push(app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await);
                 }
             }
-            if let Some((title, url)) = crate::agent::opened_page(&steps, &site) {
+            let finished = crate::agent::opened_new_page(&steps, &site, &open_before)
+                .map(|(title, url)| format!("Đã mở **{}** trong trình duyệt bên cạnh: {url}", if title.is_empty() { &url } else { &title }))
+                .or_else(|| crate::agent::blocked_open(&steps).map(|(_, url)| crate::agent::blocked_answer(&url)));
+            if let Some(note) = finished {
                 content.clear();
                 let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":""}));
-                let note = format!("Đã mở **{}** trong trình duyệt bên cạnh: {url}", if title.is_empty() { &url } else { &title });
                 content.push_str(&note);
                 let _ = emit(channel, run, session, sequence, json!({"type":"text_delta","delta":note}));
                 if let Some(m) = metrics.as_mut() {

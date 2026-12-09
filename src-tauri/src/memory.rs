@@ -141,6 +141,131 @@ fn vault(path: &str) -> Result<PathBuf, String> {
     }
     Ok(root)
 }
+/// Target for the app's own memory database instead of an Obsidian vault:
+/// `lim-db:<path of harness.sqlite3>`. Every public function here accepts either.
+pub const DATABASE_PREFIX: &str = "lim-db:";
+/// The `memories` table: readable columns for browsing, `details` holds the whole record (sources,
+/// history, operation IDs) as JSON; the revision is the SHA256 of `details`.
+pub const MEMORY_TABLE: &str = "CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY,title TEXT NOT NULL,category TEXT NOT NULL,status TEXT NOT NULL,pinned INTEGER NOT NULL,content TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,details TEXT NOT NULL);";
+
+pub fn database_target(file: &Path) -> String {
+    format!("{DATABASE_PREFIX}{}", file.display())
+}
+pub fn is_database(target: &str) -> bool {
+    target.starts_with(DATABASE_PREFIX)
+}
+fn open_database(file: &str) -> Result<rusqlite::Connection, String> {
+    if !Path::new(file).is_file() {
+        return Err("Không tìm thấy cơ sở dữ liệu của app.".into());
+    }
+    let connection = rusqlite::Connection::open(file).map_err(|e| e.to_string())?;
+    connection.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    connection.execute_batch(MEMORY_TABLE).map_err(|e| e.to_string())?;
+    Ok(connection)
+}
+fn db_list(connection: &rusqlite::Connection) -> Result<MemoryList, String> {
+    let mut result = MemoryList { records: Vec::new(), diagnostics: Vec::new(), truncated: false };
+    let mut statement = connection
+        .prepare("SELECT id,details FROM memories ORDER BY title,id LIMIT ?1")
+        .map_err(|e| e.to_string())?;
+    let rows = statement
+        .query_map([MAX_FILES as i64 + 1], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let (id, details) = row.map_err(|e| e.to_string())?;
+        if result.records.len() + result.diagnostics.len() >= MAX_FILES {
+            result.truncated = true;
+            break;
+        }
+        let parsed = serde_json::from_str::<MemoryRecord>(&details)
+            .map_err(|_| "Dữ liệu memory không hợp lệ.".to_string())
+            .and_then(|record| {
+                validate(&record)?;
+                if record.id == id { Ok(record) } else { Err("ID memory không khớp.".into()) }
+            });
+        match parsed {
+            Ok(mut record) => {
+                record.revision = hash(details.as_bytes());
+                record.path = format!("lim-db/memories/{}", record.id);
+                result.records.push(record);
+            }
+            Err(error) => result.diagnostics.push(format!("memories/{id}: {error}")),
+        }
+    }
+    Ok(result)
+}
+/// Writes one record; `expected` is the revision the caller read (None for a new record).
+fn db_save(connection: &rusqlite::Connection, mut record: MemoryRecord, expected: Option<&str>) -> Result<MemoryWriteResult, String> {
+    use rusqlite::OptionalExtension;
+    validate(&record)?;
+    record.revision = String::new();
+    let details = serde_json::to_string(&record).map_err(|e| e.to_string())?;
+    let transaction = connection.unchecked_transaction().map_err(|e| e.to_string())?;
+    let existing: Option<String> = transaction
+        .query_row("SELECT details FROM memories WHERE id=?1", [&record.id], |row| row.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match (existing, expected) {
+        (None, None) => {}
+        (Some(old), Some(revision)) if hash(old.as_bytes()) == revision => {}
+        (Some(_), None) => return Err("Memory đã tồn tại.".into()),
+        _ => return Err("Memory đã thay đổi; tải lại trước khi ghi.".into()),
+    }
+    transaction
+        .execute(
+            "INSERT INTO memories(id,title,category,status,pinned,content,created_at,updated_at,details) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(id) DO UPDATE SET title=excluded.title,category=excluded.category,status=excluded.status,pinned=excluded.pinned,content=excluded.content,updated_at=excluded.updated_at,details=excluded.details",
+            rusqlite::params![record.id, record.title, record.category, record.status, record.pinned, record.content, record.created_at, record.updated_at, details],
+        )
+        .map_err(|e| e.to_string())?;
+    transaction.commit().map_err(|e| e.to_string())?;
+    record.revision = hash(details.as_bytes());
+    record.path = format!("lim-db/memories/{}", record.id);
+    Ok(MemoryWriteResult { record, diagnostics: vec![] })
+}
+
+enum Backend {
+    Vault(PathBuf),
+    Database(rusqlite::Connection),
+}
+fn backend(path: &str) -> Result<Backend, String> {
+    match path.strip_prefix(DATABASE_PREFIX) {
+        Some(file) => Ok(Backend::Database(open_database(file)?)),
+        None => Ok(Backend::Vault(vault(path)?)),
+    }
+}
+impl Backend {
+    /// Every record, refusing to write while any entry is unreadable (same rule for both stores).
+    fn current(&self) -> Result<MemoryList, String> {
+        match self {
+            Backend::Vault(root) => writable(root),
+            Backend::Database(connection) => {
+                let list = db_list(connection)?;
+                if list.truncated || !list.diagnostics.is_empty() {
+                    return Err("Kho memory có bản ghi lỗi hoặc chưa đọc đủ; sửa lỗi trước khi ghi để tránh mất dữ liệu.".into());
+                }
+                Ok(list)
+            }
+        }
+    }
+    fn record_path(&self, slug: &str, id: &str) -> String {
+        match self {
+            Backend::Vault(_) => format!("LimMemory/facts/{}-{id}.md", slug.trim_matches('-')),
+            Backend::Database(_) => format!("lim-db/memories/{id}"),
+        }
+    }
+    fn save(&self, record: MemoryRecord, expected: Option<&str>) -> Result<MemoryWriteResult, String> {
+        match self {
+            Backend::Vault(root) => {
+                let text = render(&record)?;
+                atomic_write(root, &root.join(&record.path), &text, expected)?;
+                Ok(finish(root, record, text))
+            }
+            Backend::Database(connection) => db_save(connection, record, expected),
+        }
+    }
+}
+
 fn read_text(root: &Path, path: &Path) -> Result<String, String> {
     let path = safe_existing(root, path)?;
     let file = File::open(path).map_err(|e| e.to_string())?;
@@ -172,6 +297,9 @@ fn store(root: &Path) -> Result<PathBuf, String> {
 }
 pub fn initialize(path: &str) -> Result<MemoryList, String> {
     let _lock = WRITER.lock().map_err(|_| "Memory writer không sẵn sàng.")?;
+    if let Some(file) = path.strip_prefix(DATABASE_PREFIX) {
+        return db_list(&open_database(file)?);
+    }
     let root = vault(path)?;
     let directory = root.join("LimMemory");
     match fs::symlink_metadata(&directory) {
@@ -402,7 +530,10 @@ fn scan(root: &Path) -> Result<MemoryList, String> {
     Ok(result)
 }
 pub fn list(path: &str) -> Result<MemoryList, String> {
-    scan(&vault(path)?)
+    match backend(path)? {
+        Backend::Vault(root) => scan(&root),
+        Backend::Database(connection) => db_list(&connection),
+    }
 }
 pub fn read(path: &str, id: &str) -> Result<MemoryRecord, String> {
     list(path)?
@@ -538,8 +669,8 @@ pub fn create(
     operation_id: &str,
 ) -> Result<MemoryWriteResult, String> {
     let _lock = WRITER.lock().map_err(|_| "Memory writer không sẵn sàng.")?;
-    let root = vault(path)?;
-    let current = writable(&root)?;
+    let backend = backend(path)?;
+    let current = backend.current()?;
     if operation_id.trim().is_empty() || operation_id.len() > 200 {
         return Err("Operation ID không hợp lệ.".into());
     }
@@ -571,7 +702,7 @@ pub fn create(
     let record = MemoryRecord {
         schema_version: 1,
         id: id.clone(),
-        path: format!("LimMemory/facts/{}-{id}.md", slug.trim_matches('-')),
+        path: backend.record_path(&slug, &id),
         revision: String::new(),
         title: title.trim().into(),
         category: category.trim().into(),
@@ -584,9 +715,7 @@ pub fn create(
         history: vec![],
         operation_ids: vec![operation_id.into()],
     };
-    let text = render(&record)?;
-    atomic_write(&root, &root.join(&record.path), &text, None)?;
-    Ok(finish(&root, record, text))
+    backend.save(record, None)
 }
 #[allow(clippy::too_many_arguments)]
 pub fn update(
@@ -602,8 +731,8 @@ pub fn update(
     operation_id: &str,
 ) -> Result<MemoryWriteResult, String> {
     let _lock = WRITER.lock().map_err(|_| "Memory writer không sẵn sàng.")?;
-    let root = vault(path)?;
-    let current = writable(&root)?;
+    let backend = backend(path)?;
+    let current = backend.current()?;
     if operation_id.trim().is_empty() || operation_id.len() > 200 {
         return Err("Operation ID không hợp lệ.".into());
     }
@@ -649,9 +778,7 @@ pub fn update(
         }
     }
     record.operation_ids.push(operation_id.into());
-    let text = render(&record)?;
-    atomic_write(&root, &root.join(&record.path), &text, Some(revision))?;
-    Ok(finish(&root, record, text))
+    backend.save(record, Some(revision))
 }
 pub fn recall(path: &str, query: &str) -> Result<MemoryList, String> {
     let mut result = list(path)?;
@@ -706,6 +833,24 @@ pub fn recall(path: &str, query: &str) -> Result<MemoryList, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn database_store_creates_updates_and_recalls() {
+        let file = std::env::temp_dir().join(format!("lim-memory-db-{}.sqlite3", uuid::Uuid::new_v4()));
+        rusqlite::Connection::open(&file).unwrap();
+        let target = database_target(&file);
+        assert!(is_database(&target) && initialize(&target).unwrap().records.is_empty());
+        let source = MemorySource { session_id: "s".into(), message_id: "m".into(), quote: "tôi thích trà xanh".into() };
+        let created = create(&target, "Đồ uống", "preference", "Người dùng thích trà xanh.", &[source], "op-1").unwrap().record;
+        assert!(created.path.starts_with("lim-db/memories/") && !created.revision.is_empty());
+        assert_eq!(create(&target, "Đồ uống", "preference", "Người dùng thích trà xanh.", &[], "op-1").unwrap().record.id, created.id, "same operation is idempotent");
+        assert!(create(&target, "Khác", "preference", "Người dùng thích trà xanh.", &[], "op-2").is_err(), "same content twice");
+        assert_eq!(recall(&target, "trà xanh").unwrap().records.len(), 1);
+        let updated = update(&target, &created.id, &created.revision, "Đồ uống", "preference", "Người dùng thích trà sữa.", true, "active", &[], "op-3").unwrap().record;
+        assert!(updated.pinned && updated.history.len() == 1);
+        assert!(update(&target, &created.id, &created.revision, "x", "preference", "y", false, "active", &[], "op-4").is_err(), "stale revision");
+        assert_eq!(read(&target, &created.id).unwrap().content, "Người dùng thích trà sữa.");
+        let _ = fs::remove_file(&file);
+    }
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {

@@ -14,7 +14,14 @@ export type MemoryRecord = {
 };
 export type MemoryHistory = { title: string; category: string; content: string; status: string; pinned: boolean; updatedAt: string; sources: MemorySource[] };
 export type MemoryJob = { id: string; sessionId: string; model: string; status: string; error: string | null; changedCount: number; createdAt: string };
-export type MemorySnapshot = { settings: MemorySettings; records: MemoryRecord[]; diagnostics: string[]; truncated: boolean; jobs: MemoryJob[] };
+export type MemoryStoreKind = "obsidian" | "database" | "none";
+export type MemorySnapshot = { settings: MemorySettings; records: MemoryRecord[]; diagnostics: string[]; truncated: boolean; jobs: MemoryJob[]; store: MemoryStoreKind };
+/** Which memory store the app uses: choice "" = automatic (vault if connected, else app database). */
+export type MemoryStoreStatus = { choice: "" | "obsidian" | "database"; active: MemoryStoreKind; vault: string; databasePath: string; obsidianCount: number | null; databaseCount: number | null };
+export type DbColumn = { name: string; type: string; notNull: boolean; primaryKey: boolean };
+export type DbForeignKey = { column: string; table: string; to: string };
+export type DbTable = { name: string; columns: DbColumn[]; foreignKeys: DbForeignKey[]; indexes: string[]; rows: number };
+export type DatabaseSchema = { path: string; tables: DbTable[] };
 export type VaultSearchResult = {
   hits: VaultHit[];
   scannedFiles: number;
@@ -72,8 +79,17 @@ export const core = {
   setVault: (path: string) => invoke<string>("set_vault", { path }),
   initializeMemoryVault: () => invoke<string>("initialize_memory_vault"),
   openMemoryObsidian: () => invoke<string>("open_memory_obsidian"),
+  obsidianStatus: () => invoke<ObsidianStatus>("obsidian_status"),
+  installObsidian: () => invoke<void>("install_obsidian"),
+  launchObsidian: () => invoke<void>("launch_obsidian"),
   searchMemory: (query: string) => invoke<VaultSearchResult>("search_memory", { query }),
   memorySnapshot: () => invoke<MemorySnapshot>("get_memory_snapshot"),
+  memoryStoreStatus: () => invoke<MemoryStoreStatus>("memory_store_status"),
+  setMemoryStore: (choice: MemoryStoreStatus["choice"]) => invoke<MemoryStoreStatus>("set_memory_store", { choice }),
+  copyMemories: (to: "obsidian" | "database") => invoke<{ copied: number; skipped: number }>("copy_memories", { to }),
+  databaseSchema: () => invoke<DatabaseSchema>("database_schema"),
+  /** Deletes sessions, messages and DB memories after backing the file up; returns the backup path. */
+  resetDatabase: () => invoke<string>("reset_database"),
   configureMemory: (settings: MemorySettings) => invoke<MemorySettings>("configure_memory", { settings }),
   createMemory: (input: Pick<MemoryRecord, "title" | "category" | "content">) => invoke<MemoryRecord>("create_memory", { input }),
   updateMemory: (input: Pick<MemoryRecord, "id" | "revision" | "title" | "category" | "content" | "pinned" | "status">) => invoke<MemoryRecord>("update_memory", { input }),
@@ -123,3 +139,6 @@ export const agentSetup = {
     return invoke<void>("install_searxng", { onEvent });
   },
 };
+
+/** The Obsidian app on this computer (Settings → Bộ nhớ Obsidian). */
+export type ObsidianStatus = { installed: boolean; path: string | null; opened: boolean; installer: boolean };

@@ -280,21 +280,57 @@ const READ_SCRIPT: &str = r#"(() => {
   document.querySelectorAll('[data-lim-id]').forEach((el) => el.removeAttribute('data-lim-id'));
   const items = []; let n = 0;
   const selector = 'a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [contenteditable=true]';
-  // Main content first (search results, article links), page chrome after it.
-  const main = document.querySelector('main, [role=main], #search, #content, article');
-  const all = [...document.querySelectorAll(selector)];
-  const ordered = main ? [...all.filter((el) => main.contains(el)), ...all.filter((el) => !main.contains(el))] : all;
-  for (const el of ordered) {
-    if (items.length >= 60) break;
-    if (!visible(el) || el.disabled) continue;
+  // The page's content: article body (Wikipedia), search results (Google), else the main region.
+  // In this order: querySelector with a list would return whichever comes first in the page.
+  const scope = ['#mw-content-text', '#rso', '#search', 'article', '[role=main]', 'main', '#content'].map((s) => document.querySelector(s)).find(Boolean) || null;
+  const here = location.href.split('#')[0];
+  const samePage = (href) => { try { const u = new URL(href, location.href); return u.href.split('#')[0] === here || (u.host === location.host && u.pathname === location.pathname && /search|results/.test(u.pathname)); } catch (e) { return false; } };
+  // Rank: 0 fields and content links (result titles, links in paragraphs and lists), 1 other
+  // content elements, 2 page chrome, 3 links back to this same page. Elements already scrolled
+  // past go after all of them, so scrolling brings new ones to the top of the list.
+  const rank = (el, tag, field, rect) => {
+    const inScope = !!scope && scope.contains(el);
+    let g;
+    // Text fields (search boxes, forms) count as content; menu toggles (hidden checkboxes) do not.
+    const textField = field && !['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color'].includes((el.type || '').toLowerCase());
+    if (textField || (field && inScope)) g = 0;
+    else if (field) g = 2;
+    else if (tag === 'a' && samePage(el.href)) g = 3;
+    else if (tag === 'a' && inScope && (el.querySelector('h1, h2, h3') || el.closest('p, li, td, h2, h3, dd'))) g = 0;
+    else g = inScope ? 1 : 2;
+    return rect.bottom < 0 ? g + 4 : g;
+  };
+  // Ranking uses cheap checks only (size, position); styles and text are read afterwards, in
+  // ranked order, until 60 elements are listed. Heavy pages (YouTube: thousands of elements)
+  // otherwise took over the 10 s read limit.
+  const candidates = [];
+  [...document.querySelectorAll(selector)].slice(0, 4000).forEach((el, order) => {
+    if (el.disabled) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const tag = el.tagName.toLowerCase();
     const field = tag === 'input' || tag === 'textarea' || tag === 'select';
-    const label = clean(field ? (el.getAttribute('aria-label') || el.placeholder || el.name || el.title) : (el.innerText || el.getAttribute('aria-label') || el.title || (el.querySelector('img') || {}).alt)).slice(0, 80);
-    if (!label && !field) continue;
-    n += 1; el.setAttribute('data-lim-id', String(n));
-    items.push({ i: n, tag, type: field ? (el.type || tag) : (el.getAttribute('role') || ''), label, value: field ? clean(el.value).slice(0, 60) : '', href: tag === 'a' ? el.href : '' });
+    candidates.push({ el, tag, field, order, g: rank(el, tag, field, rect) });
+  });
+  candidates.sort((a, b) => a.g - b.g || a.order - b.order);
+  const seenHref = new Set();
+  for (const c of candidates) {
+    if (items.length >= 60) break;
+    if (!visible(c.el)) continue;
+    const label = clean(c.field ? (c.el.getAttribute('aria-label') || c.el.placeholder || c.el.name || c.el.title) : (c.el.innerText || c.el.getAttribute('aria-label') || c.el.title || (c.el.querySelector('img') || {}).alt)).slice(0, 80);
+    if (!label && !c.field) continue;
+    if (c.tag === 'a') { const key = c.el.href.split('#')[0]; if (seenHref.has(key)) continue; seenHref.add(key); }
+    n += 1; c.el.setAttribute('data-lim-id', String(n));
+    items.push({ i: n, tag: c.tag, type: c.field ? (c.el.type || c.tag) : (c.el.getAttribute('role') || ''), label, value: c.field ? clean(c.el.value).slice(0, 60) : '', href: c.tag === 'a' ? c.el.href : '' });
   }
-  const text = clean((document.body ? document.body.innerText : '').replace(/\n\s*\n+/g, '\n§')).replace(/ ?§ ?/g, '\n');
+  // Text: the content region when it has enough of it (skips menus), else the whole page.
+  // Long runs of bare numbers (chart axes, hourly tables) carry nothing readable: shortened.
+  const scopeText = scope ? scope.innerText || '' : '';
+  const source = scopeText.length >= 300 ? scopeText : (document.body ? document.body.innerText : '');
+  const text = clean(source.replace(/\n\s*\n+/g, '\n§'))
+    .replace(/[\d:]{24,}/g, '…')
+    .replace(/(?:-?\d+(?:[.,]\d+)?[°%]?\s+){12,}/g, '… ')
+    .replace(/ ?§ ?/g, '\n');
   return { url: location.href, title: document.title, text, scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight, items };
 })()"#;
 
@@ -357,11 +393,21 @@ fn whole_lines(lines: &str, budget: usize) -> String {
 }
 
 async fn read(id: u32, cap: usize) -> Result<String, String> {
-    let page = eval(id, READ_SCRIPT.to_string()).await?;
+    let mut page = eval(id, READ_SCRIPT.to_string()).await?;
+    if !page.is_object() {
+        // The script ran while the page was navigating (null): read again once it has loaded.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        wait_loaded(id).await;
+        page = eval(id, READ_SCRIPT.to_string()).await?;
+    }
     if !page.is_object() {
         return Err(format!("Không đọc được trang: {page}"));
     }
-    Ok(describe(&page, cap))
+    let text = describe(&page, cap);
+    if crate::agent::blocked_page(page["url"].as_str().unwrap_or_default(), page["title"].as_str().unwrap_or_default()) {
+        return Ok(format!("Lưu ý: trang này đang yêu cầu xác minh chống bot (captcha). Không thử vượt qua; báo người dùng tự xác minh trong trình duyệt.\n{text}"));
+    }
+    Ok(text)
 }
 
 async fn element_action(id: u32, index: i64, body: &str) -> Result<(), String> {

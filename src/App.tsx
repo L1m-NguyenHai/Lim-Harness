@@ -1,4 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { MemoryStoreSettings } from "./MemoryStoreSettings";
+import type { MemoryStoreStatus, MemoryStoreKind } from "./core";
+import { ObsidianSetup } from "./ObsidianSetup";
 import { AgentSetup } from "./AgentSetup";
 import { useAirllm } from "./Airllm";
 import Logo from "./Logo";
@@ -181,6 +184,10 @@ export default function App() {
   const sessionChange = useRef(false);
   const attachmentRequest = useRef(0);
   const [vaultPath, setVaultPath] = useState("");
+  // Which memory store is in use (Obsidian vault or the app database), see MemoryStoreSettings.
+  const [memoryStore, setMemoryStore] = useState<MemoryStoreStatus | null>(null);
+  const refreshMemoryStore = () => { if (native) core.memoryStoreStatus().then(setMemoryStore).catch(() => undefined); };
+  const storeKind: MemoryStoreKind = memoryStore?.active ?? (vaultPath ? "obsidian" : "none");
   const [vaultDraft, setVaultDraft] = useState("");
   const [memoryQuery, setMemoryQuery] = useState("");
   const [memoryHits, setMemoryHits] = useState<VaultHit[]>([]);
@@ -307,6 +314,7 @@ export default function App() {
         setInferenceSettings(snapshot.inferenceSettings);
         setReady(true);
         void refreshModels();
+        core.memoryStoreStatus().then((status) => { if (alive) setMemoryStore(status); }).catch(() => undefined);
         void refreshCloudModels();
       } catch (error) { if (alive) setRuntimeError(String(error)); }
     }
@@ -379,6 +387,7 @@ export default function App() {
       const canonical = await core.setVault(path);
       setVaultPath(canonical); setVaultDraft(canonical); setMemoryHits([]);
       setMemoryStatus(canonical ? "Đã kết nối vault. Ghi chú liên quan sẽ được tìm khi gửi tin nhắn." : "Đã ngắt vault.");
+      refreshMemoryStore();
     } catch (error) { setMemoryStatus(String(error)); }
     finally { setMemoryBusy(false); }
   }
@@ -389,6 +398,7 @@ export default function App() {
       const path = await core.initializeMemoryVault();
       setVaultPath(path); setVaultDraft(path); setMemoryHits([]);
       setMemoryStatus(`Đã khởi tạo và bật bộ nhớ: ${path}`);
+      refreshMemoryStore();
       setNotice("Đã khởi tạo vault và bật tự ghi nhớ.");
       try { const message = await core.openMemoryObsidian(); setMemoryStatus(message); setNotice(message); }
       catch (error) { const message = `Vault đã sẵn sàng. ${String(error)}`; setMemoryStatus(message); setNotice(message); }
@@ -888,7 +898,7 @@ export default function App() {
                 <span className="hud-model" title={modelLabel}>{modelLabel || "Chưa chọn model"}</span>
                 {cloudModel ? <span>Gói ChatGPT</span> : <>
                   {!needsModel && <span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span>}
-                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={Boolean(vaultPath)} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
+                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={storeKind !== "none"} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
                 </>}
               </div>
               <button className={`icon-button browser-toggle ${browserOpen ? "on" : ""}`} aria-label="Trình duyệt" title={browserOpen ? "Ẩn trình duyệt" : "Mở trình duyệt bên cạnh"} aria-pressed={browserOpen} onClick={() => (browserOpen ? setBrowserOpen(false) : showBrowser())}><Globe size={17} /></button>
@@ -1167,7 +1177,7 @@ export default function App() {
                   {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={session.id} session={session.id}
                     version={connectionVersion} openLink={(url) => { showBrowser(); void browser.open(url, true).catch((error: unknown) => setNotice(String(error))); }} />}
                   <div className="composer-hint">
-                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : vaultPath ? "Ollama · Memory từ Obsidian" : "Ollama local"}</span>
+                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
                     <span>
                       <kbd>Enter</kbd> gửi · <kbd>Shift Enter</kbd> xuống dòng
                     </span>
@@ -1178,8 +1188,8 @@ export default function App() {
             <FloatingWindow {...windowProps("memory")} offset={20}>
               <>
                 <PageHeading title="Bộ nhớ" description="Những điều Lim nhớ, có nguồn và xem được trong Obsidian." />
-                <MemoryManager key={vaultPath} available={native && ready && !!vaultPath} vaultPath={vaultPath} notify={setNotice} connect={() => setPage("settings")} initialize={() => void initializeVault()} initializing={memoryBusy || !native || !ready} />
-                {vaultPath && <section className="settings-section vault-search"><form onSubmit={(e) => { e.preventDefault(); void searchVault(); }}><label htmlFor="vault-query">Tìm trong Obsidian</label><div className="vault-controls"><input id="vault-query" value={memoryQuery} onChange={(e) => setMemoryQuery(e.target.value)} maxLength={2000} placeholder="Từ khóa ghi chú" /><button className="secondary-button" disabled={memoryBusy || !memoryQuery.trim()}>Tìm</button></div></form><p role="status">{memoryStatus}</p>{memoryHits.map((hit, i) => <article className="vault-hit" key={hit.path}><h2>[vault:{i + 1}] {hit.title}</h2><small>{hit.path}</small><p>{hit.excerpt}</p></article>)}</section>}
+                <MemoryManager key={`${vaultPath}:${storeKind}`} available={native && ready && storeKind !== "none"} storeKind={storeKind} vaultPath={vaultPath} notify={setNotice} connect={() => setPage("settings")} initialize={() => void initializeVault()} initializing={memoryBusy || !native || !ready} />
+                {vaultPath && storeKind === "obsidian" && <section className="settings-section vault-search"><form onSubmit={(e) => { e.preventDefault(); void searchVault(); }}><label htmlFor="vault-query">Tìm trong Obsidian</label><div className="vault-controls"><input id="vault-query" value={memoryQuery} onChange={(e) => setMemoryQuery(e.target.value)} maxLength={2000} placeholder="Từ khóa ghi chú" /><button className="secondary-button" disabled={memoryBusy || !memoryQuery.trim()}>Tìm</button></div></form><p role="status">{memoryStatus}</p>{memoryHits.map((hit, i) => <article className="vault-hit" key={hit.path}><h2>[vault:{i + 1}] {hit.title}</h2><small>{hit.path}</small><p>{hit.excerpt}</p></article>)}</section>}
                 <details className="local-notes-section"><summary>Ghi chú cục bộ ({state.notes.length})</summary>
                 <p>Lưu riêng trong ứng dụng; không tự đưa vào bộ nhớ Obsidian.</p>
                 <button className="secondary-button" onClick={() => openNote()}><Plus size={16} /> Ghi chú mới</button>
@@ -1287,8 +1297,10 @@ export default function App() {
                     <p className="settings-status" role="status">{modelError}</p>
                     <div className="field-row"><label htmlFor="context-size">Context</label><select id="context-size" value={effective.contextSize} disabled={!native || !ready} onChange={(e) => void chooseContext(Number(e.target.value))}>{CONTEXT_SIZES.filter((size) => !modelMax || size <= modelMax || size === effective.contextSize).map((size) => <option key={size} value={size}>{size / 1024}K{size === 4096 ? " · tiết kiệm bộ nhớ" : size >= 32768 ? " · cần nhiều RAM/VRAM" : ""}</option>)}</select></div>
                   </section>
+                  <MemoryStoreSettings status={memoryStore} available={native && ready} onChange={setMemoryStore} notify={setNotice} />
                   <section className="settings-section">
                     <h2>Bộ nhớ Obsidian</h2>
+                    <ObsidianSetup available={native && ready} notify={setNotice} />
                     <div className="vault-controls"><button className="secondary-button" disabled={!native || !ready || memoryBusy || !!vaultPath} onClick={() => void initializeVault()}>{memoryBusy ? "Đang xử lý…" : "Khởi tạo vault mặc định"}</button>{vaultPath && <button className="secondary-button" disabled={!native || !ready || memoryBusy} onClick={() => void openObsidian()}>Mở trong Obsidian</button>}</div>
                     <p>Tạo kho tại Documents/Lim Harness Memory, tự kết nối và bật bộ nhớ. Vault mới cần chọn Open folder as vault một lần trong Obsidian. Nếu đang kết nối vault khác, ngắt trước khi khởi tạo.</p>
                     <label htmlFor="vault-path">Thư mục vault</label>
@@ -1482,7 +1494,8 @@ function AgentWorkspace({ value, disabled, onSave }: { value: string; disabled: 
   </section>;
 }
 
-function MemoryManager({ available, vaultPath, notify, connect, initialize, initializing }: { available: boolean; vaultPath: string; notify: (text: string) => void; connect: () => void; initialize: () => void; initializing: boolean }) {
+function MemoryManager({ available, storeKind, vaultPath, notify, connect, initialize, initializing }: { available: boolean; storeKind: MemoryStoreKind; vaultPath: string; notify: (text: string) => void; connect: () => void; initialize: () => void; initializing: boolean }) {
+  const inDatabase = storeKind === "database";
   const [snapshot, setSnapshot] = useState<MemorySnapshot | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -1546,7 +1559,7 @@ function MemoryManager({ available, vaultPath, notify, connect, initialize, init
       if (selected?.id === record.id) setSelected(changed);
     }, fields.status === "retracted" ? "Đã quên memory; lịch sử được giữ lại." : "Đã cập nhật bộ nhớ");
   }
-  if (!available) return <section className="settings-section"><p>{native ? "Khởi tạo vault tại Documents/Lim Harness Memory để bắt đầu, hoặc kết nối vault có sẵn trong Cài đặt." : "Mở ứng dụng desktop để dùng bộ nhớ Obsidian."}</p><div className="vault-controls"><button className="primary-button" disabled={initializing} onClick={initialize}>Khởi tạo vault mặc định</button><button className="secondary-button" onClick={connect}>Cài đặt vault</button></div></section>;
+  if (!available) return <section className="settings-section"><p>{native ? "Đang chọn kho Obsidian nhưng chưa kết nối vault. Khởi tạo vault tại Documents/Lim Harness Memory, kết nối vault có sẵn, hoặc chọn DB của app trong Cài đặt → Kho bộ nhớ." : "Mở ứng dụng desktop để dùng bộ nhớ."}</p><div className="vault-controls"><button className="primary-button" disabled={initializing} onClick={initialize}>Khởi tạo vault mặc định</button><button className="secondary-button" onClick={connect}>Cài đặt vault</button></div></section>;
   const settings = snapshot?.settings;
   const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
   const records = snapshot?.records.filter((record) => (showRetracted || record.status === "active") && normalize(`${record.title} ${record.content}`).includes(normalize(query))) ?? [];
@@ -1554,16 +1567,16 @@ function MemoryManager({ available, vaultPath, notify, connect, initialize, init
   const detail = editing ? selected : current;
   const canWrite = !!settings?.enabled && !pending;
   function configure(next: MemorySettings) { void run(() => core.configureMemory(next)); }
-  return <section className="markdown-memory" aria-label="Memory Obsidian">
-    <small className="memory-path">{vaultPath}/LimMemory/</small>
-    <button className="secondary-button" disabled={pending || !settings?.enabled} onClick={() => void run(async () => { notify(await core.openMemoryObsidian()); })}>Mở trong Obsidian</button>
-    <details className="memory-diagnostics"><summary>Sửa memory trong Obsidian</summary><p>Mở note trong LimMemory/facts/, sửa phần Nội dung hoặc thuộc tính title, pinned, status ở đầu note. Đặt status thành retracted để quên. Lim đọc lại ở lượt tiếp theo. Giữ nguyên ID, nguồn và metadata lịch sử do Lim quản lý.</p></details>
+  return <section className="markdown-memory" aria-label={inDatabase ? "Memory trong DB của app" : "Memory Obsidian"}>
+    <small className="memory-path">{inDatabase ? "DB của app · harness.sqlite3 · bảng memories" : `${vaultPath}/LimMemory/`}</small>
+    {!inDatabase && <><button className="secondary-button" disabled={pending || !settings?.enabled} onClick={() => void run(async () => { notify(await core.openMemoryObsidian()); })}>Mở trong Obsidian</button>
+    <details className="memory-diagnostics"><summary>Sửa memory trong Obsidian</summary><p>Mở note trong LimMemory/facts/, sửa phần Nội dung hoặc thuộc tính title, pinned, status ở đầu note. Đặt status thành retracted để quên. Lim đọc lại ở lượt tiếp theo. Giữ nguyên ID, nguồn và metadata lịch sử do Lim quản lý.</p></details></>}
     {!snapshot && !error && <p role="status">Đang đọc bộ nhớ…</p>}
     {settings && <div className="memory-preferences">
-      <label><input type="checkbox" checked={settings.enabled} disabled={pending} onChange={(e) => configure({ enabled: e.target.checked, useMemory: e.target.checked ? true : settings.useMemory, autoMemory: e.target.checked ? true : settings.autoMemory })} /> Bật bộ nhớ cho vault</label>
+      <label><input type="checkbox" checked={settings.enabled} disabled={pending} onChange={(e) => configure({ enabled: e.target.checked, useMemory: e.target.checked ? true : settings.useMemory, autoMemory: e.target.checked ? true : settings.autoMemory })} /> {inDatabase ? "Bật bộ nhớ" : "Bật bộ nhớ cho vault"}</label>
       <label><input type="checkbox" checked={settings.useMemory} disabled={!canWrite} onChange={(e) => configure({ ...settings, useMemory: e.target.checked })} /> Dùng memory khi trả lời</label>
       <label><input type="checkbox" checked={settings.autoMemory} disabled={!canWrite} onChange={(e) => configure({ ...settings, autoMemory: e.target.checked })} /> Tự ghi nhớ sau hội thoại</label>
-      {!settings.enabled && <p>Vault đang chỉ đọc. Bật bộ nhớ để Lim tạo và cập nhật các note trong LimMemory/.</p>}
+      {!settings.enabled && <p>{inDatabase ? "Bộ nhớ đang tắt. Bật để Lim lưu và tra lại ghi nhớ trong DB của app." : "Vault đang chỉ đọc. Bật bộ nhớ để Lim tạo và cập nhật các note trong LimMemory/."}</p>}
     </div>}
     {error && <div className="memory-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={pending} onClick={() => void run(async () => { const next = await core.memorySnapshot(); if (selected) { const record = next.records.find((item) => item.id === selected.id); if (record) open(record); } })}>Tải lại từ vault</button></div>}
     {!!snapshot?.diagnostics.length && <details className="memory-diagnostics"><summary>Tệp cần kiểm tra ({snapshot.diagnostics.length})</summary>{snapshot.diagnostics.map((text, i) => <p key={i}>{text}</p>)}</details>}

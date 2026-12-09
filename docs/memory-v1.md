@@ -1,5 +1,7 @@
 # Memory v1 — Obsidian
 
+> Từ 2026-12-06 có thêm kho **DB của app** (bảng `memories` trong `harness.sqlite3`), dùng mặc định khi chưa kết nối vault; chọn kho trong Cài đặt → Kho bộ nhớ. Cùng logic trích nhớ, gọi lại, chống trùng và kiểm tra revision (SHA256 của cột `details`). Phần dưới mô tả kho Obsidian.
+
 Markdown là nguồn chính của memory; SQLite giữ transcript, cấu hình và hàng đợi trích xuất. Không cần Git, Obsidian plugin, embedding hoặc service Python. Implementation do Lim tự xây, không sao chép hai repo tham khảo.
 
 ## Bắt đầu

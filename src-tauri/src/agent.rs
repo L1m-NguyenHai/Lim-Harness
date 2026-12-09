@@ -24,7 +24,7 @@ pub fn instructions(web: bool, workspace: &str) -> String {
         format!("Thư mục làm việc: {workspace:?}. Dùng đường dẫn tương đối cho list_dir, read_file, write_file và delete_file. Ghi và xoá cần người dùng cho phép.")
     };
     let web = if web {
-        "Dùng web_search rồi fetch_url khi cần tra cứu. Dẫn nguồn thật từ kết quả."
+        "Dùng web_search rồi fetch_url khi cần tra cứu. Dẫn nguồn thật từ kết quả. Khi được nhờ mở trang mà chưa có link, gọi web_search trước rồi browser_open đúng URL trong kết quả."
     } else {
         "Tìm web đang tắt. Khi được nhờ mở trang, chỉ dùng URL người dùng đưa hoặc URL đã có từ kết quả công cụ."
     };
@@ -56,7 +56,7 @@ pub fn tool_specs() -> Value {
         function("web_search", "Tìm kiếm trên web, trả về danh sách tiêu đề, URL và đoạn trích.", json!({"query":{"type":"string","description":"Từ khóa tìm kiếm"}}), &["query"]),
         function("fetch_url", "Tải một trang web (http/https) và trả về nội dung dạng văn bản.", json!({"url":{"type":"string","description":"Địa chỉ trang"}}), &["url"]),
         function("browser_open", "Mở một trang trong trình duyệt của app (người dùng thấy được) và trả về nội dung trang cùng các phần tử đánh số. Mở link trên trang đang xem bằng index [i]; chỉ dùng url khi URL có sẵn trong kết quả công cụ hoặc do người dùng đưa.", json!({"index":{"type":"integer","description":"Số [i] của link trên trang đang mở"},"url":{"type":"string","description":"Địa chỉ trang, chép đúng từ kết quả công cụ"},"new_tab":{"type":"boolean","description":"true để mở tab mới"}}), &[]),
-        function("browser_search", "Tìm kiếm Google trong trình duyệt của app và trả về trang kết quả.", json!({"query":{"type":"string","description":"Từ khóa tìm kiếm"}}), &["query"]),
+        function("browser_search", "Mở trang kết quả Google trong trình duyệt của app (người dùng muốn xem trang Google). Link kết quả Google là link chuyển hướng: chỉ mở được bằng index [i] và cần người dùng cho phép. Để tìm link rồi mở, dùng web_search.", json!({"query":{"type":"string","description":"Từ khóa tìm kiếm"}}), &["query"]),
         function("browser_read", "Đọc lại trang đang mở trong trình duyệt của app.", json!({}), &[]),
         function("browser_click", "Bấm vào phần tử số [index] trên trang đang mở (cần người dùng cho phép).", json!({"index":{"type":"integer","description":"Số thứ tự phần tử"}}), &["index"]),
         function("browser_type", "Nhập chữ vào ô nhập số [index] trên trang đang mở, submit=true để gửi (cần người dùng cho phép).", json!({"index":{"type":"integer"},"text":{"type":"string"},"submit":{"type":"boolean"}}), &["index", "text"]),
@@ -266,8 +266,16 @@ pub fn rewrite_system() -> &'static str {
 pub fn standalone(question: &str, rewritten: &str, earlier: &str) -> Option<String> {
     let rewritten = rewritten.trim();
     let asked = words(question);
-    let before = words(earlier);
-    let brought = words(rewritten).into_iter().any(|w| !asked.contains(&w) && before.contains(&w));
+    // What a follow-up borrows is a name or a number from the earlier turns ("Donald Trump",
+    // "iPhone 16", "DJ Snake"): words written with a capital or a digit there. Plain words such as
+    // "trang" or "mở" do not count: with them "vào shopee tìm tai nghe" after a Bayern turn was
+    // taken as a follow-up and got the Bayern tab's link.
+    let names: Vec<String> = earlier
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().next().is_some_and(char::is_uppercase) || w.chars().any(|c| c.is_ascii_digit()))
+        .map(str::to_lowercase)
+        .collect();
+    let brought = words(rewritten).into_iter().any(|w| !asked.contains(&w) && names.contains(&w));
     (brought && mostly_from(rewritten, &format!("{question}\n{earlier}"), "")).then(|| rewritten.to_string())
 }
 
@@ -310,7 +318,10 @@ impl Intent {
         let site = self.site.trim().to_lowercase();
         let host = site.split("://").last().unwrap_or_default().trim_start_matches("www.").split(['/', '?']).next().unwrap_or_default().to_string();
         let named = host.split('.').next().unwrap_or_default().trim().to_string();
-        if !matches!(named.as_str(), "" | "none" | "null") && self.source(question).to_lowercase().contains(&named) {
+        // Only a host label counts ("shopee", "fcbayern"): granite also wrote club or brand names
+        // ("bayern munich"), which no host contains, so the opened page never counted as done.
+        let host_like = named.chars().all(|c| c.is_alphanumeric() || c == '-');
+        if host_like && !matches!(named.as_str(), "" | "none" | "null") && self.source(question).to_lowercase().contains(&named) {
             return named;
         }
         match self.kind.as_str() {
@@ -573,7 +584,39 @@ pub fn echoes_tool_output(text: &str) -> bool {
 }
 
 /// Answer for a turn whose tools ran but the model wrote nothing: name the page that is open.
+/// A page that is a bot check rather than what was asked for (captcha, "verify", Google's
+/// /sorry/, Cloudflare challenge). Shopee sent the agent to /verify/traffic/error. The app never
+/// tries to get past these; the user verifies in the browser panel.
+pub fn blocked_page(url: &str, title: &str) -> bool {
+    let url = url.to_lowercase();
+    let title = title.to_lowercase();
+    ["/verify/", "captcha", "/sorry/", "challenge", "cf_chl", "/checkpoint"].iter().any(|p| url.contains(p))
+        || ["captcha", "verify you are human", "just a moment", "xác minh", "access denied"].iter().any(|p| title.contains(p))
+}
+
+fn page_fields(step: &Value) -> (String, String) {
+    let output = step["output"].as_str().unwrap_or_default();
+    let field = |prefix: &str| output.lines().find_map(|l| l.strip_prefix(prefix)).map(str::trim).unwrap_or_default().to_string();
+    (field("Trang:"), field("URL:"))
+}
+
+/// The last page opened this turn, when it is a bot check (see blocked_page).
+pub fn blocked_open(steps: &[Value]) -> Option<(String, String)> {
+    let step = steps.iter().rev().find(|s| s["status"] == "done" && matches!(s["tool"].as_str(), Some("browser_open" | "browser_click" | "browser_search")))?;
+    let (title, url) = page_fields(step);
+    blocked_page(&url, &title).then_some((title, url))
+}
+
+/// What to tell the user when the page asked for is behind a bot check.
+pub fn blocked_answer(url: &str) -> String {
+    let site = host_of(url).unwrap_or_else(|| url.to_string());
+    format!("Trang **{site}** đang yêu cầu xác minh chống bot (captcha) nên mình chưa mở được nội dung. Bạn hãy tự xác minh trong trình duyệt bên cạnh, rồi nhờ mình làm tiếp.")
+}
+
 pub fn fallback_answer(steps: &[Value]) -> String {
+    if let Some((_, url)) = blocked_open(steps) {
+        return blocked_answer(&url);
+    }
     let opened = steps.iter().rev().find(|s| s["status"] == "done" && matches!(s["tool"].as_str(), Some("browser_open" | "browser_search" | "browser_click" | "browser_back")));
     if let Some(step) = opened {
         let output = step["output"].as_str().unwrap_or_default();
@@ -598,10 +641,20 @@ pub fn opened_page(steps: &[Value], site_label: &str) -> Option<(String, String)
         let output = step["output"].as_str().unwrap_or_default();
         let field = |prefix: &str| output.lines().find_map(|l| l.strip_prefix(prefix)).map(|v| v.trim().to_string());
         let url = field("URL:")?;
+        if blocked_page(&url, &field("Trang:").unwrap_or_default()) {
+            return None;
+        }
         let search = url.contains("google.com/search") || url.contains("/search?") || url.contains("/results?");
         let on_site = site_label.is_empty() || host_of(&url).is_some_and(|h| h.contains(site_label));
         (!search && on_site).then(|| (field("Trang:").unwrap_or_default(), url))
     })
+}
+
+/// opened_page, not counting a page that was already open before this turn: "mở bài khác của
+/// cô ấy" reopened the Hello video that was playing, and that counted as done.
+pub fn opened_new_page(steps: &[Value], site_label: &str, open_before: &[String]) -> Option<(String, String)> {
+    let fresh: Vec<Value> = steps.iter().filter(|s| !open_before.contains(&page_fields(s).1)).cloned().collect();
+    opened_page(&fresh, site_label)
 }
 
 /// For a weak model that was asked to open something and did not: the best real link from this
@@ -615,8 +668,11 @@ pub fn first_result_url(steps: &[Value], site_label: &str) -> Option<String> {
         urls = lines("recent_context").filter_map(|l| l.strip_prefix("- ").and_then(|l| l.rsplit(" — ").next()).map(|u| u.trim().to_string())).filter(|u| is_bare_url(u)).collect();
     }
     let urls = unique(urls);
-    let on_site = |u: &&String| !site_label.is_empty() && host_of(u).is_some_and(|h| h.contains(site_label));
-    urls.iter().find(on_site).cloned().or_else(|| urls.into_iter().next())
+    if site_label.is_empty() {
+        return urls.into_iter().next();
+    }
+    // A request for one site never gets another site's page; the caller searches again instead.
+    urls.into_iter().find(|u| host_of(u).is_some_and(|h| h.contains(site_label)))
 }
 
 // ───────────────────────────── 5. URL checks ─────────────────────────────
@@ -1149,6 +1205,25 @@ mod tests {
 
     /// Any site, any wording: the intent decides; the app only checks what the model wrote.
     #[test]
+    fn site_must_be_a_host_and_bot_checks_are_not_done() {
+        // granite wrote a club name as the site: not a host label, so no site is preferred.
+        let bayern = Intent { action: "open_page".into(), kind: "homepage".into(), site: "Bayern Munich".into(), ..Default::default() };
+        assert_eq!(bayern.site_label("mở trang chủ Bayern Munich"), "");
+        let shop = Intent { action: "open_page".into(), kind: "product".into(), site: "shopee.vn".into(), ..Default::default() };
+        assert_eq!(shop.site_label("vào shopee tìm tai nghe"), "shopee");
+        let page = |url: &str, title: &str| json!({"tool": "browser_open", "status": "done", "output": format!("Trang: {title}\nURL: {url}\n")});
+        let opened = [page("https://fcbayern.com/en", "FC Bayern Munich - Official Website")];
+        assert_eq!(opened_page(&opened, &bayern.site_label("mở trang chủ Bayern Munich")).map(|p| p.1).as_deref(), Some("https://fcbayern.com/en"));
+        let blocked = [page("https://shopee.vn/verify/traffic/error?next=x", "Shopee Việt Nam")];
+        assert!(opened_page(&blocked, "shopee").is_none(), "a bot check is not the page asked for");
+        assert!(blocked_open(&blocked).is_some() && fallback_answer(&blocked).contains("xác minh"));
+        assert!(!blocked_page("https://vnexpress.net/", "Báo VnExpress"));
+        let hello = [page("https://www.youtube.com/watch?v=YQHsXMglC9A", "Adele - Hello")];
+        assert!(opened_new_page(&hello, "youtube", &["https://www.youtube.com/watch?v=YQHsXMglC9A".to_string()]).is_none(), "reopening the page already open is not a new page");
+        assert!(opened_new_page(&hello, "youtube", &[]).is_some());
+    }
+
+    #[test]
     fn intent_drives_search_and_site() {
         let raw = r#"{"refers_to_previous":false,"action":"open_page","needs_current_info":false,"subject":"giá iPhone 16","site":"https://www.thegioididong.com/dtdd","search_query":"giá iPhone 16","kind":"product"}"#;
         let shop = parse_decision(raw).unwrap();
@@ -1165,6 +1240,11 @@ mod tests {
         assert!(standalone("còn bản pro max", "Còn bản Pro Max của iPhone 16 có giá bao nhiêu?", iphone).is_some());
         assert_eq!(standalone("thủ đô của Úc là gì", "Thủ đô của Úc là nào?", "mở bài hello của adele\nĐã mở Adele - Hello."), None);
         assert_eq!(standalone("thôi đổi sang bài 2002 đi", "thôi đổi sang bài 2002 đi", "mở bài call me maybe"), None);
+        // Plain words from the earlier turn are not a follow-up (only names and numbers are).
+        let bayern = "mở trang chủ Bayern Munich
+Đã mở FC Bayern Munich - Official Website trong trình duyệt bên cạnh";
+        assert_eq!(standalone("vào shopee tìm tai nghe bluetooth", "vào trang shopee tìm tai nghe bluetooth", bayern), None);
+        assert!(standalone("mở trang chủ của họ", "mở trang chủ của Bayern Munich", bayern).is_some());
         assert_eq!(standalone("vợ của ông ấy", "vợ của ông ấy là ca sĩ nổi tiếng người Pháp", earlier), None, "invented words");
         assert!(follow.refers_to_previous && follow.query("vợ của ông ấy đã mất vào năm nào") == "vợ Donald Trump mất năm nào");
 
@@ -1280,7 +1360,8 @@ mod tests {
 
         let results = vec![json!({"tool": "web_search", "status": "done", "output": "1. Gội Đầu (Lyrics)\n   https://lyrics.vn/goi-dau\n2. Gội Đầu - YouTube\n   https://www.youtube.com/watch?v=d411rY1RrB0"})];
         assert_eq!(first_result_url(&results, "youtube").as_deref(), Some("https://www.youtube.com/watch?v=d411rY1RrB0"));
-        assert_eq!(first_result_url(&results, "shopee").as_deref(), Some("https://lyrics.vn/goi-dau"), "no link of that site: top result");
+        assert_eq!(first_result_url(&results, "shopee"), None, "no link of that site: none (the caller searches again)");
+        assert_eq!(first_result_url(&results, "").as_deref(), Some("https://lyrics.vn/goi-dau"), "no preferred site: top result");
         let earlier = vec![json!({"tool": "recent_context", "status": "done", "output": "Liên kết thật…:\n- Jack | Hoa Hải Đường — https://www.youtube.com/watch?v=Bhg-Gw953b0"})];
         assert_eq!(first_result_url(&earlier, "").as_deref(), Some("https://www.youtube.com/watch?v=Bhg-Gw953b0"));
         assert_eq!(first_result_url(&[], ""), None);
