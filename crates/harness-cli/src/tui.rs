@@ -28,6 +28,8 @@ mod mascot;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(34);
 const MASCOT_INTERVAL: Duration = Duration::from_millis(240);
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
 const BLUE: Color = Color::Rgb(119, 177, 255);
 const ORANGE: Color = Color::Rgb(255, 164, 99);
 const MUTED: Color = Color::Rgb(162, 177, 197);
@@ -158,6 +160,8 @@ pub struct UiState {
     page: usize,
     color: bool,
     mascot_phase: bool,
+    /// Frame of the "model is answering" spinner; advances while busy.
+    spinner: usize,
     first_chunk_at: Option<Instant>,
     cancel_at: Option<Instant>,
 }
@@ -207,9 +211,14 @@ impl UiState {
             color: std::env::var_os("NO_COLOR").is_none()
                 && !std::env::var("TERM").is_ok_and(|term| term == "dumb"),
             mascot_phase: false,
+            spinner: 0,
             first_chunk_at: None,
             cancel_at: None,
         }
+    }
+
+    fn spinner_frame(&self) -> &'static str {
+        SPINNER[self.spinner % SPINNER.len()]
     }
 
     fn style(&self, c: Color) -> Style {
@@ -631,12 +640,14 @@ impl UiState {
                     self.submit(commands);
                     return true;
                 }
+                // Typing in a picker used to be swallowed, so the app looked frozen; it now closes
+                // the picker and the keys go to the prompt.
                 _ if matches!(
                     menu.kind,
                     MenuKind::Sessions | MenuKind::Models | MenuKind::Modes
                 ) =>
                 {
-                    return true
+                    self.menu = None;
                 }
                 _ => {}
             }
@@ -818,6 +829,7 @@ impl UiState {
             append_transcript(
                 &mut self.wrapped,
                 &entry.role,
+                &self.model,
                 &entry.text,
                 wrap_width,
                 blue,
@@ -845,7 +857,7 @@ impl UiState {
             } else {
                 format!("{latest}  ·  +{older} bước")
             };
-            append_transcript(&mut live, "activity", &label, wrap_width, blue, muted);
+            append_transcript(&mut live, "activity", "", &label, wrap_width, blue, muted);
         }
         if self.show_thinking && !self.thinking.is_empty() && self.approval.is_none() {
             live.push(Line::styled("Suy luận của model · bản xem trước", muted));
@@ -856,10 +868,17 @@ impl UiState {
                     .map(|line| Line::styled(line, muted)),
             );
         }
+        // Until the first words arrive, show who is answering so a slow model does not look stuck.
+        if self.busy && self.approval.is_none() && self.stream.is_empty() {
+            let doing = if self.thinking.is_empty() { "đang trả lời…" } else { "đang suy nghĩ…" };
+            let model = if self.model.is_empty() { "model" } else { self.model.as_str() };
+            live.push(Line::styled(format!("{} {model}: {doing}", self.spinner_frame()), blue));
+        }
         if !self.stream.is_empty() {
             append_transcript(
                 &mut live,
                 "assistant",
+                &self.model,
                 &self.stream,
                 wrap_width,
                 blue,
@@ -936,9 +955,9 @@ impl UiState {
             let help = match menu.kind {
                 MenuKind::Slash => "Lệnh",
                 MenuKind::Files => "Tệp trong workspace",
-                MenuKind::Sessions => "Phiên",
-                MenuKind::Models => "Model Ollama",
-                MenuKind::Modes => "Chế độ",
+                MenuKind::Sessions => "Phiên · ↑↓ chọn · Enter mở · Esc đóng",
+                MenuKind::Models => "Model Ollama · ↑↓ chọn · Enter dùng · Esc đóng",
+                MenuKind::Modes => "Chế độ · ↑↓ chọn · Enter đổi · Esc đóng",
             };
             let lines = if items.is_empty() {
                 vec![Line::styled("Chưa có mục phù hợp", muted)]
@@ -969,7 +988,7 @@ impl UiState {
         }
 
         let model = if self.model.is_empty() {
-            "/models"
+            "Chưa chọn model · /models"
         } else {
             self.model.as_str()
         };
@@ -980,12 +999,12 @@ impl UiState {
             String::new()
         };
         let status = if self.busy {
-            "Đang chạy · Ctrl+C dừng"
+            format!("{} Đang trả lời · Ctrl+C dừng", self.spinner_frame())
         } else {
-            "Enter gửi · PgUp cuộn"
+            "Enter gửi · PgUp cuộn".to_string()
         };
         let caption = if self.notice.is_empty() {
-            status
+            status.as_str()
         } else {
             &self.notice
         };
@@ -1067,6 +1086,7 @@ impl UiState {
 fn append_transcript(
     rows: &mut Vec<Line<'static>>,
     role: &str,
+    model: &str,
     text: &str,
     width: usize,
     blue: Style,
@@ -1082,10 +1102,12 @@ fn append_transcript(
     }
     let label = match role {
         "user" => "Bạn",
+        // Lines are wrapped once, so an answer keeps the name of the model that wrote it.
+        "assistant" if !model.is_empty() => model,
         "assistant" => "Model",
         _ => "Tác vụ",
     };
-    rows.push(Line::styled(label, blue.add_modifier(Modifier::BOLD)));
+    rows.push(Line::styled(label.to_string(), blue.add_modifier(Modifier::BOLD)));
     let mut in_code = false;
     for line in text.split('\n') {
         if line.trim_start().starts_with("```") {
@@ -1220,6 +1242,7 @@ fn loop_events(
     let mut dirty = false;
     let animate = std::env::var_os("OPEN_HARNESS_NO_ANIMATION").is_none();
     let mut next_pose = Instant::now() + MASCOT_INTERVAL;
+    let mut next_spin = Instant::now() + SPINNER_INTERVAL;
     ui.tick(&mut terminal)?;
     let mut next_frame = Instant::now() + FRAME_INTERVAL;
     loop {
@@ -1245,6 +1268,15 @@ fn loop_events(
         } else {
             ui.mascot_phase = false;
             next_pose = now + MASCOT_INTERVAL;
+        }
+        if animate && ui.busy && ui.approval.is_none() {
+            if now >= next_spin {
+                ui.spinner = ui.spinner.wrapping_add(1);
+                dirty = true;
+                next_spin = now + SPINNER_INTERVAL;
+            }
+        } else {
+            next_spin = now + SPINNER_INTERVAL;
         }
         if dirty && now >= next_frame {
             ui.tick(&mut terminal)?;
@@ -1317,6 +1349,36 @@ mod tests {
         ui.tick(&mut terminal).unwrap();
         assert!(render(&terminal).contains("Suy luận · Đọc main.rs"));
         assert_eq!(ui.history.last().unwrap().text, "Kết quả");
+    }
+
+    #[test]
+    fn waiting_for_the_first_words_names_the_model() {
+        let mut ui = UiState::new("repo".into(), "qwen-test".into(), "test".into(), Vec::new());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        ui.update(Update::Busy(true));
+        ui.tick(&mut terminal).unwrap();
+        assert!(render(&terminal).contains("qwen-test: đang trả lời…"));
+        ui.update(Update::Delta("Xin chào".into()));
+        ui.tick(&mut terminal).unwrap();
+        assert!(render(&terminal).contains("qwen-test"), "The answer is labelled with the model name");
+        assert!(!render(&terminal).contains("đang trả lời…"), "The line goes once the answer streams");
+        let mut unset = UiState::new("repo".into(), String::new(), "test".into(), Vec::new());
+        unset.tick(&mut terminal).unwrap();
+        assert!(render(&terminal).contains("Chưa chọn model"));
+    }
+
+    #[test]
+    fn typing_in_a_picker_goes_to_the_prompt() {
+        let mut ui = UiState::new("repo".into(), "m".into(), "one".into(), Vec::new());
+        let (commands, mut rx) = mpsc::channel(8);
+        ui.update(Update::Sessions(vec![("a".into(), "one".into()), ("b".into(), "two".into())]));
+        ui.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), &commands);
+        assert!(ui.menu.is_none());
+        assert_eq!(ui.prompt, "x");
+        ui.update(Update::Sessions(vec![("a".into(), "one".into()), ("b".into(), "two".into())]));
+        ui.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), &commands);
+        ui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::SwitchSession(id)) if id == "b"));
     }
 
     fn render(terminal: &Terminal<TestBackend>) -> String {

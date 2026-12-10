@@ -88,7 +88,15 @@ async fn choose(ollama: &Ollama, model: Option<&str>) -> Result<String, String> 
     match names.as_slice() {
         [model] => Ok(model.clone()),
         [] => Err("Ollama chưa có model. Hãy tải model hỗ trợ công cụ.".into()),
-        _ => Err("Chọn model bằng /models hoặc --model NAME.".into()),
+        // Several installed: the one Ollama has loaded right now (e.g. the desktop app's) is the
+        // likely choice, and answers without a reload.
+        _ => {
+            let running = ollama.running_model_names().await.unwrap_or_default();
+            running
+                .into_iter()
+                .find(|model| names.contains(model))
+                .ok_or_else(|| "Chọn model bằng /models hoặc --model NAME.".into())
+        }
     }
 }
 
@@ -379,7 +387,17 @@ async fn interactive(
             store.set_model(validate_model(&model)?)?;
             model
         }
-        None => store.model()?.unwrap_or_default(),
+        None => match store.model()?.filter(|model| !model.trim().is_empty()) {
+            Some(model) => model,
+            // Pick one now so the status line names the model before the first question.
+            None => match choose(&ollama, None).await {
+                Ok(model) => {
+                    store.set_model(&model)?;
+                    model
+                }
+                Err(_) => String::new(),
+            },
+        },
     };
     let ui = tui::UiState::new(
         display(&root),
