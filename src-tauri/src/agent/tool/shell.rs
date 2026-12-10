@@ -86,6 +86,28 @@ impl Drop for Processes {
     }
 }
 
+/// Commands that start a server and never end on their own: run, they only hang until the
+/// timeout (qwen3.5:4b ran python -m http.server three times in one turn).
+fn starts_server(command: &str) -> bool {
+    static SERVER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    SERVER.get_or_init(|| regex::Regex::new(r"(?i)\bhttp\.server\b|SimpleHTTPServer|\b(npm|yarn|pnpm)\s+(run\s+)?(dev|start|serve|preview)\b|\bnpx\s+(serve|http-server|live-server)\b|\bnpx\s+vite(\s+(dev|serve|preview)\b|\s*$)|(^|[\s;&|])(live-server|http-server)\b|\bphp\s+-S\b|\bflask\s+run\b|\buvicorn\b|manage\.py\s+runserver").unwrap())
+        .is_match(command)
+}
+
+/// PowerShell started with -EncodedCommand reports its own errors as CLIXML; the model gets the text.
+fn plain_stderr(err: &str) -> String {
+    static RECORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static CHAR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    if !err.contains("<S S=\"Error\">") {
+        return err.to_string();
+    }
+    let record = RECORD.get_or_init(|| regex::Regex::new(r#"(?s)<S S="Error">(.*?)</S>"#).unwrap());
+    let char = CHAR.get_or_init(|| regex::Regex::new(r"_x([0-9A-Fa-f]{4})_").unwrap());
+    let text: String = record.captures_iter(err).map(|c| c[1].to_string()).collect();
+    let text = char.replace_all(&text, |c: &regex::Captures| u32::from_str_radix(&c[1], 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default());
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&").replace("\r\n", "\n")
+}
+
 /// Runs `command` with PowerShell in `root`: stdin closed, UTF-8 output, at most `timeout`.
 /// Returns the exit code with the end of stdout and stderr (each within `cap` bytes).
 pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, cap: usize) -> Result<String, String> {
@@ -144,13 +166,13 @@ pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, c
         body.push('\n');
         body.push_str(&out);
     }
-    let err = text(&err, err_cut);
+    let err = plain_stderr(&text(&err, err_cut));
     if !err.is_empty() {
         body.push_str("\n--- stderr ---\n");
         body.push_str(&err);
     }
     let Ok(status) = status else {
-        return Err(format!("Lệnh bị dừng sau {} giây.{body}", timeout.as_secs()));
+        return Err(format!("Lệnh bị dừng sau {} giây. Lệnh chạy liên tục (máy chủ, chế độ theo dõi) thì đừng chạy lại; nói người dùng tự chạy.{body}", timeout.as_secs()));
     };
     let code = status.map_err(|e| format!("Không chờ được lệnh: {e}"))?.code().map_or("?".to_string(), |c| c.to_string());
     Ok(format!("Mã thoát: {code}{body}"))
@@ -180,6 +202,9 @@ impl Tool for Shell {
         let runnable = Path::new(command).extension().is_some_and(|e| ["ps1", "bat", "cmd", "exe"].contains(&e.to_string_lossy().to_lowercase().as_str()));
         if !command.contains(char::is_whitespace) && !runnable && crate::agent::workspace_path(root, "read_file", command).is_ok() {
             return Err(format!("{command} là tệp, không phải lệnh. Muốn xem nội dung thì dùng read_file với path=\"{command}\"; muốn chạy script Python thì dùng lệnh python {command}."));
+        }
+        if starts_server(command) {
+            return Err(format!("{command} mở một máy chủ chạy liên tục nên Lim không chạy lệnh này (nó chỉ treo tới hết giờ). Trang tĩnh HTML/CSS/JS không cần máy chủ: người dùng mở thẳng index.html trong trình duyệt. Nếu thật sự cần máy chủ, hãy dừng và nói người dùng tự chạy lệnh này."));
         }
         let mut card = json!({"cwd": root.display().to_string()});
         if reaches_outside(command) {
@@ -270,6 +295,7 @@ mod tests {
         let started = Instant::now();
         let error = command(&root, server, secs(4), 4000).unwrap_err();
         assert!(error.contains("dừng sau 4 giây") && error.contains("đã chạy tới đây") && started.elapsed() < secs(12), "{error} {:?}", started.elapsed());
+        assert!(error.contains("đừng chạy lại"), "a command that never ends is not retried: {error}");
         std::thread::sleep(Duration::from_millis(500));
         assert!(!alive(read_pid(&root)), "python still running after the timeout");
         std::fs::remove_file(root.join("pid.txt")).unwrap();
@@ -277,6 +303,28 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         assert!(!alive(read_pid(&root)), "python still running after the stop");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn servers_are_refused_before_asking() {
+        let (base, root) = workspace();
+        for server in ["python -m http.server 8000", "python3 -m http.server", "npm run dev", "npm start", "npx serve .", "npx http-server -p 8080", "live-server", "php -S localhost:8000", "flask run", "uvicorn main:app --reload", "npx vite"] {
+            let error = Shell.prepare(&json!({"command": server}), Some(&root)).unwrap_err();
+            assert!(error.contains("máy chủ") && error.contains("index.html"), "{server}: {error}");
+        }
+        for ok in ["python -m unittest", "npm test", "npm run build", "python app.py", "start index.html"] {
+            assert!(Shell.prepare(&json!({"command": ok}), Some(&root)).is_ok(), "{ok}");
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn powershell_errors_are_plain_text() {
+        let clixml = "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><S S=\"Error\">At line:1 char:28_x000D__x000A_</S><S S=\"Error\">+ python -m http.server 8000 &amp;_x000D__x000A_</S><S S=\"Error\">The ampersand (&amp;) character is not allowed._x000D__x000A_</S></Objs>";
+        let text = plain_stderr(clixml);
+        assert!(text.contains("+ python -m http.server 8000 &\n") && text.contains("The ampersand (&) character is not allowed."), "{text}");
+        assert!(!text.contains("<Objs") && !text.contains("_x000D_") && !text.contains("CLIXML"), "{text}");
+        assert_eq!(plain_stderr("Traceback: lỗi"), "Traceback: lỗi");
     }
 
     #[test]
