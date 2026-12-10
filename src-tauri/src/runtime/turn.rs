@@ -611,7 +611,7 @@ async fn generate_with(
         assistant.steps = Some(vec![step]);
     }
     let request = json!({"model":model,"messages":history,"stream":true,"options":options});
-    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: false, tool_calls: Vec::new() };
+    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: false, tool_calls: Vec::new(), silence: Duration::from_secs(120) };
     let _ = emit(channel, run, session, sequence, counts.usage());
     let step = stream_chat(
         runtime,
@@ -787,6 +787,7 @@ pub(crate) async fn continue_generate(
         budget: granted_before + num_predict as u64,
         agent: false,
         tool_calls: Vec::new(),
+        silence: Duration::from_secs(120),
     };
     let _ = emit(channel, run, session, sequence, counts.usage());
     let step = stream_from(

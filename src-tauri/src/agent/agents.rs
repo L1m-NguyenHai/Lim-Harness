@@ -53,6 +53,12 @@ impl AgentInfo {
         }
     }
 
+    /// How long Ollama may send nothing. It sends nothing while a model writes a tool call, so a
+    /// code turn writing a long file needs minutes (the 900 s turn limit still applies).
+    pub fn silence(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(if self.id == "code" { 600 } else { 120 })
+    }
+
     /// The app may search the web before the model sees the request (with Tìm web on); Code
     /// never does (spec 5.1).
     pub fn searches_first(&self) -> bool {
@@ -126,6 +132,14 @@ mod tests {
 
     /// Spec 5.1: Code does not search the web before the model sees the request (file names and
     /// pasted code would go to the search engine).
+    /// Ollama sends nothing while a model writes a tool call: a code turn writing a long file
+    /// (qwen3.5:4b, GREEN LEAF page, 10/12) stayed silent past 2 minutes and was stopped.
+    #[test]
+    fn code_waits_longer_for_ollama() {
+        assert_eq!(by_id("code").silence(), std::time::Duration::from_secs(600));
+        assert_eq!(by_id("chat").silence(), std::time::Duration::from_secs(120));
+    }
+
     #[test]
     fn code_does_not_search_first() {
         assert!(!by_id("code").searches_first());

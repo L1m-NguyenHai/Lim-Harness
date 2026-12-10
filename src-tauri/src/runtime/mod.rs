@@ -85,6 +85,8 @@ pub(crate) struct Counts {
     /// Agent mode collects tool calls instead of rejecting them.
     pub(crate) agent: bool,
     pub(crate) tool_calls: Vec<Value>,
+    /// How long Ollama may send nothing (see `AgentInfo::silence`).
+    pub(crate) silence: Duration,
 }
 
 impl Counts {

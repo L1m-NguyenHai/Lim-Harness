@@ -111,7 +111,7 @@ pub(crate) async fn stream_from(
     context_size: usize,
     counts: &mut Counts,
 ) -> Result<Step, String> {
-    let frames = runtime.ollama.stream(path, request).await?;
+    let frames = runtime.ollama.stream_idle(path, request, counts.silence).await?;
     pin_mut!(frames);
     while let Some(frame) = frames.next().await {
         let mut frame = frame?;

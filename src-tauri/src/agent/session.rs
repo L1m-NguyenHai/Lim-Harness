@@ -148,7 +148,7 @@ pub(crate) async fn run_turn(
     // Each tool result is capped; old results shrink when they crowd the window.
     let cap = (budget_bytes / 3).clamp(1_500, 6_000);
     let mut steps: Vec<Value> = assistant.steps.clone().unwrap_or_default();
-    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: true, tool_calls: Vec::new() };
+    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: true, tool_calls: Vec::new(), silence: agent.silence() };
     let mut total_output = 0u64;
     let thinks = info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let _ = emit(channel, run, session, sequence, counts.usage());
