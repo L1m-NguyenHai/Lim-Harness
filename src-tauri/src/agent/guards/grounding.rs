@@ -38,7 +38,7 @@ mod tests {
             client: reqwest::Client::new(), cap: 2000, question: "có thông tin gì trong trang này".into(),
             web_search: true, thinks: false, messages: vec![], steps: vec![], seen: "có thông tin gì trong trang này".into(),
             intent, site: String::new(), user_url: None, open_before: vec!["https://fcbayern.com/en".into()],
-            wants_info: false, force_answer: false, nudged: false, refused: 0,
+            wants_info: false, force_answer: false, nudged: false, refused: 0, workspace: None,
         };
         let args = json!({"url": url});
         matches!(tauri::async_runtime::block_on(Grounding.before_tool(&mut turn, tool, &args)), Check::Run)

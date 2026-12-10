@@ -81,6 +81,7 @@ pub(crate) fn arg<'a>(args: &'a Value, key: &str) -> &'a str {
 pub fn title(tool: &str, args: &Value) -> String {
     match tool::Registry::builtin().get(tool) {
         Some(found) => found.title(args),
+        None if tool == "project_tree" => "Xem thư mục dự án".to_string(),
         None if tool == "recent_context" => "Xem lại trình duyệt và link đã tra ở lượt trước".to_string(),
         None => format!("Công cụ không rõ: {tool}"),
     }

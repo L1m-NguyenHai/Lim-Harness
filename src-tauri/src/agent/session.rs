@@ -191,6 +191,19 @@ pub(crate) async fn run_turn(
             messages.push(json!({"role":"tool","tool_name":"recent_context","content":recent}));
         }
     }
+    // A code turn starts from the project's folders and files: small models rarely look around
+    // on their own before editing.
+    if agent.id == "code" && steps.is_empty() {
+        if let Some(root) = &workspace {
+            let args = json!({});
+            let tree = crate::agent::tool::code::tree(root, 2, 100);
+            let step = json!({"id":Uuid::new_v4().to_string(),"tool":"project_tree","title":crate::agent::title("project_tree", &args),"args":args,"status":"done","output":tree});
+            let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+            steps.push(step);
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"project_tree","arguments":{}}}]}));
+            messages.push(json!({"role":"tool","tool_name":"project_tree","content":tree}));
+        }
+    }
     let lookup = if !settings.web_search || question.is_empty() {
         None
     } else if agent.guards {
@@ -251,6 +264,7 @@ pub(crate) async fn run_turn(
         force_answer: false,
         nudged: false,
         refused: 0,
+        workspace: workspace.clone(),
     };
     let mut guards = guards::all(agent);
     'rounds: for round in 0..=agent.max_rounds {
@@ -505,8 +519,14 @@ mod tests {
     }
 
     #[test]
+    fn code_turns_start_with_the_project_tree() {
+        assert_eq!(crate::agent::title("project_tree", &json!({})), "Xem thư mục dự án");
+    }
+
+    #[test]
     fn guards_follow_agent() {
         assert_eq!(crate::agent::guards::all(&by_id("chat")).len(), 2, "chat keeps the universal checks");
         assert_eq!(crate::agent::guards::all(&by_id("agent")).len(), 6);
+        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 3, "duplicate, grounding, read_first");
     }
 }
