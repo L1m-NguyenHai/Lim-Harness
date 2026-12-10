@@ -6,6 +6,7 @@
 //! as "seen" URLs, which calls are URL-checked), so a new web/browser tool may need those too.
 mod browser;
 mod clock;
+pub(crate) mod code;
 pub(crate) mod files;
 pub(crate) mod web;
 
@@ -21,6 +22,8 @@ pub struct ToolContext<'a> {
     /// Bound on the text returned to the model, in bytes.
     pub cap: usize,
     pub workspace: Option<&'a Path>,
+    /// The agent running the tool: "chat" | "agent" | "code".
+    pub agent: &'a str,
 }
 
 pub trait Tool: Send + Sync {
@@ -66,6 +69,8 @@ impl Registry {
                 Box::new(files::Files("read_file")),
                 Box::new(files::Files("write_file")),
                 Box::new(files::Files("delete_file")),
+                Box::new(code::Code("glob")),
+                Box::new(code::Code("grep")),
             ],
         })
     }
@@ -100,7 +105,7 @@ mod tests {
     #[test]
     fn registry_keeps_tool_order() {
         let names: Vec<&str> = Registry::builtin().tools.iter().map(|t| t.name()).collect();
-        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "write_file", "delete_file"]);
+        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "write_file", "delete_file", "glob", "grep"]);
     }
 
     #[test]
@@ -138,7 +143,7 @@ mod tests {
         std::fs::write(dir.join("note.txt"), "inside").unwrap();
         let root = crate::agent::workspace_root(dir.to_str().unwrap()).unwrap();
         let client = reqwest::Client::new();
-        let ctx = ToolContext { client: &client, cap: 2000, workspace: Some(&root) };
+        let ctx = ToolContext { client: &client, cap: 2000, workspace: Some(&root), agent: "agent" };
         let read = |path: &str| tauri::async_runtime::block_on(Registry::builtin().run("read_file", &json!({"path": path}), &ctx));
         let outside = sibling.join("secret.txt");
         for path in ["../other/secret.txt", r"..\other\secret.txt", outside.to_str().unwrap()] {

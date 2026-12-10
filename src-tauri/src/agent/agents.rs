@@ -96,8 +96,8 @@ mod tests {
     #[test]
     fn code_agent_has_its_tools_rules_and_limits() {
         let code = by_id("code");
-        assert_eq!(names(code.tools(false, true)), ["current_time", "list_dir", "read_file", "write_file", "delete_file"]);
-        assert_eq!(names(code.tools(true, true)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "write_file", "delete_file"]);
+        assert_eq!(names(code.tools(false, true)), ["current_time", "list_dir", "read_file", "write_file", "delete_file", "glob", "grep"]);
+        assert_eq!(names(code.tools(true, true)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "write_file", "delete_file", "glob", "grep"]);
         assert!(!code.guards && !code.extract_memory);
         assert_eq!((code.max_rounds, code.turn_limit.as_secs()), (25, 900));
         let agent = by_id("agent");

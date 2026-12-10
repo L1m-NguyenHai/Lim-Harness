@@ -339,7 +339,7 @@
                 let result = match ungrounded(&tool, &args, &seen) {
                     Some(refusal) => format!("Lỗi: {refusal}"),
                     None if tool == "browser_open" && !arg(&args, "url").is_empty() => return (Some(arg(&args, "url").to_string()), seen),
-                    None if tool == "web_search" => run(&web, &tool, &args, 3_000, None).await.unwrap_or_else(|e| format!("Lỗi: {e}")),
+                    None if tool == "web_search" => run(&web, &tool, &args, 3_000, None, "agent").await.unwrap_or_else(|e| format!("Lỗi: {e}")),
                     None => "Trang chưa đọc được; hãy dùng web_search để lấy link.".to_string(),
                 };
                 println!("  {tool} {args} -> {}", result.chars().take(90).collect::<String>().replace('\n', " | "));

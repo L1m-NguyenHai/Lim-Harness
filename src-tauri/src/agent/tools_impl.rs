@@ -14,8 +14,8 @@ pub fn client() -> Result<reqwest::Client, String> {
 }
 
 /// Runs one tool through the registry. `cap` bounds the text returned to the model (in bytes).
-pub async fn run(client: &reqwest::Client, tool: &str, args: &Value, cap: usize, workspace: Option<&Path>) -> Result<String, String> {
-    tool::Registry::builtin().run(tool, args, &tool::ToolContext { client, cap, workspace }).await
+pub async fn run(client: &reqwest::Client, tool: &str, args: &Value, cap: usize, workspace: Option<&Path>, agent: &str) -> Result<String, String> {
+    tool::Registry::builtin().run(tool, args, &tool::ToolContext { client, cap, workspace, agent }).await
 }
 
 pub fn truncate(text: &str, cap: usize) -> String {

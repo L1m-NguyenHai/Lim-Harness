@@ -26,7 +26,7 @@ pub(crate) fn needs_setup(steps: &[Value], agent: &AgentInfo) -> bool {
 pub(crate) async fn app_runs(client: &reqwest::Client, cap: usize, tool: &str, args: Value, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> Value {
     let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":tool,"title":crate::agent::title(tool, &args),"args":args,"status":"running","output":""});
     let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None).await {
+    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None, "agent").await {
         Ok(text) => ("done", text),
         Err(error) => ("error", format!("Lỗi: {error}")),
     };
@@ -171,7 +171,7 @@ pub(crate) async fn run_turn(
         // Agent mode starts every new turn by checking the clock, so questions about "current"
         // facts are searched and dated against today rather than the model's training cutoff.
         let args = json!({});
-        let now = crate::agent::run(&client, "current_time", &args, cap, None).await?;
+        let now = crate::agent::run(&client, "current_time", &args, cap, None, agent.id).await?;
         let step = json!({"id":Uuid::new_v4().to_string(),"tool":"current_time","title":crate::agent::title("current_time", &args),"args":args,"status":"done","output":now});
         let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
         steps.push(step);
@@ -427,7 +427,7 @@ pub(crate) async fn run_turn(
                 let ran = if browser_target.as_ref().is_some_and(|approved| crate::browser::active_target().as_ref() != Ok(approved)) {
                     Err("Trang đã thay đổi kể từ lúc xin phép. Hãy đọc lại trang trước khi thao tác.".into())
                 } else {
-                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref()).await
+                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref(), agent.id).await
                 };
                 match ran {
                     Ok(text) => ("done", text),
