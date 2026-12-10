@@ -267,6 +267,7 @@ pub(crate) async fn run_turn(
         workspace: workspace.clone(),
     };
     let mut guards = guards::all(agent);
+    let mut format_retries = 0;
     'rounds: for round in 0..=agent.max_rounds {
         for guard in guards.iter_mut() {
             if let Flow::Finish { text, reset } = guard.before_round(&mut turn, round).await {
@@ -280,7 +281,19 @@ pub(crate) async fn run_turn(
             request["tools"] = tools.clone();
         }
         let before = turn.content.len();
-        let mut step = stream_chat(runtime, &request, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await?;
+        let mut step = match stream_chat(runtime, &request, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await {
+            // A tool call Ollama could not parse: drop the round and ask again (twice per turn).
+            Err(error) if crate::agent::recoverable_tool_error(&error) && format_retries < 2 && !last_round => {
+                format_retries += 1;
+                counts.tool_calls.clear();
+                turn.content.truncate(before);
+                let text = turn.content.clone();
+                turn.emit(json!({"type":"text_reset","text":text}));
+                turn.messages.push(json!({"role":"user","content":crate::agent::FORMAT_REMINDER}));
+                continue 'rounds;
+            }
+            result => result?,
+        };
         total_output += metrics.as_ref().and_then(|m| m.output_tokens).unwrap_or(0);
         let mut calls = std::mem::take(&mut counts.tool_calls);
         // A weak model may write the call as JSON text: run it as a call and hide that text.
@@ -534,12 +547,23 @@ mod tests {
         assert_eq!(crate::agent::relative_display(root, r"Đã ghi 3 byte vào \\?\C:\work\dự án\a.py"), "Đã ghi 3 byte vào a.py");
         assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án\b.py (dòng 1–2 / 2)"), "b.py (dòng 1–2 / 2)");
         assert_eq!(crate::agent::relative_display(root, "Mã thoát: 0"), "Mã thoát: 0");
+        assert_eq!(crate::agent::relative_display(root, r"Xem thư mục: \\?\C:\work\dự án"), "Xem thư mục: .");
+        assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án2\x"), r"C:\work\dự án2\x");
+    }
+
+    /// Ollama ends the stream when a model's tool call does not parse (qwen3.5:4b on 10/12:
+    /// "XML syntax error … element <function> closed by </parameter>"): the round is asked again.
+    #[test]
+    fn broken_tool_call_format_is_retried() {
+        assert!(crate::agent::recoverable_tool_error("Ollama: XML syntax error on line 5: element <function> closed by </parameter>"));
+        assert!(crate::agent::recoverable_tool_error("Ollama: error parsing tool call: raw='{…'"));
+        assert!(!crate::agent::recoverable_tool_error("Không kết nối được Ollama."));
     }
 
     #[test]
     fn guards_follow_agent() {
         assert_eq!(crate::agent::guards::all(&by_id("chat")).len(), 2, "chat keeps the universal checks");
         assert_eq!(crate::agent::guards::all(&by_id("agent")).len(), 6);
-        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 3, "duplicate, grounding, read_first");
+        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 4, "duplicate, grounding, read_first, act_first");
     }
 }

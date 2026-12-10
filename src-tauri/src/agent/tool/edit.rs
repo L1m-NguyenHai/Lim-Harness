@@ -20,12 +20,29 @@ pub(crate) fn apply_edit(text: &str, old: &str, new: &str, all: bool) -> Result<
     if old.is_empty() {
         return Err("old_string trống; chép nguyên văn đoạn cần thay.".into());
     }
-    match text.matches(old.as_str()).count() {
+    let count = text.matches(old.as_str()).count();
+    // read_file's "12│ " marks copied into the edit (qwen3.5:4b on 10/12).
+    if count == 0 {
+        if let Some(stripped) = unmarked(&old) {
+            let new = unmarked(&new).unwrap_or_else(|| new.clone());
+            return apply_edit(text, &stripped, &new, all);
+        }
+    }
+    match count {
         0 => shifted(text, &old, &new).unwrap_or_else(|| Err(format!("Không tìm thấy đoạn cần sửa (old_string phải chép nguyên văn, kể cả khoảng trắng đầu dòng). Các dòng gần giống:\n{}", nearby(text, &old)))),
         1 => Ok(text.replacen(old.as_str(), &new, 1)),
         _ if all => Ok(text.replace(old.as_str(), &new)),
         n => Err(format!("Đoạn cần sửa xuất hiện {n} chỗ; thêm vài dòng xung quanh cho khác nhau hoặc đặt replace_all=true.")),
     }
+}
+
+/// `text` without read_file's line marks ("12│ " or "│ ") when every non-blank line has one.
+fn unmarked(text: &str) -> Option<String> {
+    let mark = regex::Regex::new(r"^\d*│ ?").expect("valid regex");
+    let lines: Vec<&str> = text.split('\n').collect();
+    lines.iter().filter(|l| !l.trim().is_empty()).all(|l| mark.is_match(l)).then(|| {
+        lines.iter().map(|l| mark.replace(l, "").into_owned()).collect::<Vec<_>>().join("\n")
+    }).filter(|out| !out.trim().is_empty())
 }
 
 fn indent(line: &str) -> usize {
@@ -191,6 +208,16 @@ mod tests {
         assert_eq!(apply_edit(&crlf, "  return a - b", "  return a + b", false).unwrap(), crlf.replace("a - b", "a + b"));
         // Two blocks match once indentation is ignored: still an error.
         assert!(apply_edit("if x:\n    y = 1\ny = 1\n", "      y = 1", "y = 2", false).is_err());
+    }
+
+    /// qwen3.5:4b on 10/12 copied read_file's line marks into old_string ("│ def add(a, b):").
+    #[test]
+    fn copied_line_numbers_are_dropped() {
+        let text = "def add(a, b):\n    return a - b\n";
+        assert_eq!(apply_edit(text, "│ def add(a, b):\n│     return a - b", "│ def add(a, b):\n│     return a + b", false).unwrap(), "def add(a, b):\n    return a + b\n");
+        assert_eq!(apply_edit(text, "2│     return a - b", "2│     return a + b", false).unwrap(), "def add(a, b):\n    return a + b\n");
+        // A "│" that is part of the code stays.
+        assert_eq!(apply_edit("x = '│'\n", "x = '│'", "y = '│'", false).unwrap(), "y = '│'\n");
     }
 
     #[test]

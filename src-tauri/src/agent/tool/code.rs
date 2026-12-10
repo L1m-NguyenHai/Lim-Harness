@@ -22,7 +22,9 @@ pub(crate) fn walk(dir: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
 
 /// `path` relative to `root` with `/` separators.
 fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root).unwrap_or(path).components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    let text = path.strip_prefix(root).unwrap_or(path).components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+    // A file searched on its own is named by its file name.
+    if text.is_empty() { path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { text }
 }
 
 /// The project folder `depth` levels deep, at most `max` entries, folders ending in `/`.
@@ -50,10 +52,13 @@ fn matches(pattern: &glob::Pattern, path: &str) -> bool {
     }
 }
 
-/// The folder `path` names inside the workspace (the workspace when empty).
+/// The folder or file `path` names inside the workspace (the workspace when empty).
 fn folder(args: &Value, ctx: &ToolContext<'_>) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     let root = ctx.workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?;
-    Ok((root.to_path_buf(), workspace_path(root, "list_dir", arg(args, "path"))?))
+    let path = arg(args, "path");
+    // A file is searched too (qwen3.5:4b passed path=calc.py to grep).
+    let target = workspace_path(root, "list_dir", path).or_else(|_| workspace_path(root, "read_file", path))?;
+    Ok((root.to_path_buf(), target))
 }
 
 pub(crate) struct Code(pub &'static str);
@@ -78,22 +83,23 @@ impl Tool for Code {
     }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
         Box::pin(async move {
-            let (_root, dir) = folder(args, ctx)?;
-            let text = if self.0 == "glob" { glob_files(&dir, arg(args, "pattern"))? } else { grep_files(&dir, arg(args, "pattern"), arg(args, "include"))? };
+            let (root, dir) = folder(args, ctx)?;
+            let text = if self.0 == "glob" { glob_files(&root, &dir, arg(args, "pattern"))? } else { grep_files(&root, &dir, arg(args, "pattern"), arg(args, "include"))? };
             Ok(crate::agent::truncate(&text, ctx.cap))
         })
     }
 }
 
-fn glob_files(dir: &Path, pattern: &str) -> Result<String, String> {
+/// Files under `dir` matching `pattern`, named relative to the project `root`.
+fn glob_files(root: &Path, dir: &Path, pattern: &str) -> Result<String, String> {
     if pattern.is_empty() {
         return Err("Thiếu pattern, ví dụ *.py".into());
     }
     let compiled = glob::Pattern::new(pattern.trim_start_matches("./")).map_err(|e| format!("Mẫu {pattern} không hợp lệ: {e}"))?;
     let mut found: Vec<(std::time::SystemTime, String)> = walk(dir)
         .filter(|e| e.file_type().is_file())
-        .map(|e| (e.metadata().ok().and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH), relative(dir, e.path())))
-        .filter(|(_, path)| matches(&compiled, path))
+        .filter(|e| matches(&compiled, &relative(dir, e.path())))
+        .map(|e| (e.metadata().ok().and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH), relative(root, e.path())))
         .collect();
     if found.is_empty() {
         return Ok(format!("Không có tệp nào khớp {pattern}."));
@@ -107,7 +113,8 @@ fn glob_files(dir: &Path, pattern: &str) -> Result<String, String> {
     Ok(text)
 }
 
-fn grep_files(dir: &Path, pattern: &str, include: &str) -> Result<String, String> {
+/// Lines under `dir` matching `pattern`, as `file:line: text` with files relative to `root`.
+fn grep_files(root: &Path, dir: &Path, pattern: &str, include: &str) -> Result<String, String> {
     if pattern.is_empty() {
         return Err("Thiếu pattern cần tìm.".into());
     }
@@ -117,8 +124,8 @@ fn grep_files(dir: &Path, pattern: &str, include: &str) -> Result<String, String
     let include = if include.is_empty() { None } else { Some(glob::Pattern::new(include).map_err(|e| format!("Mẫu {include} không hợp lệ: {e}"))?) };
     let (mut lines, mut more) = (Vec::new(), 0usize);
     for entry in walk(dir).filter(|e| e.file_type().is_file()) {
-        let path = relative(dir, entry.path());
-        if include.as_ref().is_some_and(|p| !matches(p, &path)) || entry.metadata().map_or(true, |m| m.len() > 1_000_000) {
+        let path = relative(root, entry.path());
+        if include.as_ref().is_some_and(|p| !matches(p, &relative(dir, entry.path()))) || entry.metadata().map_or(true, |m| m.len() > 1_000_000) {
             continue;
         }
         let Ok(bytes) = fs::read(entry.path()) else { continue };
@@ -212,6 +219,12 @@ mod tests {
         assert!(run_as(&root, "code", "grep", json!({"pattern": "add(", "include": "*.py"})).unwrap().contains("src/b.py:1"));
         assert!(!run_as(&root, "code", "grep", json!({"pattern": "add", "include": "b.py"})).unwrap().contains("a.py"));
         assert!(run_as(&root, "code", "grep", json!({"pattern": "x", "path": "../"})).is_err());
+        // A file or a sub-folder as `path` (qwen3.5:4b passed path=calc.py); paths stay relative
+        // to the project, so they can be read as given.
+        assert!(run_as(&root, "code", "grep", json!({"pattern": "return", "path": "src/a.py"})).unwrap().contains("src/a.py:2: return a - b"));
+        assert!(run_as(&root, "code", "grep", json!({"pattern": "print", "path": "src"})).unwrap().contains("src/b.py:1:"));
+        assert_eq!(run_as(&root, "code", "glob", json!({"pattern": "a.py", "path": "src"})).unwrap(), "src/a.py");
+        assert_eq!(run_as(&root, "code", "glob", json!({"pattern": "*.py", "path": "src/a.py"})).unwrap(), "src/a.py");
         let _ = std::fs::remove_dir_all(base);
     }
 

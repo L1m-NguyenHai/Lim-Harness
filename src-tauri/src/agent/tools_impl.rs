@@ -60,6 +60,18 @@ pub fn relative_display(root: &Path, text: &str) -> String {
     let plain = full.trim_start_matches(r"\\?\").to_string();
     let mut out = text.to_string();
     for prefix in [full, plain] {
+        // The folder itself, as "." (not a sibling such as "dự án2").
+        let mut from = 0;
+        while let Some(found) = out[from..].find(&prefix) {
+            let start = from + found;
+            let end = start + prefix.len();
+            if out[end..].chars().next().is_none_or(|c| c.is_whitespace() || matches!(c, ':' | ')' | ',' | ';')) {
+                out.replace_range(start..end, ".");
+                from = start + 1;
+            } else {
+                from = end;
+            }
+        }
         for separator in ['\\', '/'] {
             let needle = format!("{prefix}{separator}");
             while let Some(start) = out.find(&needle) {

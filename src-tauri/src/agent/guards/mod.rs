@@ -16,6 +16,7 @@ use serde_json::Value;
 use std::{future::Future, pin::Pin};
 use tauri::ipc::Channel;
 
+mod act_first;
 mod answer;
 mod duplicate;
 mod grounding;
@@ -139,6 +140,7 @@ pub(crate) fn all(agent: &AgentInfo) -> Vec<Box<dyn Guard>> {
     }
     if agent.id == "code" {
         guards.push(Box::new(read_first::ReadFirst));
+        guards.push(Box::new(act_first::ActFirst));
     }
     guards
 }

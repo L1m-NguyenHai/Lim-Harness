@@ -20,6 +20,17 @@ use std::{path::Path, time::Duration};
 
 pub const MAX_STEPS: usize = 10;
 /// Sent once when the model ended an agent turn without doing or saying anything.
+pub const CODE_REMINDER: &str = "(Nhắc từ Lim Harness) Bạn chưa dùng công cụ nào nên chưa có gì được làm hay kiểm tra. Hãy làm thật bằng công cụ: read_file để đọc, edit hoặc write_file để sửa/tạo tệp, run_command để chạy lệnh, grep hoặc glob để tìm. Đừng mô tả việc chưa làm. Nếu câu hỏi không cần công cụ thì trả lời ngắn gọn.";
+
+pub const FORMAT_REMINDER: &str = "(Nhắc từ Lim Harness) Lời gọi công cụ vừa rồi sai định dạng nên không chạy được. Gọi lại công cụ đó, với tham số là JSON hợp lệ.";
+
+/// Ollama ended the stream because the model's tool call did not parse: the round can be asked
+/// again (qwen3.5:4b on 10/12: "XML syntax error … element <function> closed by </parameter>").
+pub fn recoverable_tool_error(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("xml syntax error") || error.contains("tool call")
+}
+
 pub const ACT_REMINDER: &str = "(Nhắc từ Lim Harness) Bạn chưa gọi công cụ nào và chưa trả lời. Hãy làm điều người dùng vừa nhờ: gọi công cụ phù hợp ngay (ví dụ web_search, browser_search, browser_open), hoặc nếu không cần công cụ thì trả lời ngắn gọn.";
 /// Sent once when the user asked to open something and the model only answered with text.
 pub const OPEN_REMINDER: &str = "(Nhắc từ Lim Harness) Người dùng muốn bạn MỞ trang trong trình duyệt của app, chưa phải chỉ đưa link. Hãy gọi browser_open ngay với một URL thật lấy nguyên văn từ kết quả công cụ (kể cả mục \"Liên kết thật từ kết quả công cụ ở các lượt trước\"), hoặc browser_open với index [i] trên trang đang mở. Nếu chưa có URL thật cho thứ người dùng cần, hãy web_search hoặc browser_search trước. browser_open không cần xin phép.";
