@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, Trash2, ShieldAlert, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, Trash2, ShieldAlert, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import type { AgentStep } from "./state";
 import { ThinkingSteps } from "./ThinkingSteps";
 import type { ThinkingStep } from "./thinking-steps";
 import { ModelAvatar } from "./ModelAvatar";
 
-const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, list_dir: FolderOpen, read_file: FileText, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
+const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
 const statusLabels: Record<AgentStep["status"], string> = { waiting: "Chờ cho phép", running: "Đang chạy", done: "Xong", denied: "Đã từ chối", error: "Lỗi" };
 
 /** A turn's activity is collapsible; approvals stay visible independently. */
@@ -57,7 +57,11 @@ export function MessageActivity({ model, steps = [], thinking, live, thinkingTok
       return <div key={step.id} className="agent-approval" role="group" aria-label="Xin phép thao tác">
         <p><ShieldAlert size={14} aria-hidden="true" /><strong>Chờ cho phép</strong> · {step.title}{step.tool === "run_command" && step.args?.cwd ? ` (thư mục ${step.args.cwd})` : ""}</p>
         {step.args?.page && <small className="approval-page">{String(step.args.page)}</small>}
-        {detail && <pre>{String(detail).slice(0, 2000)}</pre>}
+        {step.tool === "run_command" && step.args?.warning && <small className="approval-warning"><TriangleAlert size={13} aria-hidden="true" />{step.args.warning}</small>}
+        {step.tool === "edit" && step.args?.diff && <pre className="approval-diff">{clip(String(step.args.diff), 20000).split("\n").map((line, index) =>
+          <span key={index} className={line.startsWith("+ ") ? "diff-add" : line.startsWith("- ") ? "diff-del" : "diff-at"}>{line}</span>)}</pre>}
+        {/* A command is shown whole: what runs is what the user reads (the box scrolls). */}
+        {detail && <pre>{step.tool === "run_command" ? String(detail) : clip(String(detail), 20000)}</pre>}
         <div className="agent-approval-actions">
           <button className="primary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, true)}><Check size={13} aria-hidden="true" />Cho phép</button>
           <button className="secondary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, false)}><X size={13} aria-hidden="true" />Từ chối</button>
@@ -65,6 +69,11 @@ export function MessageActivity({ model, steps = [], thinking, live, thinkingTok
       </div>;
     })}
   </>;
+}
+
+/** `text` cut at `max` characters, saying how much is not shown. */
+function clip(text: string, max: number) {
+  return text.length <= max ? text : `${text.slice(0, max)}\n… còn ${text.length - max} ký tự không hiển thị`;
 }
 
 export function WebSources({ steps = [], onOpen }: { steps?: AgentStep[]; onOpen?: (url: string) => void }) {

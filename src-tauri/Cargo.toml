@@ -22,6 +22,9 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 ring = "0.17"
 regex = "1"
+# glob/grep of the code agent (both already in the dependency tree).
+walkdir = "2"
+glob = "0.3"
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "sync", "time"] }
 futures-util = "0.3"

@@ -12,7 +12,7 @@ impl Tool for Files {
     fn spec(&self) -> Value {
         match self.0 {
             "list_dir" => function("list_dir", "Liệt kê tệp và thư mục trong một thư mục trên máy người dùng.", json!({"path":{"type":"string","description":"Đường dẫn tương đối; để trống là thư mục làm việc"}}), &[]),
-            "read_file" => function("read_file", "Đọc tệp văn bản trong thư mục làm việc.", json!({"path":{"type":"string","description":"Đường dẫn tệp"}}), &["path"]),
+            "read_file" => function("read_file", "Đọc tệp văn bản trong thư mục làm việc.", json!({"path":{"type":"string","description":"Đường dẫn tệp"},"offset":{"type":"integer","description":"Dòng bắt đầu (từ 1), để đọc tiếp tệp dài"},"limit":{"type":"integer","description":"Số dòng cần đọc"}}), &["path"]),
             "write_file" => function("write_file", "Ghi nội dung văn bản vào một tệp trên máy người dùng (cần người dùng cho phép).", json!({"path":{"type":"string"},"content":{"type":"string"}}), &["path", "content"]),
             _ => function("delete_file", "Xoá một tệp trong thư mục làm việc (cần người dùng cho phép).", json!({"path":{"type":"string"}}), &["path"]),
         }
@@ -25,8 +25,8 @@ impl Tool for Files {
         if matches!(self.0, "write_file" | "delete_file") { "edit" } else { "read" }
     }
     fn resource(&self, args: &Value) -> String { arg(args, "path").to_string() }
-    fn offered(&self, agent: bool, _web: bool, workspace: bool) -> bool {
-        agent && workspace
+    fn offered(&self, agent: &str, _web: bool, workspace: bool) -> bool {
+        agent != "chat" && workspace
     }
     fn in_workspace(&self) -> bool {
         true
@@ -36,6 +36,7 @@ impl Tool for Files {
             let file = workspace_path(ctx.workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?, self.0, arg(args, "path"))?;
             let text = match self.0 {
                 "list_dir" => list_dir(&file)?,
+                "read_file" if ctx.agent == "code" => read_lines(&file, args["offset"].as_u64().unwrap_or(1), args["limit"].as_u64().unwrap_or(400), ctx.cap)?,
                 "read_file" => read_file(&file)?,
                 "write_file" => write_file(&file, args["content"].as_str().ok_or("Thiếu nội dung tệp.")?)?,
                 _ => {
@@ -43,6 +44,8 @@ impl Tool for Files {
                     format!("Đã xoá {}", file.display())
                 }
             };
+            // Code steps name files relative to the project folder.
+            let text = match ctx.workspace { Some(root) if ctx.agent == "code" => crate::agent::relative_header(root, &text), _ => text };
             Ok(crate::agent::truncate(&text, ctx.cap))
         })
     }
@@ -74,6 +77,38 @@ pub(crate) fn read_file(file: &Path) -> Result<String, String> {
     }
     let text = String::from_utf8(bytes).map_err(|_| "Tệp không phải văn bản UTF-8")?;
     Ok(format!("Nội dung {}:\n{text}", file.display()))
+}
+
+/// Lines `offset`.. of a text file with their numbers (code agent), within `cap` bytes, saying
+/// where to continue.
+pub(crate) fn read_lines(file: &Path, offset: u64, limit: u64, cap: usize) -> Result<String, String> {
+    let text = read_file(file)?;
+    let body = text.split_once('\n').map_or("", |(_, body)| body);
+    let lines: Vec<&str> = body.lines().collect();
+    let total = lines.len();
+    if total == 0 {
+        return Ok(format!("{} (tệp trống)", file.display()));
+    }
+    let start = (offset.max(1) as usize).min(total + 1);
+    if start > total {
+        return Err(format!("Tệp chỉ có {total} dòng."));
+    }
+    let mut shown = Vec::new();
+    let mut size = 0;
+    for (index, line) in lines.iter().enumerate().skip(start - 1).take(limit.max(1) as usize) {
+        let numbered = format!("{}│ {line}", index + 1);
+        if size + numbered.len() > cap.saturating_sub(300) && !shown.is_empty() {
+            break;
+        }
+        size += numbered.len() + 1;
+        shown.push(numbered);
+    }
+    let end = start + shown.len() - 1;
+    let mut out = format!("{} (dòng {start}–{end} / {total})\n{}", file.display(), shown.join("\n"));
+    if end < total {
+        out.push_str(&format!("\n… còn {} dòng, đọc tiếp với offset={}", total - end, end + 1));
+    }
+    Ok(out)
 }
 
 pub(crate) fn write_file(file: &Path, content: &str) -> Result<String, String> {

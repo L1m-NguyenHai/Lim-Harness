@@ -1,7 +1,8 @@
 //! Guards: the rules that keep small models on track, hooked into the session loop
 //! (agent/session.rs). Each guard keeps the comments that say why it exists (which model failed,
 //! how often). Two are universal (they also ran in plain chat with a tools-capable model):
-//! `duplicate` and `grounding`. The others run for the "agent" agent only.
+//! `duplicate` and `grounding`. `read_first` runs for the "code" agent, the others for the
+//! "agent" agent only.
 //!
 //! Hook points, in the order the loop reaches them each round:
 //! - `before_round`: before calling the model (an open request already done → "Đã mở …").
@@ -15,12 +16,16 @@ use serde_json::Value;
 use std::{future::Future, pin::Pin};
 use tauri::ipc::Channel;
 
+mod act_first;
 mod answer;
+mod code_in_files;
+pub(crate) use code_in_files::longest_block;
 mod duplicate;
 mod grounding;
 mod lookup;
 mod nudge;
 mod open;
+mod read_first;
 
 pub(crate) type GuardFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -55,6 +60,8 @@ pub(crate) struct Turn<'t> {
     pub nudged: bool,
     /// Made-up URLs refused this turn.
     pub refused: usize,
+    /// The project folder of a code or agent turn.
+    pub workspace: Option<std::path::PathBuf>,
 }
 
 impl Turn<'_> {
@@ -132,6 +139,11 @@ pub(crate) fn all(agent: &AgentInfo) -> Vec<Box<dyn Guard>> {
         guards.push(Box::new(lookup::Lookup));
         guards.push(Box::new(answer::Answer));
         guards.push(Box::new(open::Open));
+    }
+    if agent.id == "code" {
+        guards.push(Box::new(read_first::ReadFirst));
+        guards.push(Box::new(code_in_files::CodeInFiles::default()));
+        guards.push(Box::new(act_first::ActFirst));
     }
     guards
 }

@@ -48,6 +48,7 @@ import {
   Play,
   Globe,
   MoreHorizontal,
+  FolderOpen,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { moduleCatalog, newSession, readState, STORAGE_KEY } from "./state";
@@ -235,7 +236,10 @@ export default function App() {
   const effective: SessionConfig = { ...inferenceSettings, contextSize, ...savedConfig,
     webSearch: savedConfig.webSearch ?? savedConfig.agentMode ?? inferenceSettings.webSearch };
   if (legacyThink > 0) effective.numPredict = Math.min(8192, effective.numPredict + legacyThink);
-  const messageLimit = maxMessageBytes(effective.contextSize, effective.numPredict, effective.systemPrompt);
+  // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
+  const codeTurns = effective.codeMode && !cloudModel;
+  const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
+  const messageLimit = maxMessageBytes(effective.contextSize, outputReserve, effective.systemPrompt);
   const activeCloudModel = cloudModels.find(({ slug }) => slug === cloudModel);
   const effortOptions = activeCloudModel?.reasoning_efforts ?? [];
   const savedEffort = effortByModel[cloudModel];
@@ -656,7 +660,7 @@ export default function App() {
     } catch (error) { setRuntimeError(String(error)); }
   }
   // Agent mode is a per-session setting, saved like the other run parameters.
-  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "webSearch" | "agentWorkspace">>) {
+  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "codeMode" | "webSearch" | "agentWorkspace">>) {
     if (toolSavePending.current) return;
     toolSavePending.current = true;
     setSavingTools(true);
@@ -898,7 +902,7 @@ export default function App() {
                 <span className="hud-model" title={modelLabel}>{modelLabel || "Chưa chọn model"}</span>
                 {cloudModel ? <span>Gói ChatGPT</span> : <>
                   {!needsModel && <span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span>}
-                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={storeKind !== "none"} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
+                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, outputReserve, effective.systemPrompt)} memory={storeKind !== "none"} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
                 </>}
               </div>
               <button className={`icon-button browser-toggle ${browserOpen ? "on" : ""}`} aria-label="Trình duyệt" title={browserOpen ? "Ẩn trình duyệt" : "Mở trình duyệt bên cạnh"} aria-pressed={browserOpen} onClick={() => (browserOpen ? setBrowserOpen(false) : showBrowser())}><Globe size={17} /></button>
@@ -1004,8 +1008,8 @@ export default function App() {
                               ? (url) => void browser.open(url, true).catch((error) => setRuntimeError(String(error)))
                               : undefined} /> : null}
                             {m.source === "ui_preview" && <small className="message-status">Thông báo từ bản UI thử</small>}
-                            {m.status === "truncated" && !isUser && <div className="message-truncated"><small className="message-status">Đã dừng vì hết {(m.metrics?.outputLimit ?? effective.numPredict).toLocaleString("vi-VN")} token output{answer.trim() ? "" : " khi đang suy nghĩ"}.</small>{/* Only the newest answer can be continued; after a new question the old one stays as is. */}
-                              {m.id === session.messages[session.messages.length - 1]?.id && <button className="secondary-button" disabled={!ready || !native || Boolean(running[session.id])} title={native ? "Viết tiếp câu trả lời với giới hạn output mới" : "Mở app desktop để tiếp tục"} onClick={() => void continueAnswer(m.id)}><Play size={13} aria-hidden="true" />Tiếp tục (+{effective.numPredict.toLocaleString("vi-VN")} token)</button>}</div>}
+                            {m.status === "truncated" && !isUser && <div className="message-truncated"><small className="message-status">{codeTurns ? "Đã dừng vì context đầy" : `Đã dừng vì hết ${(m.metrics?.outputLimit ?? effective.numPredict).toLocaleString("vi-VN")} token output`}{answer.trim() ? "" : " khi đang suy nghĩ"}.</small>{/* Only the newest answer can be continued; after a new question the old one stays as is. */}
+                              {m.id === session.messages[session.messages.length - 1]?.id && <button className="secondary-button" disabled={!ready || !native || Boolean(running[session.id])} title={!native ? "Mở app desktop để tiếp tục" : codeTurns ? "Làm tiếp các bước còn lại" : "Viết tiếp câu trả lời với giới hạn output mới"} onClick={() => void continueAnswer(m.id)}><Play size={13} aria-hidden="true" />{codeTurns ? "Tiếp tục" : `Tiếp tục (+${effective.numPredict.toLocaleString("vi-VN")} token)`}</button>}</div>}
                             {m.status && m.status !== "completed" && m.status !== "truncated" && !isUser && <small className="message-status">{{ running: liveSpeed || "Đang trả lời", cancelled: "Đã dừng · câu trả lời chưa hoàn tất", failed: m.error ? `Lượt chạy bị lỗi: ${m.error}` : "Lượt chạy bị lỗi", interrupted: "Bị gián đoạn khi đóng ứng dụng" }[m.status]}</small>}
                             {!isUser && m.metrics && (m.status === "completed" || m.status === "truncated") && formatMetrics(m.metrics, effective.numPredict) && (
                               <small className="message-metrics" title={metricsDetail(m.metrics, effective.numPredict)}>{formatMetrics(m.metrics, effective.numPredict)}</small>
@@ -1061,7 +1065,7 @@ export default function App() {
                     <textarea
                       id="message-input"
                       ref={composer}
-                      placeholder={!cloudModel && effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : modelLabel ? `Nhắn cho ${modelLabel}...` : "Nhắn cho Lim..."}
+                      placeholder={!cloudModel && effective.codeMode ? "Giao việc lập trình trong thư mục dự án…" : !cloudModel && effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : modelLabel ? `Nhắn cho ${modelLabel}...` : "Nhắn cho Lim..."}
                       value={draft}
                       readOnly={busy}
                       maxLength={20000}
@@ -1136,10 +1140,11 @@ export default function App() {
                           <option value="">Effort · Mặc định</option>
                           {effortOptions.map((effort) => <option key={effort} value={effort}>Effort · {effortLabel[effort]}</option>)}
                         </select>}
-                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={effective.agentMode ? "agent" : "chat"}
-                          disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent" })}>
+                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={effective.codeMode ? "code" : effective.agentMode ? "agent" : "chat"}
+                          disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent", codeMode: event.target.value === "code" })}>
                           <option value="chat">Chat</option>
                           <option value="agent">Agent</option>
+                          <option value="code">Code</option>
                         </select>
                         <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
                           aria-pressed={effective.webSearch} aria-label="Tìm web"
@@ -1176,6 +1181,12 @@ export default function App() {
                   </form>
                   {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={`connections:${session.id}`} session={session.id}
                     version={connectionVersion} openLink={(url) => { showBrowser(); void browser.open(url, true).catch((error: unknown) => setNotice(String(error))); }} />}
+                  {native && ready && effective.codeMode && !cloudModel && <div className="code-workspace">
+                    <FolderOpen size={13} aria-hidden="true" />
+                    {effective.agentWorkspace
+                      ? <span title={effective.agentWorkspace}>Thư mục dự án: {effective.agentWorkspace}</span>
+                      : <span>Chưa chọn thư mục dự án — <button type="button" className="link-button" onClick={() => setPage("settings")}>chọn trong Cài đặt</button></span>}
+                  </div>}
                   <div className="composer-hint">
                     <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
                     <span>

@@ -218,6 +218,24 @@ pub(crate) struct CloudTurn {
     reasoning_effort: Option<String>,
 }
 
+/// Runs `fut` for at most `limit` plus the time `waited()` reports (approval waits), checked again
+/// at each deadline. None when the time ran out first.
+pub(crate) async fn with_turn_limit<F: std::future::Future>(limit: Duration, waited: impl Fn() -> Duration, fut: F) -> Option<F::Output> {
+    let started = tokio::time::Instant::now();
+    tokio::pin!(fut);
+    loop {
+        let deadline = started + limit + waited();
+        tokio::select! {
+            output = &mut fut => return Some(output),
+            _ = tokio::time::sleep_until(deadline) => {
+                if started + limit + waited() <= tokio::time::Instant::now() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn run_turn(
     runtime: Arc<Runtime>,
     session: String,
@@ -238,12 +256,15 @@ pub(crate) async fn run_turn(
     let mut content = assistant.text.clone();
     let mut thinking = assistant.thinking.clone().unwrap_or_default();
     let mut metrics: Option<crate::storage::ChatMetrics> = assistant.metrics.clone();
+    let agent = crate::agent::agents::select(&settings);
+    let (context_size, settings) = agent.fit(context_size, settings);
+    let waited = || runtime.waited(&run);
     let result = if *cancelled.borrow() {
         Err("__cancelled__".into())
     } else {
         tokio::select! {
             _=cancelled.changed()=>Err("__cancelled__".into()),
-            result=tokio::time::timeout(Duration::from_secs(300),async {
+            result=with_turn_limit(agent.turn_limit, waited, async {
                 if let Some(cloud) = &cloud {
                     let slug = model.strip_prefix(chatgpt::MODEL_PREFIX).ok_or("Model ChatGPT không hợp lệ.")?;
                     return cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
@@ -253,9 +274,10 @@ pub(crate) async fn run_turn(
                 }
                 match &text {
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
+                    None if agent.id == "code" => continue_code(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                     None => continue_generate(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                 }
-            })=>result.unwrap_or_else(|_|Err("Lượt chạy vượt quá 5 phút và đã dừng.".into())),
+            })=>result.unwrap_or_else(||Err(format!("Lượt chạy vượt quá {} phút và đã dừng.", agent.turn_limit.as_secs() / 60))),
         }
     };
     assistant.text = content;
@@ -283,8 +305,12 @@ pub(crate) async fn run_turn(
         error.as_deref(),
         &model,
         context_size,
-        memory_target,
+        // Code turns are not mined for memories (commands, test output, file contents).
+        memory_target.filter(|_| agent.extract_memory),
     ) };
+    if let Ok(mut wait) = runtime.approval_wait.lock() {
+        wait.remove(&run);
+    }
     if let Ok(mut active) = runtime.active.lock() {
         if active.get(&session).is_some_and(|a| a.id == run) {
             active.remove(&session);
@@ -345,6 +371,19 @@ pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Valu
     selected
 }
 
+/// Installed models whose `/api/show` capabilities include "tools".
+pub(crate) async fn tool_models(runtime: &Runtime) -> Vec<String> {
+    let mut found = Vec::new();
+    for name in runtime.ollama.model_names().await.unwrap_or_default() {
+        let info = model_show(runtime, &name).await;
+        if info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools"))) {
+            found.push(name);
+        }
+    }
+    found
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate(
     runtime: &Runtime,
     session: &str,
@@ -360,6 +399,56 @@ pub(crate) async fn generate(
     thinking: &mut String,
     metrics: &mut Option<crate::storage::ChatMetrics>,
 ) -> Result<bool, String> {
+    generate_with(runtime, session, run, model, text, context_size, settings, assistant, channel, sequence, content, thinking, metrics, None).await
+}
+
+/// "Tiếp tục" on a code turn: the agent loop runs again on the last request, told what was done
+/// (`agent::code_continuation`), instead of writing on in the chat without tools.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn continue_code(
+    runtime: &Runtime,
+    session: &str,
+    run: &str,
+    model: &str,
+    context_size: usize,
+    settings: &InferenceSettings,
+    assistant: &mut Message,
+    channel: &Channel<Value>,
+    sequence: &mut u64,
+    content: &mut String,
+    thinking: &mut String,
+    metrics: &mut Option<crate::storage::ChatMetrics>,
+) -> Result<bool, String> {
+    let messages = runtime.store.messages(session)?;
+    let index = messages.iter().position(|m| m.id == assistant.id).ok_or("Không tìm thấy câu trả lời cần tiếp tục")?;
+    let text = messages[..index].iter().rev().find(|m| m.role == "user").map(|m| m.text.clone()).ok_or("Không tìm thấy yêu cầu cần tiếp tục")?;
+    let root = crate::agent::workspace_root(&settings.agent_workspace)?;
+    let note = crate::agent::code_continuation(assistant.steps.as_deref().unwrap_or_default(), &root);
+    // Code the model wrote into the chat is dropped: the work goes on in files.
+    if crate::agent::guards::longest_block(content) >= 20 {
+        content.clear();
+        let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":""}));
+    }
+    generate_with(runtime, session, run, model, &text, context_size, settings, assistant, channel, sequence, content, thinking, metrics, Some(note)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn generate_with(
+    runtime: &Runtime,
+    session: &str,
+    run: &str,
+    model: &str,
+    text: &str,
+    context_size: usize,
+    settings: &InferenceSettings,
+    assistant: &mut Message,
+    channel: &Channel<Value>,
+    sequence: &mut u64,
+    content: &mut String,
+    thinking: &mut String,
+    metrics: &mut Option<crate::storage::ChatMetrics>,
+    continuation: Option<String>,
+) -> Result<bool, String> {
     let info = model_show(runtime, model).await;
     let context_size = clamp_context(context_size, info.as_ref(), channel, run, session, sequence);
     // Auto-compaction: summarize older turns before they push the conversation out.
@@ -368,7 +457,7 @@ pub(crate) async fn generate(
     }
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
-    let agent = crate::agent::agents::select(settings.agent_mode);
+    let agent = crate::agent::agents::select(settings);
     let tool_instructions = if let Some(instructions) = agent.instructions(settings.web_search, &settings.agent_workspace) {
         instructions
     } else if settings.web_search {
@@ -486,12 +575,28 @@ pub(crate) async fn generate(
     }
     // One output limit shared by thinking and answer; Ollama counts it exactly.
     options["num_predict"] = json!(settings.num_predict);
+    agent.sampling(&mut options);
     let tools_capable = info.as_ref().is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools")));
-    if settings.agent_mode && !tools_capable {
+    if agent.id == "code" && settings.agent_workspace.trim().is_empty() {
+        return Err("Chế độ Code cần thư mục dự án. Chọn thư mục làm việc trong Cài đặt.".into());
+    }
+    if agent.id == "code" && !tools_capable {
+        let models = tool_models(runtime).await;
+        return Err(if models.is_empty() {
+            format!("Model {model} chưa hỗ trợ gọi công cụ nên không dùng được chế độ Code. Hãy cài một model hỗ trợ gọi công cụ, ví dụ qwen3.5:4b.")
+        } else {
+            format!("Model {model} chưa hỗ trợ gọi công cụ nên không dùng được chế độ Code. Hãy đổi sang model hỗ trợ: {}.", models.join(", "))
+        });
+    }
+    if agent.id == "agent" && !tools_capable {
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
         let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
+        if let Some(note) = continuation {
+            history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
+            history.push(json!({"role":"user","content":note}));
+        }
         return crate::agent::session::run_turn(runtime, session, run, model, history, options, tools, question_without_attachment(text), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics, &agent).await;
     }
     let question = question_without_attachment(text);
@@ -507,7 +612,7 @@ pub(crate) async fn generate(
         assistant.steps = Some(vec![step]);
     }
     let request = json!({"model":model,"messages":history,"stream":true,"options":options});
-    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: false, tool_calls: Vec::new() };
+    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: false, tool_calls: Vec::new(), silence: Duration::from_secs(120) };
     let _ = emit(channel, run, session, sequence, counts.usage());
     let step = stream_chat(
         runtime,
@@ -683,6 +788,7 @@ pub(crate) async fn continue_generate(
         budget: granted_before + num_predict as u64,
         agent: false,
         tool_calls: Vec::new(),
+        silence: Duration::from_secs(120),
     };
     let _ = emit(channel, run, session, sequence, counts.usage());
     let step = stream_from(
@@ -906,6 +1012,15 @@ mod live_tests {
 #[cfg(test)]
 mod history_tests {
     use super::*;
+
+    #[test]
+    fn turn_limit_does_not_count_waiting() {
+        let slow = tauri::async_runtime::block_on(async { with_turn_limit(Duration::from_millis(50), || Duration::ZERO, tokio::time::sleep(Duration::from_millis(300))).await });
+        assert!(slow.is_none());
+        // 400 ms spent waiting for approval: the 150 ms of work fits in 50 ms + 400 ms.
+        let waited = tauri::async_runtime::block_on(async { with_turn_limit(Duration::from_millis(50), || Duration::from_millis(400), tokio::time::sleep(Duration::from_millis(150))).await });
+        assert!(waited.is_some());
+    }
     fn msg(role: &str, text: &str, status: &str) -> Message {
         Message {
             id: Uuid::new_v4().to_string(),

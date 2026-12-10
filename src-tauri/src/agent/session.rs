@@ -26,7 +26,7 @@ pub(crate) fn needs_setup(steps: &[Value], agent: &AgentInfo) -> bool {
 pub(crate) async fn app_runs(client: &reqwest::Client, cap: usize, tool: &str, args: Value, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> Value {
     let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":tool,"title":crate::agent::title(tool, &args),"args":args,"status":"running","output":""});
     let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None).await {
+    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None, "agent").await {
         Ok(text) => ("done", text),
         Err(error) => ("error", format!("Lỗi: {error}")),
     };
@@ -65,15 +65,32 @@ pub(crate) fn recent_turns(messages: &[Value], count: usize) -> Vec<(String, Str
     pairs.into_iter().skip(skip).collect()
 }
 
+/// An approval card on screen: its wait is left out of the turn limit, also while it lasts.
 pub(crate) struct PendingApproval<'a> {
-    pub(crate) runtime: &'a Runtime,
-    pub(crate) id: &'a str,
+    runtime: &'a Runtime,
+    id: &'a str,
+    run: &'a str,
+}
+
+impl<'a> PendingApproval<'a> {
+    pub(crate) fn new(runtime: &'a Runtime, id: &'a str, run: &'a str) -> Self {
+        if let Ok(mut wait) = runtime.approval_wait.lock() {
+            wait.entry(run.to_string()).or_default().1 = Some(std::time::Instant::now());
+        }
+        Self { runtime, id, run }
+    }
 }
 
 impl Drop for PendingApproval<'_> {
     fn drop(&mut self) {
         if let Ok(mut approvals) = self.runtime.approvals.lock() {
             approvals.remove(self.id);
+        }
+        if let Ok(mut wait) = self.runtime.approval_wait.lock() {
+            let entry = wait.entry(self.run.to_string()).or_default();
+            if let Some(since) = entry.1.take() {
+                entry.0 += since.elapsed();
+            }
         }
     }
 }
@@ -87,6 +104,33 @@ pub(crate) fn outcome(step: Step, content: &str) -> Result<bool, String> {
 }
 
 /// Ends the turn with `text`; `reset` first clears what the model wrote.
+/// Asking again after a reply with neither text nor a call: without thinking, and with the same
+/// tools unless this is the last round, so a file the model writes on the retry still runs.
+pub(crate) fn answer_retry(request: &Value, thinks: bool, last_round: bool) -> Value {
+    let mut retry = json!({"model":request["model"],"messages":request["messages"],"stream":true,"options":request["options"]});
+    if thinks {
+        retry["think"] = json!(false);
+    }
+    if !last_round {
+        if let Some(tools) = request.get("tools") {
+            retry["tools"] = tools.clone();
+        }
+    }
+    retry
+}
+
+/// The calls of the retry: Ollama's, or ones a weak model wrote as JSON text.
+pub(crate) fn retry_calls(tool_calls: Vec<Value>, text: &str) -> Vec<Value> {
+    if tool_calls.is_empty() { crate::agent::calls_from_text(text) } else { tool_calls }
+}
+
+/// Output tokens a round may use: the context left after the request. Estimated from bytes, which
+/// over-counts, so Ollama stops before the window is full instead of dropping earlier tokens.
+pub(crate) fn output_room(context_size: usize, request: &Value) -> usize {
+    let input = crate::storage::estimate_tokens(&request["messages"].to_string()) + crate::storage::estimate_tokens(&request["tools"].to_string());
+    context_size.saturating_sub(input + 256).max(512)
+}
+
 fn finish(turn: &mut Turn<'_>, assistant: &mut Message, counts: &Counts, metrics: &mut Option<ChatMetrics>, total_output: u64, text: String, reset: bool) -> Result<bool, String> {
     if reset {
         turn.content.clear();
@@ -131,12 +175,12 @@ pub(crate) async fn run_turn(
     // Each tool result is capped; old results shrink when they crowd the window.
     let cap = (budget_bytes / 3).clamp(1_500, 6_000);
     let mut steps: Vec<Value> = assistant.steps.clone().unwrap_or_default();
-    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: true, tool_calls: Vec::new() };
+    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: true, tool_calls: Vec::new(), silence: agent.silence() };
     let mut total_output = 0u64;
     let thinks = info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let _ = emit(channel, run, session, sequence, counts.usage());
     let question = question.to_string();
-    let workspace = if settings.agent_mode && !settings.agent_workspace.is_empty() {
+    let workspace = if agent.id != "chat" && !settings.agent_workspace.is_empty() {
         crate::agent::workspace_root(&settings.agent_workspace).ok()
     } else { None };
     let setup = needs_setup(&steps, agent);
@@ -165,7 +209,7 @@ pub(crate) async fn run_turn(
         // Agent mode starts every new turn by checking the clock, so questions about "current"
         // facts are searched and dated against today rather than the model's training cutoff.
         let args = json!({});
-        let now = crate::agent::run(&client, "current_time", &args, cap, None).await?;
+        let now = crate::agent::run(&client, "current_time", &args, cap, None, agent.id).await?;
         let step = json!({"id":Uuid::new_v4().to_string(),"tool":"current_time","title":crate::agent::title("current_time", &args),"args":args,"status":"done","output":now});
         let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
         steps.push(step);
@@ -185,7 +229,20 @@ pub(crate) async fn run_turn(
             messages.push(json!({"role":"tool","tool_name":"recent_context","content":recent}));
         }
     }
-    let lookup = if !settings.web_search || question.is_empty() {
+    // A code turn starts from the project's folders and files: small models rarely look around
+    // on their own before editing.
+    if agent.id == "code" && steps.is_empty() {
+        if let Some(root) = &workspace {
+            let args = json!({});
+            let tree = crate::agent::tool::code::tree(root, 2, 100);
+            let step = json!({"id":Uuid::new_v4().to_string(),"tool":"project_tree","title":crate::agent::title("project_tree", &args),"args":args,"status":"done","output":tree});
+            let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+            steps.push(step);
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"project_tree","arguments":{}}}]}));
+            messages.push(json!({"role":"tool","tool_name":"project_tree","content":tree}));
+        }
+    }
+    let lookup = if !settings.web_search || question.is_empty() || !agent.searches_first() {
         None
     } else if agent.guards {
         intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
@@ -245,22 +302,41 @@ pub(crate) async fn run_turn(
         force_answer: false,
         nudged: false,
         refused: 0,
+        workspace: workspace.clone(),
     };
     let mut guards = guards::all(agent);
-    'rounds: for round in 0..=crate::agent::MAX_STEPS {
+    let mut format_retries = 0;
+    'rounds: for round in 0..=agent.max_rounds {
         for guard in guards.iter_mut() {
             if let Flow::Finish { text, reset } = guard.before_round(&mut turn, round).await {
                 return finish(&mut turn, assistant, &counts, metrics, total_output, text, reset);
             }
         }
-        let last_round = round == crate::agent::MAX_STEPS || turn.force_answer;
+        let last_round = round == agent.max_rounds || turn.force_answer;
         let mut request = json!({"model":model,"messages":turn.messages,"stream":true,"options":options});
         // The final round has no tools so the model must answer with what it has.
         if !last_round && tools.as_array().is_some_and(|tools| !tools.is_empty()) {
             request["tools"] = tools.clone();
         }
+        if agent.fills_context() {
+            let room = output_room(context_size, &request);
+            request["options"]["num_predict"] = json!(room);
+            counts.budget = room as u64;
+        }
         let before = turn.content.len();
-        let mut step = stream_chat(runtime, &request, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await?;
+        let mut step = match stream_chat(runtime, &request, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await {
+            // A tool call Ollama could not parse: drop the round and ask again (twice per turn).
+            Err(error) if crate::agent::recoverable_tool_error(&error) && format_retries < 2 && !last_round => {
+                format_retries += 1;
+                counts.tool_calls.clear();
+                turn.content.truncate(before);
+                let text = turn.content.clone();
+                turn.emit(json!({"type":"text_reset","text":text}));
+                turn.messages.push(json!({"role":"user","content":crate::agent::FORMAT_REMINDER}));
+                continue 'rounds;
+            }
+            result => result?,
+        };
         total_output += metrics.as_ref().and_then(|m| m.output_tokens).unwrap_or(0);
         let mut calls = std::mem::take(&mut counts.tool_calls);
         // A weak model may write the call as JSON text: run it as a call and hide that text.
@@ -289,13 +365,20 @@ pub(crate) async fn run_turn(
         // Small models sometimes write the final answer inside an unclosed reasoning block, so
         // Ollama returns it as thinking with empty content. Ask once more for the answer only.
         if (calls.is_empty() || last_round) && matches!(step, Step::Done) && turn.content[before..].trim().is_empty() {
-            let mut retry = json!({"model":model,"messages":turn.messages,"stream":true,"options":options});
-            if thinks {
-                retry["think"] = json!(false);
-            }
+            let retry = answer_retry(&request, thinks, last_round);
             step = stream_chat(runtime, &retry, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await?;
             total_output += metrics.as_ref().and_then(|m| m.output_tokens).unwrap_or(0);
-            counts.tool_calls.clear();
+            let retried = std::mem::take(&mut counts.tool_calls);
+            if !last_round {
+                let from_text = retried.is_empty();
+                calls = retry_calls(retried, &turn.content[before..]);
+                // A call written as text is run, not shown.
+                if from_text && !calls.is_empty() {
+                    turn.content.truncate(before);
+                    let text = turn.content.clone();
+                    turn.emit(json!({"type":"text_reset","text":text}));
+                }
+            }
         }
         if calls.is_empty() || last_round || matches!(step, Step::Length) {
             let reply = Reply { done: matches!(step, Step::Done), ..reply };
@@ -325,6 +408,10 @@ pub(crate) async fn run_turn(
                 turn.content.push_str(&note);
                 turn.emit(json!({"type":"text_delta","delta":note}));
             }
+            if let Some(note) = crate::agent::denied_note(&turn.steps) {
+                turn.content.push_str(&note);
+                turn.emit(json!({"type":"text_delta","delta":note}));
+            }
             if let Some(m) = metrics.as_mut() {
                 m.output_tokens = Some(total_output);
             }
@@ -341,7 +428,10 @@ pub(crate) async fn run_turn(
                 turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
                 continue;
             }
-            let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, crate::agent::arguments(&call), &turn.intent.query(&turn.question));
+            let raw = crate::agent::arguments(&call);
+            // Coder model families name and nest arguments differently (agent/repair.rs).
+            let raw = if agent.id == "code" { crate::agent::lenient_args(raw) } else { raw };
+            let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, raw, &turn.intent.query(&turn.question));
             if !crate::agent::tool_enabled(&tools, &tool) {
                 turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
                 continue;
@@ -371,6 +461,18 @@ pub(crate) async fn run_turn(
                     Err(error) => blocked = Some(error),
                 }
             }
+            // What the approval card needs (an edit's diff), or why the call cannot run at all.
+            if blocked.is_none() {
+                match crate::agent::tool::Registry::builtin().get(&tool).map(|t| t.prepare(&args, workspace.as_deref())) {
+                    Some(Ok(Value::Object(extra))) => {
+                        for (key, value) in extra {
+                            args[key] = value;
+                        }
+                    }
+                    Some(Err(error)) => blocked = Some(error),
+                    _ => {}
+                }
+            }
             let id = Uuid::new_v4().to_string();
             // Which calls ask first comes from the agent's permission rules (agent/permission.rs).
             let found = crate::agent::tool::Registry::builtin().get(&tool);
@@ -388,7 +490,8 @@ pub(crate) async fn run_turn(
                 blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
             }
             let approval = blocked.is_none() && effect == Effect::Ask;
-            let mut entry = json!({"id":id,"tool":tool,"title":crate::agent::title(&tool, &args),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
+            let shown = |text: String| match &workspace { Some(root) if agent.id == "code" => crate::agent::relative_display(root, &text), _ => text };
+            let mut entry = json!({"id":id,"tool":tool,"title":shown(crate::agent::title(&tool, &args)),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
             turn.steps.push(entry.clone());
             let index = turn.steps.len() - 1;
             // Once the user denied something this round, further risky calls are denied too.
@@ -398,7 +501,7 @@ pub(crate) async fn run_turn(
                 entry["approvalId"] = json!(id);
                 turn.steps[index] = entry.clone();
                 turn.emit(json!({"type":"agent_step","step":entry}));
-                let pending = PendingApproval { runtime, id: &id };
+                let pending = PendingApproval::new(runtime, &id, run);
                 let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
                 drop(pending);
                 matches!(answer, Ok(Ok(true)))
@@ -418,7 +521,7 @@ pub(crate) async fn run_turn(
                 let ran = if browser_target.as_ref().is_some_and(|approved| crate::browser::active_target().as_ref() != Ok(approved)) {
                     Err("Trang đã thay đổi kể từ lúc xin phép. Hãy đọc lại trang trước khi thao tác.".into())
                 } else {
-                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref()).await
+                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref(), agent.id).await
                 };
                 match ran {
                     Ok(text) => ("done", text),
@@ -426,6 +529,7 @@ pub(crate) async fn run_turn(
                 }
             };
             entry["status"] = json!(status);
+            let result = match &workspace { Some(root) if agent.id == "code" => crate::agent::relative_header(root, &result), _ => result };
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
             entry.as_object_mut().map(|o| o.remove("approvalId"));
             turn.steps[index] = entry.clone();
@@ -463,7 +567,7 @@ pub(crate) async fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agents::select;
+    use crate::agent::agents::by_id;
     use serde_json::json;
 
     #[test]
@@ -478,14 +582,125 @@ mod tests {
 
     #[test]
     fn session_skips_setup_when_steps_exist() {
-        assert!(needs_setup(&[], &select(true)));
-        assert!(!needs_setup(&[json!({"tool": "current_time"})], &select(true)));
-        assert!(!needs_setup(&[], &select(false)));
+        assert!(needs_setup(&[], &by_id("agent")));
+        assert!(!needs_setup(&[json!({"tool": "current_time"})], &by_id("agent")));
+        assert!(!needs_setup(&[], &by_id("chat")));
+    }
+
+    #[test]
+    fn code_turns_start_with_the_project_tree() {
+        assert_eq!(crate::agent::title("project_tree", &json!({})), "Xem thư mục dự án");
+    }
+
+    /// Code steps name files relative to the project (the resolved `\\?\C:\…` paths were long and
+    /// the model copied them back).
+    #[test]
+    fn code_paths_are_shown_relative() {
+        let root = std::path::Path::new(r"\\?\C:\work\dự án");
+        assert_eq!(crate::agent::relative_display(root, r"Sửa tệp: \\?\C:\work\dự án\src\calc.py"), "Sửa tệp: src/calc.py");
+        assert_eq!(crate::agent::relative_display(root, r"Đã ghi 3 byte vào \\?\C:\work\dự án\a.py"), "Đã ghi 3 byte vào a.py");
+        assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án\b.py (dòng 1–2 / 2)"), "b.py (dòng 1–2 / 2)");
+        assert_eq!(crate::agent::relative_display(root, "Mã thoát: 0"), "Mã thoát: 0");
+        assert_eq!(crate::agent::relative_display(root, r"Xem thư mục: \\?\C:\work\dự án"), "Xem thư mục: .");
+        assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án2\x"), r"C:\work\dự án2\x");
+        // Results: only the header line; file contents and command output stay as they are.
+        let read = "\\\\?\\C:\\work\\dự án\\a.py (dòng 1–1 / 1)\n1│ DATA = r\"C:\\work\\dự án\\data\\in.csv\"";
+        assert_eq!(crate::agent::relative_header(root, read), "a.py (dòng 1–1 / 1)\n1│ DATA = r\"C:\\work\\dự án\\data\\in.csv\"");
+    }
+
+    /// "Tiếp tục" on a code turn runs the tools again, told what was done and what the folder
+    /// holds now (10/12: it only wrote more code into the chat).
+    #[test]
+    fn code_continuation_says_what_was_done() {
+        let base = std::env::temp_dir().join(format!("lim-cont-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("index.html"), "<html></html>").unwrap();
+        let root = crate::agent::workspace_root(base.to_str().unwrap()).unwrap();
+        let steps = vec![
+            json!({"tool": "project_tree", "status": "done", "title": "Xem thư mục dự án"}),
+            json!({"tool": "write_file", "status": "done", "title": "Ghi tệp: index.html"}),
+            json!({"tool": "run_command", "status": "denied", "title": "Chạy lệnh: start index.html"}),
+        ];
+        let note = crate::agent::code_continuation(&steps, &root);
+        assert!(note.contains("- Ghi tệp: index.html") && note.contains("(bị từ chối) Chạy lệnh: start index.html"), "{note}");
+        assert!(!note.contains("Xem thư mục dự án"), "{note}");
+        assert!(note.contains("index.html") && note.contains("write_file") && note.contains("Các tệp trong thư mục dự án"), "{note}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// The turn limit leaves out the time a card waits, while it waits too (a card shown at 800 s
+    /// of a 900 s turn limit must not be cancelled under the user).
+    #[test]
+    fn approval_wait_counts_while_waiting() {
+        let dir = std::env::temp_dir().join(format!("lim-wait-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
+        let pending = PendingApproval::new(&runtime, "a", "r");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(runtime.waited("r") >= Duration::from_millis(150), "{:?}", runtime.waited("r"));
+        drop(pending);
+        let after = runtime.waited("r");
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(runtime.waited("r"), after, "no longer counting once decided");
+        assert_eq!(runtime.waited("other"), Duration::ZERO);
+    }
+
+    /// qwen3.5:4b on 10/12 answered "Đã sửa lỗi … tất cả test đều qua" after the user denied the
+    /// edit: the answer gets a note naming what was denied, so it is not taken as done.
+    #[test]
+    fn denied_steps_are_noted_under_the_answer() {
+        let steps = vec![
+            json!({"tool": "read_file", "status": "done", "title": "Đọc tệp: calc.py"}),
+            json!({"tool": "edit", "status": "denied", "title": "Sửa tệp: calc.py"}),
+            json!({"tool": "run_command", "status": "denied", "title": "Chạy lệnh: python -m unittest"}),
+        ];
+        let note = crate::agent::denied_note(&steps).expect("note");
+        assert!(note.contains("Sửa tệp: calc.py") && note.contains("Chạy lệnh: python -m unittest") && note.contains("từ chối"), "{note}");
+        assert!(crate::agent::denied_note(&steps[..1]).is_none());
+    }
+
+    /// Ollama ends the stream when a model's tool call does not parse (qwen3.5:4b on 10/12:
+    /// "XML syntax error … element <function> closed by </parameter>"): the round is asked again.
+    #[test]
+    fn broken_tool_call_format_is_retried() {
+        assert!(crate::agent::recoverable_tool_error("Ollama: XML syntax error on line 5: element <function> closed by </parameter>"));
+        assert!(crate::agent::recoverable_tool_error("Ollama: error parsing tool call: raw='{…'"));
+        assert!(!crate::agent::recoverable_tool_error("Không kết nối được Ollama."));
+    }
+
+    #[test]
+    fn code_rounds_may_use_the_rest_of_the_context() {
+        let request = json!({"messages":[{"role":"user","content":"x".repeat(3000)}],"tools":[]});
+        let room = output_room(8192, &request);
+        assert!(room > 6000 && room < 8192 - 1000, "room {room}");
+        let full = json!({"messages":[{"role":"user","content":"x".repeat(30000)}]});
+        assert_eq!(output_room(8192, &full), 512, "a full window still lets the model answer");
+    }
+
+    #[test]
+    fn asking_again_keeps_the_tools() {
+        let request = json!({"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,"options":{"num_predict":900},"tools":[{"type":"function"}]});
+        let retry = answer_retry(&request, true, false);
+        assert_eq!(retry["tools"], request["tools"], "a file written on the retry must still run");
+        assert_eq!(retry["think"], json!(false));
+        assert_eq!(retry["options"]["num_predict"], json!(900));
+        assert!(answer_retry(&request, false, true).get("tools").is_none(), "the last round has no tools");
+        assert!(answer_retry(&request, false, true).get("think").is_none());
+    }
+
+    #[test]
+    fn calls_on_the_retry_are_kept() {
+        let call = json!({"function":{"name":"write_file","arguments":{"path":"script.js","content":"x"}}});
+        assert_eq!(retry_calls(vec![call.clone()], ""), vec![call]);
+        let text = r#"{"name":"write_file","arguments":{"path":"script.js","content":"x"}}"#;
+        assert_eq!(retry_calls(Vec::new(), text).len(), 1, "a call written as text runs too");
+        assert!(retry_calls(Vec::new(), "Xong.").is_empty());
     }
 
     #[test]
     fn guards_follow_agent() {
-        assert_eq!(crate::agent::guards::all(&select(false)).len(), 2, "chat keeps the universal checks");
-        assert_eq!(crate::agent::guards::all(&select(true)).len(), 6);
+        assert_eq!(crate::agent::guards::all(&by_id("chat")).len(), 2, "chat keeps the universal checks");
+        assert_eq!(crate::agent::guards::all(&by_id("agent")).len(), 6);
+        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 5, "duplicate, grounding, read_first, code_in_files, act_first");
     }
 }

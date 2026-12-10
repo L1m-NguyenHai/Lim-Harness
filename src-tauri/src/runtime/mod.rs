@@ -85,6 +85,8 @@ pub(crate) struct Counts {
     /// Agent mode collects tool calls instead of rejecting them.
     pub(crate) agent: bool,
     pub(crate) tool_calls: Vec<Value>,
+    /// How long Ollama may send nothing (see `AgentInfo::silence`).
+    pub(crate) silence: Duration,
 }
 
 impl Counts {
@@ -113,6 +115,9 @@ pub struct Runtime {
     pub(crate) model_gate: Arc<RwLock<()>>,
     /// Agent steps waiting for the user's Allow/Deny, keyed by approval id.
     pub(crate) approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    /// Time each run spent waiting for approvals, and when the current wait began, keyed by run
+    /// id; not counted in the turn limit.
+    pub(crate) approval_wait: Mutex<HashMap<String, (Duration, Option<std::time::Instant>)>>,
     pub(crate) memory_control: Mutex<()>,
     pub(crate) memory_cancel: watch::Sender<u64>,
     pub(crate) memory_running: AtomicBool,
@@ -120,6 +125,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// Time run `run` has spent waiting for approvals, the current wait included.
+    pub(crate) fn waited(&self, run: &str) -> Duration {
+        let Ok(wait) = self.approval_wait.lock() else { return Duration::ZERO };
+        wait.get(run).map_or(Duration::ZERO, |(total, since)| *total + since.map_or(Duration::ZERO, |s| s.elapsed()))
+    }
+
     pub fn new(store: Store) -> Result<Self, String> {
         let ollama = Ollama::new()?;
         Ok(Self {
@@ -129,6 +140,7 @@ impl Runtime {
             ollama,
             model_gate: Arc::new(RwLock::new(())),
             approvals: Mutex::new(HashMap::new()),
+            approval_wait: Mutex::new(HashMap::new()),
             memory_control: Mutex::new(()),
             memory_cancel: watch::channel(0).0,
             memory_running: AtomicBool::new(false),

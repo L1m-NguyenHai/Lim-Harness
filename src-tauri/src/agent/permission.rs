@@ -31,6 +31,11 @@ pub fn defaults() -> Vec<Rule> {
     vec![rule("*", "*", Effect::Allow), rule("edit", "*", Effect::Ask), rule("browser_act", "*", Effect::Ask)]
 }
 
+/// The code agent also asks before every command.
+pub fn code_defaults() -> Vec<Rule> {
+    vec![rule("*", "*", Effect::Allow), rule("edit", "*", Effect::Ask), rule("shell", "*", Effect::Ask)]
+}
+
 /// `*` matches any run of characters (also none); everything else literally, ignoring case.
 fn wildcard(pattern: &str, text: &str) -> bool {
     let (pattern, text) = (pattern.to_lowercase(), text.to_lowercase());

@@ -13,11 +13,27 @@
     }
 
     #[test]
+    fn coder_models_calls_are_understood() {
+        // qwen2.5-coder:3b on 10/12: the call as text, the value nested in a schema-like object.
+        let calls = calls_from_text(r#"{"name": "read_file", "arguments": {"path": {"type": "string", "value": "calc.py"}}}"#);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(lenient_args(arguments(&calls[0])), json!({"path": "calc.py"}));
+        let renamed = lenient_args(json!({"file_path": "a.py", "old_text": "x", "new_text": "y", "limit": "20"}));
+        assert_eq!(renamed, json!({"path": "a.py", "old_string": "x", "new_string": "y", "limit": 20}));
+        assert_eq!(lenient_args(json!({"path": "a.py", "file_path": "b.py"}))["path"], "a.py");
+        assert_eq!(lenient_args(json!({"cmd": "cargo test"})), json!({"command": "cargo test"}));
+        assert!(calls_from_text("```json
+{\"name\": \"no_such_tool\", \"arguments\": {}}
+```").is_empty());
+        assert_eq!(calls_from_text("<tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}</tool_call>").len(), 1);
+    }
+
+    #[test]
     fn tool_permissions_follow_mode_and_workspace() {
         for mode in [false, true] {
             for web in [false, true] {
                 for workspace in [false, true] {
-                    let tools = turn_tools(mode, web, workspace);
+                    let tools = turn_tools(if mode { "agent" } else { "chat" }, web, workspace);
                     assert_eq!(tool_enabled(&tools, "web_search"), web);
                     assert_eq!(tool_enabled(&tools, "fetch_url"), web);
                     assert_eq!(tool_enabled(&tools, "browser_search"), mode && web);
@@ -323,7 +339,7 @@
                 let result = match ungrounded(&tool, &args, &seen) {
                     Some(refusal) => format!("Lỗi: {refusal}"),
                     None if tool == "browser_open" && !arg(&args, "url").is_empty() => return (Some(arg(&args, "url").to_string()), seen),
-                    None if tool == "web_search" => run(&web, &tool, &args, 3_000, None).await.unwrap_or_else(|e| format!("Lỗi: {e}")),
+                    None if tool == "web_search" => run(&web, &tool, &args, 3_000, None, "agent").await.unwrap_or_else(|e| format!("Lỗi: {e}")),
                     None => "Trang chưa đọc được; hãy dùng web_search để lấy link.".to_string(),
                 };
                 println!("  {tool} {args} -> {}", result.chars().take(90).collect::<String>().replace('\n', " | "));

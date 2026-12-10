@@ -13,7 +13,7 @@ impl Tool for Clock {
     /// The only tool in plain chat without web lookup, as harmless. Measured on qwen3.5:2b, any tool
     /// definition in the request cuts reasoning on simple prompts by 5-15x ("chào cậu":
     /// ~1.200-1.500 tokens without tools, ~90 with one tool), while the model did not call it.
-    fn offered(&self, _agent: bool, _web: bool, _workspace: bool) -> bool { true }
+    fn offered(&self, _agent: &str, _web: bool, _workspace: bool) -> bool { true }
     fn run<'a>(&'a self, _args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
         Box::pin(async move {
             let text = chrono::Local::now().format("Bây giờ là %H:%M:%S ngày %d/%m/%Y (múi giờ UTC%:z) trên máy người dùng.").to_string();

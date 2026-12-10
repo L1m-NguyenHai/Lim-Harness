@@ -187,6 +187,6 @@ answer: {answer}");
 /// `cargo test --lib agent_terminal -- --ignored --nocapture`
 #[test]
 fn agent_has_no_unrestricted_terminal() {
-    let tools = crate::agent::turn_tools(true, true, true);
+    let tools = crate::agent::turn_tools("agent", true, true);
     assert!(!crate::agent::tool_enabled(&tools, "run_command"));
 }

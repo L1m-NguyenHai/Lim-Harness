@@ -6,6 +6,9 @@
 //! as "seen" URLs, which calls are URL-checked), so a new web/browser tool may need those too.
 mod browser;
 mod clock;
+pub(crate) mod code;
+mod edit;
+mod shell;
 pub(crate) mod files;
 pub(crate) mod web;
 
@@ -21,6 +24,8 @@ pub struct ToolContext<'a> {
     /// Bound on the text returned to the model, in bytes.
     pub cap: usize,
     pub workspace: Option<&'a Path>,
+    /// The agent running the tool: "chat" | "agent" | "code".
+    pub agent: &'a str,
 }
 
 pub trait Tool: Send + Sync {
@@ -31,11 +36,18 @@ pub trait Tool: Send + Sync {
     fn permission(&self, args: &Value) -> &'static str;
     /// What the action applies to (a path or URL), "*" when nothing in particular.
     fn resource(&self, args: &Value) -> String;
-    /// Whether the tool is offered in a turn: agent mode (else chat), web lookup on, a workspace set.
-    fn offered(&self, agent: bool, web: bool, workspace: bool) -> bool;
+    /// Whether the tool is offered in a turn: the agent ("chat" | "agent" | "code"), web lookup
+    /// on, a workspace set.
+    fn offered(&self, agent: &str, web: bool, workspace: bool) -> bool;
     /// Its `path` argument is resolved inside the workspace before it runs (and before approval).
     fn in_workspace(&self) -> bool {
         false
+    }
+    /// Checked after the path is resolved and before the permission rules: an error blocks the
+    /// call (no approval asked); an object is added to the call's arguments for the approval card
+    /// (e.g. the diff of an edit).
+    fn prepare(&self, _args: &Value, _workspace: Option<&Path>) -> Result<Value, String> {
+        Ok(Value::Null)
     }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a>;
 }
@@ -63,8 +75,12 @@ impl Registry {
                 Box::new(browser::Browser("browser_tabs")),
                 Box::new(files::Files("list_dir")),
                 Box::new(files::Files("read_file")),
+                Box::new(edit::Edit),
                 Box::new(files::Files("write_file")),
                 Box::new(files::Files("delete_file")),
+                Box::new(code::Code("glob")),
+                Box::new(code::Code("grep")),
+                Box::new(shell::Shell),
             ],
         })
     }
@@ -74,7 +90,7 @@ impl Registry {
     }
 
     /// The schemas of the tools offered for these settings, in registry order.
-    pub fn offered(&self, agent: bool, web: bool, workspace: bool) -> Value {
+    pub fn offered(&self, agent: &str, web: bool, workspace: bool) -> Value {
         Value::Array(self.tools.iter().filter(|t| t.offered(agent, web, workspace)).map(|t| t.spec()).collect())
     }
 
@@ -99,30 +115,30 @@ mod tests {
     #[test]
     fn registry_keeps_tool_order() {
         let names: Vec<&str> = Registry::builtin().tools.iter().map(|t| t.name()).collect();
-        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "write_file", "delete_file"]);
+        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
     }
 
     #[test]
     fn turn_tools_matches_old_filter() {
         let names = |a, w, ws| crate::agent::turn_tools(a, w, ws).as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(names(false, false, false), ["current_time"]);
-        assert_eq!(names(false, true, false), ["current_time", "web_search", "fetch_url"]);
-        assert_eq!(names(true, false, false), ["current_time", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs"]);
-        assert_eq!(names(true, true, true).len(), 15);
+        assert_eq!(names("chat", false, false), ["current_time"]);
+        assert_eq!(names("chat", true, false), ["current_time", "web_search", "fetch_url"]);
+        assert_eq!(names("agent", false, false), ["current_time", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs"]);
+        assert_eq!(names("agent", true, true).len(), 15);
     }
 
     /// A registered tool is offered where it says it belongs, with no name list elsewhere.
     #[test]
     fn each_tool_declares_where_it_is_offered() {
-        for flags in 0..8 {
-            let (agent, web, workspace) = (flags & 4 != 0, flags & 2 != 0, flags & 1 != 0);
+        for (agent, flags) in ["chat", "agent", "code"].into_iter().flat_map(|a| (0..4).map(move |f| (a, f))) {
+            let (web, workspace) = (flags & 2 != 0, flags & 1 != 0);
             let expected: Vec<&str> = Registry::builtin().tools.iter().filter(|t| t.offered(agent, web, workspace)).map(|t| t.name()).collect();
             let offered = crate::agent::turn_tools(agent, web, workspace);
             let names: Vec<&str> = offered.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
             assert_eq!(names, expected, "agent={agent} web={web} workspace={workspace}");
         }
         let in_workspace: Vec<&str> = Registry::builtin().tools.iter().filter(|t| t.in_workspace()).map(|t| t.name()).collect();
-        assert_eq!(in_workspace, ["list_dir", "read_file", "write_file", "delete_file"]);
+        assert_eq!(in_workspace, ["list_dir", "read_file", "edit", "write_file", "delete_file"]);
     }
 
     #[test]
@@ -137,7 +153,7 @@ mod tests {
         std::fs::write(dir.join("note.txt"), "inside").unwrap();
         let root = crate::agent::workspace_root(dir.to_str().unwrap()).unwrap();
         let client = reqwest::Client::new();
-        let ctx = ToolContext { client: &client, cap: 2000, workspace: Some(&root) };
+        let ctx = ToolContext { client: &client, cap: 2000, workspace: Some(&root), agent: "agent" };
         let read = |path: &str| tauri::async_runtime::block_on(Registry::builtin().run("read_file", &json!({"path": path}), &ctx));
         let outside = sibling.join("secret.txt");
         for path in ["../other/secret.txt", r"..\other\secret.txt", outside.to_str().unwrap()] {
