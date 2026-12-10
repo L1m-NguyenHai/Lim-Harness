@@ -46,15 +46,41 @@ fn text(bytes: &[u8], cut: bool) -> String {
     if cut { format!("(đã bỏ phần đầu)\n{text}") } else { text.to_string() }
 }
 
-/// Closing the job ends every process in it (KILL_ON_JOB_CLOSE): on timeout and when the turn
-/// drops the command (Stop, turn limit).
-#[cfg(windows)]
-struct Job(Option<isize>);
+/// The processes of one command, stopped on timeout and when the turn drops the command (Stop,
+/// turn limit). The job ends every process in it (KILL_ON_JOB_CLOSE); Python from the Microsoft
+/// Store starts its real process outside the job (measured 10/12), so the tree under the command
+/// is also ended by parent link (`taskkill /T`).
+struct Processes {
+    #[cfg(windows)]
+    job: Option<isize>,
+    pid: Option<u32>,
+    /// The command ended by itself: its pid may be reused, so the tree is not killed.
+    ended: bool,
+}
 
-#[cfg(windows)]
-impl Drop for Job {
+impl Processes {
+    fn stop(&self) {
+        #[cfg(windows)]
+        if let Some(pid) = self.pid {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()])
+                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                .creation_flags(0x0800_0000).status();
+        }
+        #[cfg(windows)]
+        if let Some(job) = self.job {
+            crate::searxng::job::terminate_members(job);
+        }
+    }
+}
+
+impl Drop for Processes {
     fn drop(&mut self) {
-        if let Some(job) = self.0 {
+        if !self.ended {
+            self.stop();
+        }
+        #[cfg(windows)]
+        if let Some(job) = self.job {
             crate::searxng::job::close(job);
         }
     }
@@ -79,34 +105,55 @@ pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, c
     #[cfg(windows)]
     process.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let mut child = process.spawn().map_err(|e| format!("Không chạy được PowerShell: {e}"))?;
-    #[cfg(windows)]
-    let job = Job(crate::searxng::job::create().filter(|job| child.id().is_some_and(|pid| crate::searxng::job::assign(*job, pid))));
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-    let finished = tokio::time::timeout(timeout, async {
-        let (out, err, status) = tokio::join!(tail(stdout, cap), tail(stderr, cap), child.wait());
-        (out, err, status)
-    }).await;
-    let Ok(((out, out_cut), (err, err_cut), status)) = finished else {
+    let mut processes = Processes {
         #[cfg(windows)]
-        if let Some(job) = job.0 {
-            crate::searxng::job::terminate_members(job);
-        }
-        let _ = child.start_kill();
-        return Err(format!("Lệnh bị dừng sau {} giây.", timeout.as_secs()));
+        job: crate::searxng::job::create().filter(|job| child.id().is_some_and(|pid| crate::searxng::job::assign(*job, pid))),
+        pid: child.id(),
+        ended: false,
     };
-    let code = status.map_err(|e| format!("Không chờ được lệnh: {e}"))?.code().map_or("?".to_string(), |c| c.to_string());
-    let mut result = format!("Mã thoát: {code}");
+    // The output is read apart from the wait, so a command stopped at its timeout still returns
+    // what it printed.
+    let readers = (tokio::spawn(tail(child.stdout.take(), cap)), tokio::spawn(tail(child.stderr.take(), cap)));
+    let started = std::time::Instant::now();
+    let status = tokio::time::timeout(timeout, child.wait()).await;
+    match &status {
+        Ok(_) => processes.ended = true,
+        Err(_) => {
+            processes.stop();
+            let _ = child.start_kill();
+        }
+    }
+    // The pipes close when every process holding them ends; one the command left running keeps
+    // them open until the time is up, then the job is ended and what was read is returned.
+    let collect = async { (readers.0.await.unwrap_or_default(), readers.1.await.unwrap_or_default()) };
+    tokio::pin!(collect);
+    let left = timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(2));
+    let ((out, out_cut), (err, err_cut)) = match tokio::time::timeout(left, &mut collect).await {
+        Ok(output) => output,
+        Err(_) => {
+            #[cfg(windows)]
+            if let Some(job) = processes.job {
+                crate::searxng::job::terminate_members(job);
+            }
+            tokio::time::timeout(Duration::from_secs(3), collect).await.unwrap_or_default()
+        }
+    };
+    let mut body = String::new();
     let out = text(&out, out_cut);
     if !out.is_empty() {
-        result.push('\n');
-        result.push_str(&out);
+        body.push('\n');
+        body.push_str(&out);
     }
     let err = text(&err, err_cut);
     if !err.is_empty() {
-        result.push_str("\n--- stderr ---\n");
-        result.push_str(&err);
+        body.push_str("\n--- stderr ---\n");
+        body.push_str(&err);
     }
-    Ok(result)
+    let Ok(status) = status else {
+        return Err(format!("Lệnh bị dừng sau {} giây.{body}", timeout.as_secs()));
+    };
+    let code = status.map_err(|e| format!("Không chờ được lệnh: {e}"))?.code().map_or("?".to_string(), |c| c.to_string());
+    Ok(format!("Mã thoát: {code}{body}"))
 }
 
 pub(crate) struct Shell;
@@ -197,8 +244,38 @@ mod tests {
     fn input_prompts_do_not_hang() {
         let (base, root) = workspace();
         let started = Instant::now();
-        let _ = command(&root, "python -c \"input()\"", secs(30), 4000);
+        let out = command(&root, "python -c \"input()\"", secs(30), 4000).unwrap();
         assert!(started.elapsed() < secs(15), "{:?}", started.elapsed());
+        assert!(out.contains("EOFError") && !out.contains("Mã thoát: 0"), "{out}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// cmd.exe cannot start in a `\\?\` folder and falls back to C:\Windows (npm, .bat, .cmd).
+    #[test]
+    fn cmd_runs_in_the_project_folder() {
+        let (base, root) = workspace();
+        let out = command(&root, "cmd /c cd", secs(30), 4000).unwrap();
+        let plain = root.display().to_string().trim_start_matches(r"\\?\").to_string();
+        assert!(out.lines().any(|l| l.trim().eq_ignore_ascii_case(&plain)), "{out}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// A command stopped at its timeout still returns what it printed (a hung test run, a server),
+    /// and Python from the Microsoft Store (its real process escapes the job) is stopped too, on
+    /// timeout and on Stop.
+    #[test]
+    fn timeout_keeps_the_output_and_stops_python() {
+        let (base, root) = workspace();
+        let server = "python -u -c \"import os; open('pid.txt','w').write(str(os.getpid())); print('đã chạy tới đây'); import time; time.sleep(60)\"";
+        let started = Instant::now();
+        let error = command(&root, server, secs(4), 4000).unwrap_err();
+        assert!(error.contains("dừng sau 4 giây") && error.contains("đã chạy tới đây") && started.elapsed() < secs(12), "{error} {:?}", started.elapsed());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!alive(read_pid(&root)), "python still running after the timeout");
+        std::fs::remove_file(root.join("pid.txt")).unwrap();
+        let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(secs(4), run_command(&root, server, secs(60), 4000)).await });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!alive(read_pid(&root)), "python still running after the stop");
         let _ = std::fs::remove_dir_all(base);
     }
 
