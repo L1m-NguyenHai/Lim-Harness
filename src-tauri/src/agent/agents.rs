@@ -59,6 +59,21 @@ impl AgentInfo {
         std::time::Duration::from_secs(if self.id == "code" { 600 } else { 120 })
     }
 
+    /// Code writes a whole file in one tool call; a fixed output limit cuts the call off and it is
+    /// lost. So each code round may use all the context left (session::output_room).
+    pub fn fills_context(&self) -> bool {
+        self.id == "code"
+    }
+
+    /// Code keeps at least half the window free for writing, so older steps are trimmed earlier
+    /// instead of leaving a file no room.
+    pub fn fit(&self, context_size: usize, mut settings: InferenceSettings) -> (usize, InferenceSettings) {
+        if self.fills_context() {
+            settings.num_predict = settings.num_predict.max(context_size / 2);
+        }
+        (context_size, settings)
+    }
+
     /// The app may search the web before the model sees the request (with Tìm web on); Code
     /// never does (spec 5.1).
     pub fn searches_first(&self) -> bool {
@@ -138,6 +153,21 @@ mod tests {
     fn code_waits_longer_for_ollama() {
         assert_eq!(by_id("code").silence(), std::time::Duration::from_secs(600));
         assert_eq!(by_id("chat").silence(), std::time::Duration::from_secs(120));
+    }
+
+    #[test]
+    fn only_code_rounds_fill_the_context() {
+        assert!(by_id("code").fills_context());
+        assert!(!by_id("chat").fills_context() && !by_id("agent").fills_context());
+    }
+
+    #[test]
+    fn code_keeps_half_the_window_for_output() {
+        let settings = crate::storage::InferenceSettings { num_predict: 2048, ..Default::default() };
+        assert_eq!(by_id("code").fit(8192, settings.clone()).1.num_predict, 4096);
+        assert_eq!(by_id("code").fit(32768, settings.clone()).1.num_predict, 16384);
+        assert_eq!(by_id("code").fit(4096, settings.clone()).1.num_predict, 2048);
+        assert_eq!(by_id("chat").fit(8192, settings).1.num_predict, 2048);
     }
 
     #[test]

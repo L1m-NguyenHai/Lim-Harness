@@ -28,6 +28,9 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
             num_predict: std::env::var("LIM_AGENT_SMOKE_NUM_PREDICT").ok().and_then(|n| n.parse().ok()).unwrap_or(2048),
             ..Default::default()
         };
+        // LIM_AGENT_SMOKE_CTX: the context window (default 16384), fitted to the agent as run_turn does.
+        let context: usize = std::env::var("LIM_AGENT_SMOKE_CTX").ok().and_then(|n| n.parse().ok()).unwrap_or(16384);
+        let (context, settings) = crate::agent::agents::select(&settings).fit(context, settings);
         // LIM_AGENT_SMOKE_APPROVE=1 allows every step that asks; otherwise they are denied.
         let approve = std::env::var("LIM_AGENT_SMOKE_APPROVE").is_ok_and(|a| a == "1");
         let mut log = format!("model {model}\n");
@@ -59,14 +62,14 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
             let continues: usize = std::env::var("LIM_AGENT_SMOKE_CONTINUE").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
             let result = tokio::select! {
                 result = async {
-                    let mut result = generate(&runtime, &session.id, &run, &model, prompt, 16384, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics).await;
+                    let mut result = generate(&runtime, &session.id, &run, &model, prompt, context, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics).await;
                     for _ in 0..continues {
                         if !matches!(result, Ok(true)) || !code {
                             break;
                         }
                         log.push_str(&format!("  (Tiếp tục; {} ký tự đã viết)
 ", content.chars().count()));
-                        result = continue_code(&runtime, &session.id, &run, &model, 16384, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics).await;
+                        result = continue_code(&runtime, &session.id, &run, &model, context, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics).await;
                     }
                     result
                 } => result,

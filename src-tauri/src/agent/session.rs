@@ -104,6 +104,13 @@ pub(crate) fn outcome(step: Step, content: &str) -> Result<bool, String> {
 }
 
 /// Ends the turn with `text`; `reset` first clears what the model wrote.
+/// Output tokens a round may use: the context left after the request. Estimated from bytes, which
+/// over-counts, so Ollama stops before the window is full instead of dropping earlier tokens.
+pub(crate) fn output_room(context_size: usize, request: &Value) -> usize {
+    let input = crate::storage::estimate_tokens(&request["messages"].to_string()) + crate::storage::estimate_tokens(&request["tools"].to_string());
+    context_size.saturating_sub(input + 256).max(512)
+}
+
 fn finish(turn: &mut Turn<'_>, assistant: &mut Message, counts: &Counts, metrics: &mut Option<ChatMetrics>, total_output: u64, text: String, reset: bool) -> Result<bool, String> {
     if reset {
         turn.content.clear();
@@ -291,6 +298,11 @@ pub(crate) async fn run_turn(
         if !last_round && tools.as_array().is_some_and(|tools| !tools.is_empty()) {
             request["tools"] = tools.clone();
         }
+        if agent.fills_context() {
+            let room = output_room(context_size, &request);
+            request["options"]["num_predict"] = json!(room);
+            counts.budget = room as u64;
+        }
         let before = turn.content.len();
         let mut step = match stream_chat(runtime, &request, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await {
             // A tool call Ollama could not parse: drop the round and ask again (twice per turn).
@@ -333,7 +345,7 @@ pub(crate) async fn run_turn(
         // Small models sometimes write the final answer inside an unclosed reasoning block, so
         // Ollama returns it as thinking with empty content. Ask once more for the answer only.
         if (calls.is_empty() || last_round) && matches!(step, Step::Done) && turn.content[before..].trim().is_empty() {
-            let mut retry = json!({"model":model,"messages":turn.messages,"stream":true,"options":options});
+            let mut retry = json!({"model":model,"messages":turn.messages,"stream":true,"options":request["options"]});
             if thinks {
                 retry["think"] = json!(false);
             }
@@ -627,6 +639,15 @@ mod tests {
         assert!(crate::agent::recoverable_tool_error("Ollama: XML syntax error on line 5: element <function> closed by </parameter>"));
         assert!(crate::agent::recoverable_tool_error("Ollama: error parsing tool call: raw='{…'"));
         assert!(!crate::agent::recoverable_tool_error("Không kết nối được Ollama."));
+    }
+
+    #[test]
+    fn code_rounds_may_use_the_rest_of_the_context() {
+        let request = json!({"messages":[{"role":"user","content":"x".repeat(3000)}],"tools":[]});
+        let room = output_room(8192, &request);
+        assert!(room > 6000 && room < 8192 - 1000, "room {room}");
+        let full = json!({"messages":[{"role":"user","content":"x".repeat(30000)}]});
+        assert_eq!(output_room(8192, &full), 512, "a full window still lets the model answer");
     }
 
     #[test]

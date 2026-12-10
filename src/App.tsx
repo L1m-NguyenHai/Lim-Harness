@@ -236,7 +236,10 @@ export default function App() {
   const effective: SessionConfig = { ...inferenceSettings, contextSize, ...savedConfig,
     webSearch: savedConfig.webSearch ?? savedConfig.agentMode ?? inferenceSettings.webSearch };
   if (legacyThink > 0) effective.numPredict = Math.min(8192, effective.numPredict + legacyThink);
-  const messageLimit = maxMessageBytes(effective.contextSize, effective.numPredict, effective.systemPrompt);
+  // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
+  const codeTurns = effective.codeMode && !cloudModel;
+  const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
+  const messageLimit = maxMessageBytes(effective.contextSize, outputReserve, effective.systemPrompt);
   const activeCloudModel = cloudModels.find(({ slug }) => slug === cloudModel);
   const effortOptions = activeCloudModel?.reasoning_efforts ?? [];
   const savedEffort = effortByModel[cloudModel];
@@ -899,7 +902,7 @@ export default function App() {
                 <span className="hud-model" title={modelLabel}>{modelLabel || "Chưa chọn model"}</span>
                 {cloudModel ? <span>Gói ChatGPT</span> : <>
                   {!needsModel && <span className="hud-temperature">temp={effective.temperature.toFixed(2)}</span>}
-                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, effective.numPredict, effective.systemPrompt)} memory={storeKind !== "none"} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
+                  <ContextMeter usage={contextUsage(session, payload, effective.contextSize, outputReserve, effective.systemPrompt)} memory={storeKind !== "none"} autoCompact={effective.autoCompact} onCompact={native && ready && !running[session.id] && state.preferences.model ? compactNow : undefined} />
                 </>}
               </div>
               <button className={`icon-button browser-toggle ${browserOpen ? "on" : ""}`} aria-label="Trình duyệt" title={browserOpen ? "Ẩn trình duyệt" : "Mở trình duyệt bên cạnh"} aria-pressed={browserOpen} onClick={() => (browserOpen ? setBrowserOpen(false) : showBrowser())}><Globe size={17} /></button>
@@ -1005,8 +1008,8 @@ export default function App() {
                               ? (url) => void browser.open(url, true).catch((error) => setRuntimeError(String(error)))
                               : undefined} /> : null}
                             {m.source === "ui_preview" && <small className="message-status">Thông báo từ bản UI thử</small>}
-                            {m.status === "truncated" && !isUser && <div className="message-truncated"><small className="message-status">Đã dừng vì hết {(m.metrics?.outputLimit ?? effective.numPredict).toLocaleString("vi-VN")} token output{answer.trim() ? "" : " khi đang suy nghĩ"}.</small>{/* Only the newest answer can be continued; after a new question the old one stays as is. */}
-                              {m.id === session.messages[session.messages.length - 1]?.id && <button className="secondary-button" disabled={!ready || !native || Boolean(running[session.id])} title={native ? "Viết tiếp câu trả lời với giới hạn output mới" : "Mở app desktop để tiếp tục"} onClick={() => void continueAnswer(m.id)}><Play size={13} aria-hidden="true" />Tiếp tục (+{effective.numPredict.toLocaleString("vi-VN")} token)</button>}</div>}
+                            {m.status === "truncated" && !isUser && <div className="message-truncated"><small className="message-status">{codeTurns ? "Đã dừng vì context đầy" : `Đã dừng vì hết ${(m.metrics?.outputLimit ?? effective.numPredict).toLocaleString("vi-VN")} token output`}{answer.trim() ? "" : " khi đang suy nghĩ"}.</small>{/* Only the newest answer can be continued; after a new question the old one stays as is. */}
+                              {m.id === session.messages[session.messages.length - 1]?.id && <button className="secondary-button" disabled={!ready || !native || Boolean(running[session.id])} title={!native ? "Mở app desktop để tiếp tục" : codeTurns ? "Làm tiếp các bước còn lại" : "Viết tiếp câu trả lời với giới hạn output mới"} onClick={() => void continueAnswer(m.id)}><Play size={13} aria-hidden="true" />{codeTurns ? "Tiếp tục" : `Tiếp tục (+${effective.numPredict.toLocaleString("vi-VN")} token)`}</button>}</div>}
                             {m.status && m.status !== "completed" && m.status !== "truncated" && !isUser && <small className="message-status">{{ running: liveSpeed || "Đang trả lời", cancelled: "Đã dừng · câu trả lời chưa hoàn tất", failed: m.error ? `Lượt chạy bị lỗi: ${m.error}` : "Lượt chạy bị lỗi", interrupted: "Bị gián đoạn khi đóng ứng dụng" }[m.status]}</small>}
                             {!isUser && m.metrics && (m.status === "completed" || m.status === "truncated") && formatMetrics(m.metrics, effective.numPredict) && (
                               <small className="message-metrics" title={metricsDetail(m.metrics, effective.numPredict)}>{formatMetrics(m.metrics, effective.numPredict)}</small>

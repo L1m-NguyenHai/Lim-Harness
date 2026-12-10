@@ -38,7 +38,7 @@ export function InferencePanel({ sessionTitle, modelMax, open, settings, context
     { key: "topP", label: "Top P", min: 0, max: 1, step: 0.05, hint: "Ngưỡng xác suất lấy mẫu" },
     { key: "topK", label: "Top K", min: 0, max: 100, step: 1, hint: "Số ứng viên token · 0 để tắt" },
     { key: "repeatPenalty", label: "Repeat penalty", min: 0, max: 2, step: 0.05, hint: "1: không phạt lặp" },
-    { key: "numPredict", label: "Giới hạn output", min: 128, max: 8192, step: 1, hint: "Token tối đa mỗi lượt, gồm cả suy nghĩ và trả lời. Hết giới hạn: bấm Tiếp tục để viết tiếp" },
+    { key: "numPredict", label: "Giới hạn output", min: 128, max: 8192, step: 1, hint: "Token tối đa mỗi lượt, gồm cả suy nghĩ và trả lời. Hết giới hạn: bấm Tiếp tục để viết tiếp. Chế độ Code không dùng giới hạn này: mỗi bước được dùng hết context còn trống" },
   ];
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setSaving(true);

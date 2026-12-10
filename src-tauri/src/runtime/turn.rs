@@ -257,6 +257,7 @@ pub(crate) async fn run_turn(
     let mut thinking = assistant.thinking.clone().unwrap_or_default();
     let mut metrics: Option<crate::storage::ChatMetrics> = assistant.metrics.clone();
     let agent = crate::agent::agents::select(&settings);
+    let (context_size, settings) = agent.fit(context_size, settings);
     let waited = || runtime.waited(&run);
     let result = if *cancelled.borrow() {
         Err("__cancelled__".into())
