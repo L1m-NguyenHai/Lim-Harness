@@ -656,8 +656,9 @@ async fn generate(
     }
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
-    let tool_instructions = if settings.agent_mode {
-        crate::agent::instructions(settings.web_search, &settings.agent_workspace)
+    let agent = crate::agent::agents::select(settings.agent_mode);
+    let tool_instructions = if let Some(instructions) = agent.instructions(settings.web_search, &settings.agent_workspace) {
+        instructions
     } else if settings.web_search {
         "Dùng kết quả tra cứu để trả lời và dẫn nguồn URL cụ thể. Nếu tra cứu thất bại, nói rõ và không tự tạo nguồn.".into()
     } else { String::new() };
@@ -778,7 +779,7 @@ async fn generate(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = crate::agent::turn_tools(settings.agent_mode, settings.web_search, !settings.agent_workspace.is_empty());
+        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
         return agent_loop(runtime, session, run, model, history, options, tools, question_without_attachment(text), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics).await;
     }
     let question = question_without_attachment(text);
