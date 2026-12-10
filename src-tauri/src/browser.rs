@@ -282,7 +282,29 @@ const READ_SCRIPT: &str = r#"(() => {
   const selector = 'a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [contenteditable=true]';
   // The page's content: article body (Wikipedia), search results (Google), else the main region.
   // In this order: querySelector with a list would return whichever comes first in the page.
-  const scope = ['#mw-content-text', '#rso', '#search', 'article', '[role=main]', 'main', '#content'].map((s) => document.querySelector(s)).find(Boolean) || null;
+  // Pages with none of these (many news and shop pages): the block holding the most paragraph
+  // text, links discounted, as Mozilla Readability scores it (idea only, no code of it).
+  const densest = () => {
+    const scores = new Map();
+    for (const p of document.querySelectorAll('p, pre, td, dd, li')) {
+      const t = clean(p.textContent);
+      if (t.length < 25) continue;
+      const score = 1 + (t.match(/[,،、]/g) || []).length + Math.min(t.length / 100, 3);
+      const parent = p.parentElement, grand = parent && parent.parentElement;
+      if (parent) scores.set(parent, (scores.get(parent) || 0) + score);
+      if (grand) scores.set(grand, (scores.get(grand) || 0) + score / 2);
+    }
+    let best = null, top = 0;
+    for (const [el, score] of scores) {
+      if (el === document.body || el.closest('nav, header, footer, aside')) continue;
+      const text = clean(el.textContent).length || 1;
+      const linkText = [...el.querySelectorAll('a')].reduce((n, a) => n + clean(a.textContent).length, 0);
+      const s = score * (1 - Math.min(linkText / text, 1));
+      if (s > top) { top = s; best = el; }
+    }
+    return best;
+  };
+  const scope = ['#mw-content-text', '#rso', '#search', 'article', '[role=main]', 'main', '#content'].map((s) => document.querySelector(s)).find(Boolean) || densest();
   const here = location.href.split('#')[0];
   const samePage = (href) => { try { const u = new URL(href, location.href); return u.href.split('#')[0] === here || (u.host === location.host && u.pathname === location.pathname && /search|results/.test(u.pathname)); } catch (e) { return false; } };
   // Rank: 0 fields and content links (result titles, links in paragraphs and lists), 1 other

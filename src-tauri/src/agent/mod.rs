@@ -1,0 +1,54 @@
+//! Agent mode: tools the local model calls through Ollama tool calling, plus the helpers that
+//! keep small models on track. Laid out after anomalyco/opencode (MIT; structure only, no code
+//! copied): agents as configuration, a tool registry, permission rules and a session loop.
+//!
+//! - `agents.rs`: the built-in agents ("agent", "chat"): tools, instructions, rules, guards on/off.
+//! - `tool/`: the tool registry, one file per tool group (clock, web, browser, files).
+//! - `permission.rs`: allow/ask/deny rules on (action, resource); the last match wins.
+//! - `session.rs`: one agent turn: prepare it, then rounds of model call → tool calls.
+//! - `guards/`: the small-model rules hooked into the session (nudge, lookup, open, answer,
+//!   grounding, duplicate), each with the measurements that motivated it.
+//! - `intent.rs`: the decision model reading the request; `context.rs`: what earlier turns found;
+//!   `repair.rs`: fixing calls weak models get wrong; `urls.rs`, `pages.rs`: URL and page checks;
+//!   `prompt.rs`: instructions and the tool lists per turn; `tools_impl.rs`: shared text helpers.
+//!
+//! File tools stay inside the session workspace. Changes and browser clicks/typing require approval.
+pub use harness_core::workspace::{workspace_path, workspace_root};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::{path::Path, time::Duration};
+
+pub const MAX_STEPS: usize = 10;
+/// Sent once when the model ended an agent turn without doing or saying anything.
+pub const ACT_REMINDER: &str = "(Nhắc từ Lim Harness) Bạn chưa gọi công cụ nào và chưa trả lời. Hãy làm điều người dùng vừa nhờ: gọi công cụ phù hợp ngay (ví dụ web_search, browser_search, browser_open), hoặc nếu không cần công cụ thì trả lời ngắn gọn.";
+/// Sent once when the user asked to open something and the model only answered with text.
+pub const OPEN_REMINDER: &str = "(Nhắc từ Lim Harness) Người dùng muốn bạn MỞ trang trong trình duyệt của app, chưa phải chỉ đưa link. Hãy gọi browser_open ngay với một URL thật lấy nguyên văn từ kết quả công cụ (kể cả mục \"Liên kết thật từ kết quả công cụ ở các lượt trước\"), hoặc browser_open với index [i] trên trang đang mở. Nếu chưa có URL thật cho thứ người dùng cần, hãy web_search hoặc browser_search trước. browser_open không cần xin phép.";
+
+mod prompt;
+mod intent;
+mod context;
+mod repair;
+mod pages;
+mod urls;
+mod tools_impl;
+pub mod tool;
+pub mod permission;
+pub mod agents;
+pub(crate) mod session;
+pub(crate) mod guards;
+#[cfg(debug_assertions)]
+pub mod smoke;
+#[allow(unused_imports)]
+pub(crate) use tool::{files::*, web::*};
+pub use prompt::*;
+pub use intent::*;
+pub use context::*;
+pub use repair::*;
+pub use pages::*;
+pub use urls::*;
+pub use tools_impl::*;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod live_tests;

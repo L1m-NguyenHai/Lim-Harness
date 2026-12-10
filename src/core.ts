@@ -126,7 +126,7 @@ export const browser = {
 };
 
 export type SearxngStatus = { installed: boolean; running: boolean; installing: boolean; git: boolean; python: boolean };
-export type AgentSetupStatus = { decisionModel: string; decisionInstalled: boolean | null; ollama: boolean; ollamaInstaller: boolean; searxng: SearxngStatus };
+export type AgentSetupStatus = { decisionModel: string; decisionInstalled: boolean | null; embedModel: string; embedInstalled: boolean | null; ollama: boolean; ollamaInstaller: boolean; searxng: SearxngStatus };
 export type SearxngEvent = { type: "log" | "done" | "failed"; line?: string; error?: string; start?: string };
 /** What Agent mode needs besides the chat model: the decision model and the local SearXNG. */
 export const agentSetup = {
