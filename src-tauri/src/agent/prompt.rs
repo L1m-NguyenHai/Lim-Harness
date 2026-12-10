@@ -24,36 +24,16 @@ pub(crate) fn function(name: &str, description: &str, properties: Value, require
     json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})
 }
 
-pub(crate) fn current_time_spec() -> Value {
-    function("current_time", "Xem ngày giờ hiện tại trên máy người dùng.", json!({}), &[])
-}
-
 /// Tools for normal chat: only a harmless local clock. Measured on qwen3.5:2b, any tool
 /// definition in the request cuts reasoning on simple prompts by 5-15x ("chào cậu":
 /// ~1.200-1.500 tokens without tools, ~90 with one tool), while the model did not call it.
 pub(crate) fn chat_tool_specs() -> Value {
-    json!([current_time_spec()])
+    tool::Registry::builtin().specs(|name| name == "current_time")
 }
 
 /// Tool schemas sent to Ollama in the `tools` field in agent mode.
 pub fn tool_specs() -> Value {
-    json!([
-        current_time_spec(),
-        function("web_search", "Tìm kiếm trên web, trả về danh sách tiêu đề, URL và đoạn trích.", json!({"query":{"type":"string","description":"Từ khóa tìm kiếm"}}), &["query"]),
-        function("fetch_url", "Tải một trang web (http/https) và trả về nội dung dạng văn bản.", json!({"url":{"type":"string","description":"Địa chỉ trang"}}), &["url"]),
-        function("browser_open", "Mở một trang trong trình duyệt của app (người dùng thấy được) và trả về nội dung trang cùng các phần tử đánh số. Mở link trên trang đang xem bằng index [i]; chỉ dùng url khi URL có sẵn trong kết quả công cụ hoặc do người dùng đưa.", json!({"index":{"type":"integer","description":"Số [i] của link trên trang đang mở"},"url":{"type":"string","description":"Địa chỉ trang, chép đúng từ kết quả công cụ"},"new_tab":{"type":"boolean","description":"true để mở tab mới"}}), &[]),
-        function("browser_search", "Mở trang kết quả Google trong trình duyệt của app (người dùng muốn xem trang Google). Link kết quả Google là link chuyển hướng: chỉ mở được bằng index [i] và cần người dùng cho phép. Để tìm link rồi mở, dùng web_search.", json!({"query":{"type":"string","description":"Từ khóa tìm kiếm"}}), &["query"]),
-        function("browser_read", "Đọc lại trang đang mở trong trình duyệt của app.", json!({}), &[]),
-        function("browser_click", "Bấm vào phần tử số [index] trên trang đang mở (cần người dùng cho phép).", json!({"index":{"type":"integer","description":"Số thứ tự phần tử"}}), &["index"]),
-        function("browser_type", "Nhập chữ vào ô nhập số [index] trên trang đang mở, submit=true để gửi (cần người dùng cho phép).", json!({"index":{"type":"integer"},"text":{"type":"string"},"submit":{"type":"boolean"}}), &["index", "text"]),
-        function("browser_scroll", "Cuộn trang đang mở lên hoặc xuống.", json!({"direction":{"type":"string","enum":["down","up"]}}), &["direction"]),
-        function("browser_back", "Quay lại trang trước trong tab đang mở.", json!({}), &[]),
-        function("browser_tabs", "Xem danh sách tab, chuyển hoặc đóng tab.", json!({"action":{"type":"string","enum":["list","switch","close"]},"id":{"type":"integer","description":"id tab khi chuyển/đóng"}}), &["action"]),
-        function("list_dir", "Liệt kê tệp và thư mục trong một thư mục trên máy người dùng.", json!({"path":{"type":"string","description":"Đường dẫn tương đối; để trống là thư mục làm việc"}}), &[]),
-        function("read_file", "Đọc tệp văn bản trong thư mục làm việc.", json!({"path":{"type":"string","description":"Đường dẫn tệp"}}), &["path"]),
-        function("write_file", "Ghi nội dung văn bản vào một tệp trên máy người dùng (cần người dùng cho phép).", json!({"path":{"type":"string"},"content":{"type":"string"}}), &["path", "content"]),
-        function("delete_file", "Xoá một tệp trong thư mục làm việc (cần người dùng cho phép).", json!({"path":{"type":"string"}}), &["path"]),
-    ])
+    tool::Registry::builtin().specs(|_| true)
 }
 
 pub fn file_tool(tool: &str) -> bool {
@@ -111,27 +91,10 @@ pub(crate) fn arg<'a>(args: &'a Value, key: &str) -> &'a str {
 
 /// Short human title for the step list and the approval card.
 pub fn title(tool: &str, args: &Value) -> String {
-    match tool {
-        "web_search" => format!("Tìm web: {}", arg(args, "query")),
-        "fetch_url" => format!("Đọc trang: {}", arg(args, "url")),
-        "list_dir" => format!("Xem thư mục: {}", arg(args, "path")),
-        "read_file" => format!("Đọc tệp: {}", arg(args, "path")),
-        "write_file" => format!("Ghi tệp: {}", arg(args, "path")),
-        "delete_file" => format!("Xoá tệp: {}", arg(args, "path")),
-        "current_time" => "Xem ngày giờ trên máy".to_string(),
-        "browser_open" => match args["index"].as_i64() {
-            Some(index) if arg(args, "url").is_empty() => format!("Mở link [{index}] trên trang"),
-            _ => format!("Mở trang: {}", arg(args, "url")),
-        },
-        "browser_search" => format!("Tìm trên trình duyệt: {}", arg(args, "query")),
-        "browser_read" => "Đọc trang đang mở".to_string(),
-        "browser_click" => format!("Bấm phần tử [{}]", args["index"]),
-        "browser_type" => format!("Nhập \"{}\" vào ô [{}]{}", arg(args, "text"), args["index"], if args["submit"].as_bool().unwrap_or(false) { " rồi gửi" } else { "" }),
-        "browser_scroll" => format!("Cuộn trang {}", if arg(args, "direction") == "up" { "lên" } else { "xuống" }),
-        "browser_back" => "Quay lại trang trước".to_string(),
-        "browser_tabs" => format!("Tab: {}", arg(args, "action")),
-        "recent_context" => "Xem lại trình duyệt và link đã tra ở lượt trước".to_string(),
-        other => format!("Công cụ không rõ: {other}"),
+    match tool::Registry::builtin().get(tool) {
+        Some(found) => found.title(args),
+        None if tool == "recent_context" => "Xem lại trình duyệt và link đã tra ở lượt trước".to_string(),
+        None => format!("Công cụ không rõ: {tool}"),
     }
 }
 

@@ -4,10 +4,9 @@
 //!
 //! File tools stay inside the session workspace. Changes and browser clicks/typing require approval.
 pub use harness_core::workspace::{workspace_path, workspace_root};
-use harness_core::workspace::is_link;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::{fs, io, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 pub const MAX_STEPS: usize = 10;
 /// Sent once when the model ended an agent turn without doing or saying anything.
@@ -22,6 +21,9 @@ mod repair;
 mod pages;
 mod urls;
 mod tools_impl;
+pub mod tool;
+#[allow(unused_imports)]
+pub(crate) use tool::{files::*, web::*};
 pub use prompt::*;
 pub use intent::*;
 pub use context::*;
