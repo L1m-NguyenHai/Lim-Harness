@@ -1,0 +1,411 @@
+//! The agent turn loop (after anomalyco/opencode's session loop, MIT; no code copied).
+//!
+//! One turn: prepare it (agent only: the decision, the clock, the recent context, a first
+//! lookup), then rounds of "ask the model → run its tool calls" until it answers. The small-model
+//! rules live in agent/guards and are asked at fixed points of each round; what stays here runs
+//! for every agent (repairing calls written as text, permissions, approvals, the context budget).
+use crate::agent::agents::AgentInfo;
+use crate::agent::guards::{self, Check, Flow, Reply, Turn};
+use crate::agent::permission::{self, Effect};
+use crate::runtime::{app_runs, chat_lookup, decide, emit, input_budget, outcome, recent_turns, stream_chat, Counts, PendingApproval, Runtime, Step};
+use crate::storage::{ChatMetrics, InferenceSettings, Message};
+use serde_json::{json, Value};
+use std::time::Duration;
+use tauri::ipc::Channel;
+use uuid::Uuid;
+
+/// A new agent turn is prepared; a continued answer (steps already there) and chat are not.
+pub(crate) fn needs_setup(steps: &[Value], agent: &AgentInfo) -> bool {
+    agent.guards && steps.is_empty()
+}
+
+/// Ends the turn with `text`; `reset` first clears what the model wrote.
+fn finish(turn: &mut Turn<'_>, assistant: &mut Message, counts: &Counts, metrics: &mut Option<ChatMetrics>, total_output: u64, text: String, reset: bool) -> Result<bool, String> {
+    if reset {
+        turn.content.clear();
+        turn.emit(json!({"type":"text_reset","text":""}));
+        if let Some(m) = metrics.as_mut() {
+            m.output_tokens = Some(total_output);
+        }
+    }
+    turn.content.push_str(&text);
+    turn.emit(json!({"type":"text_delta","delta":text}));
+    assistant.steps = Some(turn.steps.clone());
+    turn.emit(counts.usage());
+    Ok(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_turn(
+    runtime: &Runtime,
+    session: &str,
+    run: &str,
+    model: &str,
+    mut messages: Vec<Value>,
+    options: Value,
+    tools: Value,
+    question: &str,
+    context_size: usize,
+    settings: &InferenceSettings,
+    info: Option<&Value>,
+    assistant: &mut Message,
+    channel: &Channel<Value>,
+    sequence: &mut u64,
+    content: &mut String,
+    thinking: &mut String,
+    metrics: &mut Option<ChatMetrics>,
+    agent: &AgentInfo,
+) -> Result<bool, String> {
+    let client = crate::agent::client()?;
+    let budget_bytes = input_budget(context_size, settings) * 3;
+    // Each tool result is capped; old results shrink when they crowd the window.
+    let cap = (budget_bytes / 3).clamp(1_500, 6_000);
+    let mut steps: Vec<Value> = assistant.steps.clone().unwrap_or_default();
+    let mut counts = Counts { thinking: 0, answer: 0, budget: settings.num_predict as u64, agent: true, tool_calls: Vec::new() };
+    let mut total_output = 0u64;
+    let thinks = info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
+    let _ = emit(channel, run, session, sequence, counts.usage());
+    let question = question.to_string();
+    let workspace = if settings.agent_mode && !settings.agent_workspace.is_empty() {
+        crate::agent::workspace_root(&settings.agent_workspace).ok()
+    } else { None };
+    let setup = needs_setup(&steps, agent);
+    // Every decision about the request comes from the decision model (see agent/intent.rs).
+    let history = recent_turns(&messages, 2);
+    let mut intent = if setup {
+        decide(runtime, model, thinks, context_size, &question, &history).await
+    } else {
+        None
+    }
+    .unwrap_or_else(crate::agent::Intent::none);
+    // The decision model also marks plain pages as home pages ("mở trang thời tiết Đà Nẵng"), and
+    // "official website" in the query then found a stale weather page. Checked by meaning.
+    if intent.opens() && intent.kind == "homepage" && crate::embed::wants_homepage(&client, &question).await == Some(false) {
+        intent.kind = "other".into();
+    }
+    // Something to play is looked up on YouTube; the decision model missed songs asked for without
+    // "bài" or with a filler word ("mở gội đầu của thằng ngọt đê" opened a Q&A page).
+    if intent.opens() && !matches!(intent.kind.as_str(), "video_or_music" | "homepage") && intent.site.trim().is_empty()
+        && crate::embed::wants_media(&client, &question).await == Some(true) {
+        intent.kind = "video_or_music".into();
+    }
+    if setup {
+        // A new request is handled on its own, so the last song/page does not leak into it.
+        messages = crate::agent::focus_messages(messages, intent.refers_to_previous);
+        // Agent mode starts every new turn by checking the clock, so questions about "current"
+        // facts are searched and dated against today rather than the model's training cutoff.
+        let args = json!({});
+        let now = crate::agent::run(&client, "current_time", &args, cap, None).await?;
+        let step = json!({"id":Uuid::new_v4().to_string(),"tool":"current_time","title":crate::agent::title("current_time", &args),"args":args,"status":"done","output":now});
+        let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+        steps.push(step);
+        messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"current_time","arguments":{}}}]}));
+        messages.push(json!({"role":"tool","tool_name":"current_time","content":now}));
+        // Follow-ups like "mở bài khác" / "mở đi" need what earlier turns found: history only
+        // keeps answer text, so the open tabs and the real links tools returned are added here.
+        let mut recent = crate::agent::recent_context(&runtime.store.messages(session)?, &crate::browser::tab_lines(), &question, intent.refers_to_previous);
+        recent.push('\n');
+        recent.push_str(&intent.note(&question));
+        if !recent.is_empty() {
+            let args = json!({});
+            let step = json!({"id":Uuid::new_v4().to_string(),"tool":"recent_context","title":crate::agent::title("recent_context", &args),"args":args,"status":"done","output":recent});
+            let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+            steps.push(step);
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"recent_context","arguments":{}}}]}));
+            messages.push(json!({"role":"tool","tool_name":"recent_context","content":recent}));
+        }
+    }
+    let lookup = if !settings.web_search || question.is_empty() {
+        None
+    } else if agent.guards {
+        intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
+    } else {
+        Some(chat_lookup(&question))
+    };
+    if let Some((tool, args)) = lookup {
+        let step = app_runs(&client, cap.min(2_000), tool, args.clone(), channel, run, session, sequence).await;
+        messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":tool,"arguments":args}}]}));
+        messages.push(json!({"role":"tool","tool_name":tool,"content":step["output"]}));
+        steps.push(step);
+    }
+    if !steps.is_empty() {
+        assistant.steps = Some(steps.clone());
+    }
+    let mut seen = question.clone();
+    for step in &steps {
+        if step["status"] == "done" {
+            seen.push('\n');
+            seen.push_str(step["output"].as_str().unwrap_or_default());
+        }
+    }
+    let site = intent.site_label(&question);
+    // A question is answered from web_search (SearXNG) and fetch_url; the browser is for opening.
+    let tools = crate::agent::tools_for(&intent, &tools);
+    let user_url = crate::agent::supplied_url(&question);
+    let open_before: Vec<String> = crate::browser::tab_lines()
+        .lines()
+        .filter_map(|line| line.rsplit(" — ").next().map(|u| u.trim().to_string()))
+        .filter(|u| !u.is_empty() && Some(u) != user_url.as_ref())
+        .collect();
+    // "mở https://…": the user gave the page, so the app opens it before asking the model
+    // (qwen3.5:2b searched twice before opening vnexpress.net it was given). Done when it opened.
+    if agent.guards && intent.opens() && crate::agent::tool_enabled(&tools, "browser_open") {
+        if let Some(url) = &user_url {
+            let step = app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await;
+            if step["status"] == "done" {
+                seen.push('\n');
+                seen.push_str(step["output"].as_str().unwrap_or_default());
+            }
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"browser_open","arguments":{"url": url}}}]}));
+            messages.push(json!({"role":"tool","tool_name":"browser_open","content":step["output"]}));
+            steps.push(step);
+        }
+    }
+    // "mở trang … và thống kê", "có những gì trong này": the page is opened to answer from it.
+    // Decided by meaning (embed.rs); the short word list only without the embedding model.
+    let wants_info = if agent.guards && intent.opens() {
+        crate::embed::answers_from_page(&client, &question).await.unwrap_or_else(|| crate::agent::asks_for_info(&question))
+    } else {
+        false
+    };
+    let mut turn = Turn {
+        channel, run, session, sequence, content, client, cap, question,
+        web_search: settings.web_search, thinks, messages, steps, seen, intent, site, user_url, open_before, wants_info,
+        // After a denial the next round gets no tools, so the model answers instead of retrying.
+        force_answer: false,
+        nudged: false,
+        refused: 0,
+    };
+    let mut guards = guards::all(agent);
+    'rounds: for round in 0..=crate::agent::MAX_STEPS {
+        for guard in guards.iter_mut() {
+            if let Flow::Finish { text, reset } = guard.before_round(&mut turn, round).await {
+                return finish(&mut turn, assistant, &counts, metrics, total_output, text, reset);
+            }
+        }
+        let last_round = round == crate::agent::MAX_STEPS || turn.force_answer;
+        let mut request = json!({"model":model,"messages":turn.messages,"stream":true,"options":options});
+        // The final round has no tools so the model must answer with what it has.
+        if !last_round && tools.as_array().is_some_and(|tools| !tools.is_empty()) {
+            request["tools"] = tools.clone();
+        }
+        let before = turn.content.len();
+        let mut step = stream_chat(runtime, &request, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await?;
+        total_output += metrics.as_ref().and_then(|m| m.output_tokens).unwrap_or(0);
+        let mut calls = std::mem::take(&mut counts.tool_calls);
+        // A weak model may write the call as JSON text: run it as a call and hide that text.
+        if calls.is_empty() && !last_round {
+            let parsed = crate::agent::calls_from_text(&turn.content[before..]);
+            if !parsed.is_empty() {
+                calls = parsed;
+                turn.content.truncate(before);
+                let text = turn.content.clone();
+                turn.emit(json!({"type":"text_reset","text":text}));
+            }
+        }
+        let reply = Reply { round, before, calls_empty: calls.is_empty(), last_round, done: matches!(step, Step::Done) };
+        for guard in guards.iter_mut() {
+            if let Flow::Retry { reminder, draft } = guard.on_reply(&mut turn, &reply).await {
+                turn.content.truncate(before);
+                let text = turn.content.clone();
+                turn.emit(json!({"type":"text_reset","text":text}));
+                if let Some(draft) = draft {
+                    turn.messages.push(json!({"role":"assistant","content":draft}));
+                }
+                turn.messages.push(json!({"role":"user","content":reminder}));
+                continue 'rounds;
+            }
+        }
+        // Small models sometimes write the final answer inside an unclosed reasoning block, so
+        // Ollama returns it as thinking with empty content. Ask once more for the answer only.
+        if (calls.is_empty() || last_round) && matches!(step, Step::Done) && turn.content[before..].trim().is_empty() {
+            let mut retry = json!({"model":model,"messages":turn.messages,"stream":true,"options":options});
+            if thinks {
+                retry["think"] = json!(false);
+            }
+            step = stream_chat(runtime, &retry, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await?;
+            total_output += metrics.as_ref().and_then(|m| m.output_tokens).unwrap_or(0);
+            counts.tool_calls.clear();
+        }
+        if calls.is_empty() || last_round || matches!(step, Step::Length) {
+            let reply = Reply { done: matches!(step, Step::Done), ..reply };
+            for guard in guards.iter_mut() {
+                if let Flow::NextRound = guard.on_stop(&mut turn, &reply).await {
+                    assistant.steps = Some(turn.steps.clone());
+                    continue 'rounds;
+                }
+            }
+            // An answer that is only a broken call written as text is no answer.
+            if crate::agent::looks_like_call_text(turn.content.get(before..).unwrap_or_default()) {
+                turn.content.truncate(before);
+                let text = turn.content.clone();
+                turn.emit(json!({"type":"text_reset","text":text}));
+            }
+            // The work is done (e.g. the song is open) but the small model wrote nothing, even on
+            // the retry: say what was done instead of failing the whole turn.
+            if matches!(step, Step::Done) && turn.content.trim().is_empty() && !turn.steps.is_empty() {
+                let note = crate::agent::fallback_answer(&turn.steps);
+                turn.content.push_str(&note);
+                turn.emit(json!({"type":"text_delta","delta":note}));
+            }
+            // Links no tool returned are flagged, so a made-up address does not look verified.
+            let unverified = crate::agent::unverified_links(turn.content.get(before..).unwrap_or(turn.content), &turn.seen);
+            if !unverified.is_empty() {
+                let note = format!("\n\n> ⚠️ Link chưa kiểm chứng (không có trong kết quả tra cứu, có thể sai): {}", unverified.join(", "));
+                turn.content.push_str(&note);
+                turn.emit(json!({"type":"text_delta","delta":note}));
+            }
+            if let Some(m) = metrics.as_mut() {
+                m.output_tokens = Some(total_output);
+            }
+            assistant.steps = (!turn.steps.is_empty()).then(|| turn.steps.clone());
+            turn.emit(counts.usage());
+            return outcome(step, turn.content);
+        }
+        let text = turn.content[before..].to_string();
+        turn.messages.push(json!({"role":"assistant","content":text,"tool_calls":calls}));
+        for call in calls {
+            let tool = call["function"]["name"].as_str().unwrap_or_default().to_string();
+            // Weak models send the parameter schema instead of values; fix the call first.
+            if !crate::agent::tool_enabled(&tools, &tool) || turn.force_answer {
+                turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
+                continue;
+            }
+            let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, crate::agent::arguments(&call), &turn.intent.query(&turn.question));
+            if !crate::agent::tool_enabled(&tools, &tool) {
+                turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
+                continue;
+            }
+            let mut blocked = None;
+            let mut reused = None;
+            for guard in guards.iter_mut() {
+                match guard.before_tool(&mut turn, &tool, &args).await {
+                    Check::Reuse(output) => {
+                        reused = Some(output);
+                        break;
+                    }
+                    Check::Block(reason) => blocked = Some(reason),
+                    Check::Run => {}
+                }
+            }
+            if let Some(output) = reused {
+                turn.messages.push(json!({"role":"tool","tool_name":tool,"content":output}));
+                turn.force_answer = true;
+                continue;
+            }
+            if crate::agent::file_tool(&tool) {
+                let path = args["path"].as_str().unwrap_or_default();
+                match workspace.as_deref().ok_or_else(|| "Chọn thư mục làm việc trong Cài đặt.".to_string())
+                    .and_then(|root| crate::agent::workspace_path(root, &tool, path)) {
+                    Ok(target) => args["path"] = json!(target.display().to_string()),
+                    Err(error) => blocked = Some(error),
+                }
+            }
+            let id = Uuid::new_v4().to_string();
+            // Which calls ask first comes from the agent's permission rules (agent/permission.rs).
+            let found = crate::agent::tool::Registry::builtin().get(&tool);
+            let action = found.map_or("*", |t| t.permission(&args));
+            let effect = found.map_or(Effect::Ask, |t| permission::evaluate(&agent.rules, action, &t.resource(&args)));
+            if effect == Effect::Deny && blocked.is_none() {
+                blocked = Some("Thao tác này bị chặn theo luật quyền.".into());
+            }
+            // Acting on the page the user sees needs that page open, and the approval names it.
+            let browser_approval = action == "browser_act";
+            let browser_target = if browser_approval { crate::browser::active_target().ok() } else { None };
+            if let Some((_, location)) = &browser_target {
+                args["page"] = json!(location);
+            } else if browser_approval {
+                blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
+            }
+            let approval = blocked.is_none() && effect == Effect::Ask;
+            let mut entry = json!({"id":id,"tool":tool,"title":crate::agent::title(&tool, &args),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
+            turn.steps.push(entry.clone());
+            let index = turn.steps.len() - 1;
+            // Once the user denied something this round, further risky calls are denied too.
+            let allowed = if approval {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                runtime.approvals.lock().map_err(|_| "Runtime không khả dụng")?.insert(id.clone(), sender);
+                entry["approvalId"] = json!(id);
+                turn.steps[index] = entry.clone();
+                turn.emit(json!({"type":"agent_step","step":entry}));
+                let pending = PendingApproval { runtime, id: &id };
+                let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
+                drop(pending);
+                matches!(answer, Ok(Ok(true)))
+            } else {
+                turn.emit(json!({"type":"agent_step","step":entry}));
+                true
+            };
+            let (status, result) = if let Some(error) = blocked {
+                turn.refused += usize::from(matches!(tool.as_str(), "browser_open" | "fetch_url"));
+                ("error", format!("Lỗi: {error}"))
+            } else if !allowed {
+                turn.force_answer = true;
+                ("denied", "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.".to_string())
+            } else {
+                entry["status"] = json!("running");
+                turn.emit(json!({"type":"agent_step","step":entry}));
+                let ran = if browser_target.as_ref().is_some_and(|approved| crate::browser::active_target().as_ref() != Ok(approved)) {
+                    Err("Trang đã thay đổi kể từ lúc xin phép. Hãy đọc lại trang trước khi thao tác.".into())
+                } else {
+                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref()).await
+                };
+                match ran {
+                    Ok(text) => ("done", text),
+                    Err(error) => ("error", format!("Lỗi: {error}")),
+                }
+            };
+            entry["status"] = json!(status);
+            entry["output"] = json!(crate::agent::truncate(&result, 4_000));
+            entry.as_object_mut().map(|o| o.remove("approvalId"));
+            turn.steps[index] = entry.clone();
+            assistant.steps = Some(turn.steps.clone());
+            turn.emit(json!({"type":"agent_step","step":entry}));
+            // Only real results count: an error (e.g. the refusal of a made-up URL) quotes that
+            // URL, and must not make it "seen" for the model's next try.
+            if status == "done" && matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs") {
+                turn.see(&result);
+            }
+            turn.messages.push(json!({"role":"tool","tool_name":tool,"content":result}));
+        }
+        for guard in guards.iter_mut() {
+            if let Flow::Finish { text, reset } = guard.after_round(&mut turn).await {
+                return finish(&mut turn, assistant, &counts, metrics, total_output, text, reset);
+            }
+        }
+        // Keep tool results within ~60% of the input budget: shrink the oldest first.
+        let mut tool_bytes: usize = turn.messages.iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().map_or(0, str::len)).sum();
+        for message in turn.messages.iter_mut().filter(|m| m["role"] == "tool") {
+            if tool_bytes * 10 <= budget_bytes * 6 {
+                break;
+            }
+            let size = message["content"].as_str().map_or(0, str::len);
+            message["content"] = json!("[Kết quả cũ đã được rút gọn để tiết kiệm context]");
+            tool_bytes = tool_bytes.saturating_sub(size);
+        }
+        if !turn.content.is_empty() && !turn.content.ends_with('\n') {
+            turn.content.push_str("\n\n");
+        }
+    }
+    unreachable!("the last round always returns")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::agents::select;
+    use serde_json::json;
+
+    #[test]
+    fn session_skips_setup_when_steps_exist() {
+        assert!(needs_setup(&[], &select(true)));
+        assert!(!needs_setup(&[json!({"tool": "current_time"})], &select(true)));
+        assert!(!needs_setup(&[], &select(false)));
+    }
+
+    #[test]
+    fn guards_follow_agent() {
+        assert_eq!(crate::agent::guards::all(&select(false)).len(), 2, "chat keeps the universal checks");
+        assert_eq!(crate::agent::guards::all(&select(true)).len(), 6);
+    }
+}
