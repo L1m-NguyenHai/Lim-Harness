@@ -1,0 +1,63 @@
+//! Debug smoke test of whole agent turns (moved from runtime.rs).
+use crate::runtime::{generate, Runtime};
+use crate::storage::InferenceSettings;
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+use tauri::ipc::Channel;
+use uuid::Uuid;
+
+/// Debug smoke test of whole agent turns in the running app (real browser, real model):
+/// `LIM_AGENT_SMOKE=<output file>`, `LIM_AGENT_SMOKE_PROMPTS="first|second|…"` (one session, so later
+/// prompts see the earlier turns), `LIM_AGENT_MODEL` (default qwen3.5:2b), `LIM_DECISION_MODEL`
+/// (stored as the decision_model setting of the test data). Approvals are denied.
+#[cfg(debug_assertions)]
+pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let prompts = std::env::var("LIM_AGENT_SMOKE_PROMPTS").unwrap_or_default();
+        let model = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".into());
+        let settings = InferenceSettings { agent_mode: true, web_search: true, num_predict: 2048, ..Default::default() };
+        let mut log = format!("model {model}\n");
+        if let Ok(decider) = std::env::var("LIM_DECISION_MODEL") {
+            let _ = runtime.store.set_setting("decision_model", &decider);
+            log.push_str(&format!("decision model {decider}
+"));
+        }
+        let Ok(session) = runtime.store.create_session() else { return };
+        for prompt in prompts.split('|').map(str::trim).filter(|p| !p.is_empty()) {
+            let run = Uuid::new_v4().to_string();
+            let Ok((_, mut assistant)) = runtime.store.begin_with_memory_target(&session.id, &run, &model, prompt, None) else { break };
+            let channel: Channel<Value> = Channel::new(|_| Ok(()));
+            let (mut sequence, mut content, mut thinking, mut metrics) = (0, String::new(), String::new(), None);
+            let deny = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    let pending: Vec<String> = runtime.approvals.lock().map(|a| a.keys().cloned().collect()).unwrap_or_default();
+                    for id in pending {
+                        if let Some(sender) = runtime.approvals.lock().ok().and_then(|mut a| a.remove(&id)) {
+                            let _ = sender.send(false);
+                        }
+                    }
+                }
+            };
+            let started = std::time::Instant::now();
+            let result = tokio::select! {
+                result = generate(&runtime, &session.id, &run, &model, prompt, 8192, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics) => result,
+                _ = deny => unreachable!(),
+            };
+            assistant.text = content.clone();
+            let status = if result.is_ok() { "completed" } else { "failed" };
+            let _ = runtime.store.finish(&session.id, &assistant, status, result.as_ref().err().map(String::as_str));
+            log.push_str(&format!("\n===== {prompt} ({} s, {status})\n", started.elapsed().as_secs()));
+            for step in assistant.steps.iter().flatten() {
+                let text = step["output"].as_str().unwrap_or_default();
+                let output = if step["tool"] == "recent_context" { text.lines().filter(|l| l.contains("Hiểu yêu cầu")).collect::<Vec<_>>().join(" ") } else { text.lines().take(2).collect::<Vec<_>>().join(" | ") };
+                log.push_str(&format!("  - [{}] {} -> {}\n", step["status"].as_str().unwrap_or_default(), step["title"].as_str().unwrap_or_default(), output.chars().take(200).collect::<String>()));
+            }
+            log.push_str(&format!("  answer: {}\n", content.replace('\n', " ").chars().take(300).collect::<String>()));
+            let _ = std::fs::write(&output, &log);
+        }
+        log.push_str("\n===== done\n");
+        let _ = std::fs::write(&output, &log);
+    });
+}

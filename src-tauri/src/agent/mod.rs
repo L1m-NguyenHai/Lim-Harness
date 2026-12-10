@@ -26,6 +26,8 @@ pub mod permission;
 pub mod agents;
 pub(crate) mod session;
 pub(crate) mod guards;
+#[cfg(debug_assertions)]
+pub mod smoke;
 #[allow(unused_imports)]
 pub(crate) use tool::{files::*, web::*};
 pub use prompt::*;
@@ -38,3 +40,5 @@ pub use tools_impl::*;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod live_tests;

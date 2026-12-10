@@ -46,7 +46,7 @@ fn system_with_summary(system: &str, summary: Option<&str>) -> String {
     }
 }
 /// `/api/show` for a model, or None when Ollama does not answer.
-async fn model_show(runtime: &Runtime, model: &str) -> Option<Value> {
+pub(crate) async fn model_show(runtime: &Runtime, model: &str) -> Option<Value> {
     runtime.ollama.model_info(model).await.ok()
 }
 /// The model's trained context length from GGUF metadata (e.g. qwen35.context_length).
@@ -633,7 +633,7 @@ fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
     }
     selected
 }
-async fn generate(
+pub(crate) async fn generate(
     runtime: &Runtime,
     session: &str,
     run: &str,
@@ -785,8 +785,8 @@ async fn generate(
     let question = question_without_attachment(text);
     if settings.web_search && !question.is_empty() {
         let client = crate::agent::client()?;
-        let (tool, args) = chat_lookup(question);
-        let step = app_runs(&client, 1_500, tool, args, channel, run, session, sequence).await;
+        let (tool, args) = crate::agent::session::chat_lookup(question);
+        let step = crate::agent::session::app_runs(&client, 1_500, tool, args, channel, run, session, sequence).await;
         if let Some(message) = history.last_mut() {
             let input = message["content"].as_str().unwrap_or_default();
             let result = step["output"].as_str().unwrap_or_default();
@@ -814,7 +814,7 @@ async fn generate(
     )
     .await?;
     let _ = emit(channel, run, session, sequence, counts.usage());
-    outcome(step, content)
+    crate::agent::session::outcome(step, content)
 }
 /// Answer from the user's Allow/Deny on an agent step.
 #[tauri::command]
@@ -822,189 +822,19 @@ pub fn resolve_approval(state: State<'_, Arc<Runtime>>, approval_id: String, all
     let sender = state.approvals.lock().map_err(|_| "Runtime không khả dụng")?.remove(&approval_id);
     Ok(sender.is_some_and(|sender| sender.send(allow).is_ok()))
 }
-/// Agent mode: Ollama tool calling in a loop. Each round streams the model; tool calls are
-/// executed (risky ones after the user's approval) and their results appended as `tool`
-/// messages, until the model answers without tools or MAX_STEPS is reached.
-#[allow(clippy::too_many_arguments)]
-/// Debug smoke test of whole agent turns in the running app (real browser, real model):
-/// `LIM_AGENT_SMOKE=<output file>`, `LIM_AGENT_SMOKE_PROMPTS="first|second|…"` (one session, so later
-/// prompts see the earlier turns), `LIM_AGENT_MODEL` (default qwen3.5:2b), `LIM_DECISION_MODEL`
-/// (stored as the decision_model setting of the test data). Approvals are denied.
-#[cfg(debug_assertions)]
-pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(6)).await;
-        let prompts = std::env::var("LIM_AGENT_SMOKE_PROMPTS").unwrap_or_default();
-        let model = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".into());
-        let settings = InferenceSettings { agent_mode: true, web_search: true, num_predict: 2048, ..Default::default() };
-        let mut log = format!("model {model}\n");
-        if let Ok(decider) = std::env::var("LIM_DECISION_MODEL") {
-            let _ = runtime.store.set_setting("decision_model", &decider);
-            log.push_str(&format!("decision model {decider}
-"));
-        }
-        let Ok(session) = runtime.store.create_session() else { return };
-        for prompt in prompts.split('|').map(str::trim).filter(|p| !p.is_empty()) {
-            let run = Uuid::new_v4().to_string();
-            let Ok((_, mut assistant)) = runtime.store.begin_with_memory_target(&session.id, &run, &model, prompt, None) else { break };
-            let channel: Channel<Value> = Channel::new(|_| Ok(()));
-            let (mut sequence, mut content, mut thinking, mut metrics) = (0, String::new(), String::new(), None);
-            let deny = async {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    let pending: Vec<String> = runtime.approvals.lock().map(|a| a.keys().cloned().collect()).unwrap_or_default();
-                    for id in pending {
-                        if let Some(sender) = runtime.approvals.lock().ok().and_then(|mut a| a.remove(&id)) {
-                            let _ = sender.send(false);
-                        }
-                    }
-                }
-            };
-            let started = std::time::Instant::now();
-            let result = tokio::select! {
-                result = generate(&runtime, &session.id, &run, &model, prompt, 8192, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics) => result,
-                _ = deny => unreachable!(),
-            };
-            assistant.text = content.clone();
-            let status = if result.is_ok() { "completed" } else { "failed" };
-            let _ = runtime.store.finish(&session.id, &assistant, status, result.as_ref().err().map(String::as_str));
-            log.push_str(&format!("\n===== {prompt} ({} s, {status})\n", started.elapsed().as_secs()));
-            for step in assistant.steps.iter().flatten() {
-                let text = step["output"].as_str().unwrap_or_default();
-                let output = if step["tool"] == "recent_context" { text.lines().filter(|l| l.contains("Hiểu yêu cầu")).collect::<Vec<_>>().join(" ") } else { text.lines().take(2).collect::<Vec<_>>().join(" | ") };
-                log.push_str(&format!("  - [{}] {} -> {}\n", step["status"].as_str().unwrap_or_default(), step["title"].as_str().unwrap_or_default(), output.chars().take(200).collect::<String>()));
-            }
-            log.push_str(&format!("  answer: {}\n", content.replace('\n', " ").chars().take(300).collect::<String>()));
-            let _ = std::fs::write(&output, &log);
-        }
-        log.push_str("\n===== done\n");
-        let _ = std::fs::write(&output, &log);
-    });
-}
 
-/// The app runs a tool itself (shown as a step) when the model could not, e.g. opening the page
-/// an open request asked for.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn app_runs(client: &reqwest::Client, cap: usize, tool: &str, args: Value, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> Value {
-    let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":tool,"title":crate::agent::title(tool, &args),"args":args,"status":"running","output":""});
-    let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None).await {
-        Ok(text) => ("done", text),
-        Err(error) => ("error", format!("Lỗi: {error}")),
-    };
-    step["status"] = json!(status);
-    step["output"] = json!(crate::agent::truncate(&result, 4_000));
-    let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
-    step
-}
 
-fn question_without_attachment(text: &str) -> &str {
+pub(crate) fn question_without_attachment(text: &str) -> &str {
     if text.starts_with("Tệp: ") { return ""; }
     text.split("\n\nTệp: ").next().unwrap_or_default().trim()
 }
 
-pub(crate) fn chat_lookup(question: &str) -> (&'static str, Value) {
-    if let Some(url) = crate::agent::supplied_url(question) {
-        ("fetch_url", json!({"url": url}))
-    } else {
-        ("web_search", json!({"query": crate::agent::plain_query(question)}))
-    }
-}
 
-/// The last `count` user/assistant pairs before the current message, as plain text.
-pub(crate) fn recent_turns(messages: &[Value], count: usize) -> Vec<(String, String)> {
-    let last_user = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(messages.len());
-    let mut pairs = Vec::new();
-    let mut pending: Option<String> = None;
-    for m in &messages[..last_user] {
-        let text = m["content"].as_str().unwrap_or_default();
-        match m["role"].as_str() {
-            Some("user") => pending = Some(text.rsplit("Current user message:\n").next().unwrap_or(text).trim().to_string()),
-            Some("assistant") if !text.trim().is_empty() => {
-                if let Some(user) = pending.take() {
-                    pairs.push((user, text.trim().to_string()));
-                }
-            }
-            _ => {}
-        }
-    }
-    let skip = pairs.len().saturating_sub(count);
-    pairs.into_iter().skip(skip).collect()
-}
 
-/// The decision for this turn (see agent.rs, "Decision"): the decision model, on the CPU so it
-/// stays loaded beside the chat model; if it is not installed or fails, the chat model itself
-/// with the same prompt. None when neither answers.
-pub(crate) async fn decide(runtime: &Runtime, model: &str, thinks: bool, context_size: usize, question: &str, history: &[(String, String)]) -> Option<crate::agent::Intent> {
-    let shown = history.iter().map(|(u, a)| format!("{u}\n{a}")).collect::<Vec<_>>().join("\n");
-    let chosen = runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
-    let decider_thinks = model_show(runtime, &chosen).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
-    let mut candidates = vec![(chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0}))];
-    // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.
-    candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
-    for (decider, decider_thinks, options) in candidates {
-        // A follow-up is first rewritten to stand alone; the decision never sees the earlier turns.
-        let rewritten = if history.is_empty() {
-            None
-        } else {
-            let reply = structured(runtime, &decider, decider_thinks, options.clone(), crate::agent::rewrite_system(), crate::agent::rewrite_schema(), &crate::agent::decision_user(question, history)).await;
-            reply.and_then(|r| r["message"].as_str().and_then(|m| crate::agent::standalone(question, m, &shown)))
-        };
-        let asked = crate::agent::decision_user(rewritten.as_deref().unwrap_or(question), &[]);
-        let reply = structured(runtime, &decider, decider_thinks, options, crate::agent::decision_system(), crate::agent::decision_schema(), &asked).await;
-        if let Some(mut intent) = reply.and_then(|m| crate::agent::parse_decision(&m.to_string())) {
-            intent.refers_to_previous = rewritten.is_some();
-            intent.earlier = shown;
-            return Some(intent);
-        }
-    }
-    None
-}
 
-/// One decision call whose answer must match `schema` (Ollama `format`); the parsed JSON, or None.
-async fn structured(runtime: &Runtime, model: &str, thinks: bool, options: Value, system: &str, schema: Value, user: &str) -> Option<Value> {
-    let mut body = json!({
-        "model": model, "stream": false, "format": schema,
-        "messages": [{"role":"system","content":system},{"role":"user","content":user}],
-        "options": options
-    });
-    if thinks {
-        body["think"] = json!(false);
-    }
-    let reply: Value = runtime.client.post(format!("{OLLAMA}/api/chat")).timeout(Duration::from_secs(90)).json(&body).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-    serde_json::from_str(reply["message"]["content"].as_str()?).ok()
-}
 
-#[test]
-fn chat_lookup_uses_the_user_question_and_detects_direct_links() {
-    let prompt = question_without_attachment("Mở https://example.com\n\nTệp: ghi-chu.txt\nprivate");
-    let (tool, args) = chat_lookup(prompt);
-    assert_eq!(tool, "fetch_url");
-    assert_eq!(args["url"], "https://example.com");
-    assert_eq!(question_without_attachment("Tệp: ghi-chu.txt\nprivate"), "");
-    assert_eq!(chat_lookup("thủ đô nước Úc").0, "web_search");
-}
 
-pub(crate) struct PendingApproval<'a> {
-    pub(crate) runtime: &'a Runtime,
-    pub(crate) id: &'a str,
-}
 
-impl Drop for PendingApproval<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut approvals) = self.runtime.approvals.lock() {
-            approvals.remove(self.id);
-        }
-    }
-}
-
-/// Ok(true): stopped at the output limit (the answer can be continued); Ok(false): finished.
-pub(crate) fn outcome(step: Step, content: &str) -> Result<bool, String> {
-    match step {
-        Step::Length => Ok(true),
-        _ => completed(content).map(|()| false),
-    }
-}
 /// Continues an answer that stopped at the output limit, with a fresh output budget.
 /// The reasoning so far is passed as a note; an answer already started is prefilled so
 /// Ollama writes on from its last word.
@@ -1188,7 +1018,7 @@ async fn continue_generate(
         }
     }
     let _ = emit(channel, run, session, sequence, counts.usage());
-    outcome(step, content)
+    crate::agent::session::outcome(step, content)
 }
 /// Splits raw ChatML output into thinking and answer at `</think>`, even when the tag is
 /// cut across stream chunks.
@@ -1454,7 +1284,7 @@ pub async fn compact_session(state: State<'_, Arc<Runtime>>, session_id: String,
     let context_size = info.as_ref().and_then(context_limit).map_or(context_size, |limit| context_size.min(limit));
     compact(&state, &session_id, &model, context_size, &settings, info.as_ref(), true).await.map(|count| count.unwrap_or(0))
 }
-fn completed(content: &str) -> Result<(), String> {
+pub(crate) fn completed(content: &str) -> Result<(), String> {
     if content.trim().is_empty() {
         Err("Model không trả nội dung văn bản.".into())
     } else {
@@ -1922,193 +1752,6 @@ mod compaction_tests {
         assert!(kept.len() >= 2 && kept[0].role == "user", "newest turns stay verbatim, starting at a question");
         drop(runtime);
         let _ = std::fs::remove_dir_all(dir);
-    }
-}
-#[cfg(test)]
-mod agent_live_tests {
-    use super::*;
-    /// Runs one agent turn; `approve` auto-answers approval requests like the UI buttons would.
-    fn agent_turn(prompt: &str, approve: bool) -> (Result<bool, String>, String, Vec<Value>) {
-        let dir = std::env::temp_dir().join(format!("lim-agent-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let runtime = Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
-        let session = runtime.store.create_session().unwrap().id;
-        let run = Uuid::new_v4().to_string();
-        // LIM_AGENT_MODEL picks another installed model (e.g. llama3.2:1b) for the same checks.
-        let model_name = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".to_string());
-        let model = model_name.as_str();
-        let (_, mut assistant) = runtime.store.begin(&session, &run, model, prompt).unwrap();
-        let channel: Channel<Value> = Channel::new(|_| Ok(()));
-        let settings = InferenceSettings { agent_mode: true, web_search: true, num_predict: 1536, ..Default::default() };
-        let (mut sequence, mut content, mut thinking, mut metrics) = (0, String::new(), String::new(), None);
-        let result = tauri::async_runtime::block_on(async {
-            let answer = async {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    let pending: Vec<String> = runtime.approvals.lock().unwrap().keys().cloned().collect();
-                    for id in pending {
-                        if let Some(sender) = runtime.approvals.lock().unwrap().remove(&id) {
-                            println!("  approval requested -> {}", if approve { "allow" } else { "deny" });
-                            let _ = sender.send(approve);
-                        }
-                    }
-                }
-            };
-            tokio::select! {
-                result = generate(&runtime, &session, &run, model, prompt, 8192, &settings, &mut assistant, &channel, &mut sequence, &mut content, &mut thinking, &mut metrics) => result,
-                _ = answer => unreachable!(),
-            }
-        });
-        let steps = assistant.steps.clone().unwrap_or_default();
-        println!("  thinking {} chars, tail: {:?}", thinking.len(), thinking.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect::<String>());
-        println!("  metrics {:?}", metrics.as_ref().map(|m: &crate::storage::ChatMetrics| (m.output_tokens, m.thinking_tokens, m.answer_tokens)));
-        drop(runtime);
-        let _ = std::fs::remove_dir_all(&dir);
-        (result, content, steps)
-    }
-    #[test]
-    #[ignore = "Requires local Ollama; set LIM_AGENT_MODEL to try another model"]
-    fn agent_opens_song() {
-        let (result, answer, steps) = agent_turn("hãy mở bài gội đầu của thắng ngọt trên youtube", false);
-        show(&steps);
-        println!("result {result:?}
-answer: {answer}");
-    }
-    /// Replays requests from the user's session (2026-11-13) and prints what would be opened.
-    #[test]
-    #[ignore = "Requires local Ollama; set LIM_AGENT_MODEL"]
-    fn replay_session_requests() {
-        for prompt in ["mở bài gội đầu của thắng ngọt", "truy cập trang chủ của bayern muchen", "đổi sang bải 2002 của anna", "mở bài period của iri trên youtube", "truy cập trang chủ MU"] {
-            let (result, answer, steps) = agent_turn(prompt, false);
-            let opens: Vec<String> = steps.iter().filter(|s| s["tool"] == "browser_open").map(|s| s["args"]["url"].as_str().unwrap_or("(index)").to_string()).collect();
-            let search = steps.iter().find(|s| s["tool"] == "web_search").map(|s| s["args"]["query"].clone());
-            println!("{prompt}
-   search {search:?}
-   open {opens:?}
-   answer {:?} {result:?}", answer.chars().take(120).collect::<String>());
-        }
-    }
-    #[test]
-    fn recent_turns_for_the_decision() {
-        let messages = vec![
-            json!({"role":"system","content":"s"}),
-            json!({"role":"user","content":"ai là tổng thống mỹ"}),
-            json!({"role":"assistant","content":"Donald Trump."}),
-            json!({"role":"user","content":"notes\n\nCurrent user message:\nông ấy bao nhiêu tuổi"}),
-        ];
-        assert_eq!(recent_turns(&messages, 2), vec![("ai là tổng thống mỹ".to_string(), "Donald Trump.".to_string())]);
-    }
-
-    /// Live: the decision through the app's own code (`decide`), on requests for many sites and
-    /// on follow-ups. LIM_DECISION_MODEL picks the decision model (default granite4:3b);
-    /// LIM_AGENT_MODEL is the chat model used when the decision model is missing.
-    #[test]
-    #[ignore = "Requires local Ollama with the decision model"]
-    fn decision_live() {
-        let model_name = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".to_string());
-        let dir = std::env::temp_dir().join(format!("lim-decision-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let runtime = Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
-        if let Ok(decider) = std::env::var("LIM_DECISION_MODEL") {
-            runtime.store.set_setting("decision_model", &decider).unwrap();
-        }
-        let thinks = model_name.starts_with("qwen");
-        let cases = [
-            ("vào shopee tìm tai nghe bluetooth", "open_page", "shopee"),
-            ("đọc tin mới nhất trên vnexpress", "open_page", "vnexpress"),
-            ("show me the github page of ollama", "open_page", "github"),
-            ("mở bài Hello của Adele", "open_page", "youtube"),
-            ("thủ đô của Úc là gì", "find_info", ""),
-            ("liệt kê các file trong thư mục Downloads", "use_computer", ""),
-            ("chào bạn", "chat", ""),
-            ("mở bài period của iri trên youtube'", "open_page", "youtube"),
-            ("cho mình xem giá iphone 16 trên thegioididong", "open_page", "thegioididong"),
-            ("xem bản đồ đường đến hồ gươm", "open_page", "google"),
-        ];
-        let mut right = 0;
-        for (question, action, site) in cases {
-            let started = std::time::Instant::now();
-            let intent = tauri::async_runtime::block_on(decide(&runtime, &model_name, thinks, 8192, question, &[])).expect("no decision");
-            let ok = intent.action == action && (site.is_empty() || intent.query(question).to_lowercase().contains(site));
-            right += ok as usize;
-            println!("{question} -> {} {} | query {:?} | {} ms {}", intent.action, intent.kind, intent.query(question), started.elapsed().as_millis(), if ok { "" } else { "<--" });
-        }
-        assert!(right + 1 >= cases.len(), "{right}/{}", cases.len());
-
-        // Follow-ups: the right name must reach the search; new requests must not carry old names.
-        let turns = |user: &str, answer: &str| vec![(user.to_string(), answer.to_string())];
-        let follow = [
-            (turns("ai là tổng thống mỹ", "Tổng thống Mỹ hiện tại là Donald Trump."), "vợ của ông ấy đã mất vào năm nào và ở đâu", Some("trump"), None),
-            (turns("ai là tổng thống mỹ hiện tại", "Tổng thống Mỹ hiện tại là Donald Trump."), "bao nhiêu tuổi rồi", Some("trump"), None),
-            (turns("mở bài hello của adele", "Đã mở Adele - Hello."), "mở bài khác của cô ấy", Some("adele"), None),
-            (turns("tìm giá iphone 16", "iPhone 16 giá khoảng 22 triệu."), "còn bản pro max", Some("iphone"), None),
-            (turns("mở bài let me love you", "Đã tìm thấy DJ Snake - Let Me Love You trên YouTube."), "mở đi", Some("let me love you"), None),
-            (turns("mở bài call me maybe", "Đã mở Carly Rae Jepsen - Call Me Maybe."), "thôi đổi sang bài 2002 đi", Some("2002"), Some("call me")),
-            (turns("hãy giúp tôi mở bài gội đầu của thắng", "Đã mở THẮNG - GỘI ĐẦU ft. Hà Lê trên YouTube."), "vào đọc báo mới hôm nay trên vnexpress", Some("vnexpress"), Some("gội")),
-            (turns("thủ đô của Úc là gì", "Canberra."), "giá vàng hôm nay bao nhiêu", Some("vàng"), Some("canberra")),
-            (vec![("mở bài hello của adele".to_string(), "Đã mở Adele - Hello (Official Music Video).".to_string()), ("mở bài khác của cô ấy".to_string(), "Đã mở Adele Music Playlist.".to_string())], "thôi đổi sang bài 2002 đi", Some("2002"), Some("adele")),
-        ];
-        let mut follow_right = 0;
-        for (history, question, must, must_not) in &follow {
-            let intent = tauri::async_runtime::block_on(decide(&runtime, &model_name, thinks, 8192, question, history)).expect("no decision");
-            let text = format!("{} {}", intent.subject, intent.query(question)).to_lowercase();
-            let ok = must.is_none_or(|m| text.contains(m)) && must_not.is_none_or(|m| !text.contains(m));
-            follow_right += ok as usize;
-            println!("{question} -> {} refers {} | subject {:?} | query {:?} {}", intent.action, intent.refers_to_previous, intent.subject, intent.query(question), if ok { "" } else { "<--" });
-        }
-        assert!(follow_right + 1 >= follow.len(), "{follow_right}/{}", follow.len());
-
-        // Questions after earlier turns stay questions: answered from search, not by opening pages.
-        let opened = turns("mở bài hello của adele", "Đã mở Adele - Hello (Official Music Video).");
-        let president = turns("ai là tổng thống mỹ", "Tổng thống Mỹ hiện tại là Donald Trump.");
-        let asks = [
-            (&president, "vợ của ông ấy đã mất vào năm nào và ở đâu", "find_info"),
-            (&opened, "giá vàng hôm nay bao nhiêu", "find_info"),
-            (&opened, "thủ đô của Úc là gì", "find_info"),
-            (&president, "mở trang wikipedia của ông ấy", "open_page"),
-        ];
-        let mut ask_right = 0;
-        for (history, question, action) in asks {
-            let intent = tauri::async_runtime::block_on(decide(&runtime, &model_name, thinks, 8192, question, history)).expect("no decision");
-            let ok = intent.action == action;
-            ask_right += ok as usize;
-            println!("{question} -> {} | query {:?} {}", intent.action, intent.query(question), if ok { "" } else { "<--" });
-        }
-        assert_eq!(ask_right, asks.len());
-    }
-
-    fn show(steps: &[Value]) {
-        for step in steps {
-            println!("  - [{}] {} -> {}", step["status"].as_str().unwrap_or(""), step["title"].as_str().unwrap_or(""), step["output"].as_str().unwrap_or("").chars().take(120).collect::<String>().replace('\n', " | "));
-        }
-    }
-    /// `cargo test --lib agent_web -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn agent_web() {
-        let (result, answer, steps) = agent_turn("Hãy tìm trên web: thủ đô của nước Úc là thành phố nào? Trả lời một câu và ghi nguồn.", false);
-        show(&steps);
-        println!("result {result:?}\nanswer: {answer}");
-        assert!(steps.iter().any(|s| s["tool"] == "web_search" && s["status"] == "done"));
-        assert!(result.is_ok() && !answer.trim().is_empty());
-    }
-    /// `cargo test --lib agent_current_facts -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn agent_current_facts() {
-        let (result, answer, steps) = agent_turn("check giúp tôi ai là tổng thống mỹ hiện tại", false);
-        show(&steps);
-        println!("result {result:?}
-answer: {answer}");
-        assert_eq!(steps.first().map(|s| s["tool"].clone()), Some(json!("current_time")), "agent turns start by checking the clock");
-        assert!(steps.iter().any(|s| s["tool"] == "web_search"), "a 'current' question must be searched");
-        assert!(result.is_ok());
-    }
-    /// `cargo test --lib agent_terminal -- --ignored --nocapture`
-    #[test]
-    fn agent_has_no_unrestricted_terminal() {
-        let tools = crate::agent::turn_tools(true, true, true);
-        assert!(!crate::agent::tool_enabled(&tools, "run_command"));
     }
 }
 #[cfg(test)]

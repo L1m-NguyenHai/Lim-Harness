@@ -64,7 +64,7 @@ impl Turn<'_> {
 
     /// The app runs a tool itself, shown as a step.
     pub async fn app_runs(&mut self, cap: usize, tool: &str, args: Value) -> Value {
-        crate::runtime::app_runs(&self.client, cap, tool, args, self.channel, self.run, self.session, &mut *self.sequence).await
+        crate::agent::session::app_runs(&self.client, cap, tool, args, self.channel, self.run, self.session, &mut *self.sequence).await
     }
 
     /// Adds a done tool output to what counts as seen.

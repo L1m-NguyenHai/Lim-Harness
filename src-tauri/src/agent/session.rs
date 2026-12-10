@@ -7,7 +7,8 @@
 use crate::agent::agents::AgentInfo;
 use crate::agent::guards::{self, Check, Flow, Reply, Turn};
 use crate::agent::permission::{self, Effect};
-use crate::runtime::{app_runs, chat_lookup, decide, emit, input_budget, outcome, recent_turns, stream_chat, Counts, PendingApproval, Runtime, Step};
+use crate::agent::decide;
+use crate::runtime::{completed, emit, input_budget, stream_chat, Counts, Runtime, Step};
 use crate::storage::{ChatMetrics, InferenceSettings, Message};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -17,6 +18,72 @@ use uuid::Uuid;
 /// A new agent turn is prepared; a continued answer (steps already there) and chat are not.
 pub(crate) fn needs_setup(steps: &[Value], agent: &AgentInfo) -> bool {
     agent.guards && steps.is_empty()
+}
+
+/// The app runs a tool itself (shown as a step) when the model could not, e.g. opening the page
+/// an open request asked for.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn app_runs(client: &reqwest::Client, cap: usize, tool: &str, args: Value, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> Value {
+    let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":tool,"title":crate::agent::title(tool, &args),"args":args,"status":"running","output":""});
+    let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+    let (status, result) = match crate::agent::run(client, tool, &step["args"], cap, None).await {
+        Ok(text) => ("done", text),
+        Err(error) => ("error", format!("Lỗi: {error}")),
+    };
+    step["status"] = json!(status);
+    step["output"] = json!(crate::agent::truncate(&result, 4_000));
+    let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+    step
+}
+
+pub(crate) fn chat_lookup(question: &str) -> (&'static str, Value) {
+    if let Some(url) = crate::agent::supplied_url(question) {
+        ("fetch_url", json!({"url": url}))
+    } else {
+        ("web_search", json!({"query": crate::agent::plain_query(question)}))
+    }
+}
+
+/// The last `count` user/assistant pairs before the current message, as plain text.
+pub(crate) fn recent_turns(messages: &[Value], count: usize) -> Vec<(String, String)> {
+    let last_user = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(messages.len());
+    let mut pairs = Vec::new();
+    let mut pending: Option<String> = None;
+    for m in &messages[..last_user] {
+        let text = m["content"].as_str().unwrap_or_default();
+        match m["role"].as_str() {
+            Some("user") => pending = Some(text.rsplit("Current user message:\n").next().unwrap_or(text).trim().to_string()),
+            Some("assistant") if !text.trim().is_empty() => {
+                if let Some(user) = pending.take() {
+                    pairs.push((user, text.trim().to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let skip = pairs.len().saturating_sub(count);
+    pairs.into_iter().skip(skip).collect()
+}
+
+pub(crate) struct PendingApproval<'a> {
+    pub(crate) runtime: &'a Runtime,
+    pub(crate) id: &'a str,
+}
+
+impl Drop for PendingApproval<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut approvals) = self.runtime.approvals.lock() {
+            approvals.remove(self.id);
+        }
+    }
+}
+
+/// Ok(true): stopped at the output limit (the answer can be continued); Ok(false): finished.
+pub(crate) fn outcome(step: Step, content: &str) -> Result<bool, String> {
+    match step {
+        Step::Length => Ok(true),
+        _ => completed(content).map(|()| false),
+    }
 }
 
 /// Ends the turn with `text`; `reset` first clears what the model wrote.
@@ -35,6 +102,9 @@ fn finish(turn: &mut Turn<'_>, assistant: &mut Message, counts: &Counts, metrics
     Ok(false)
 }
 
+/// Agent mode: Ollama tool calling in a loop. Each round streams the model; tool calls are
+/// executed (risky ones after the user's approval) and their results appended as `tool`
+/// messages, until the model answers without tools or MAX_STEPS is reached.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_turn(
     runtime: &Runtime,
@@ -395,6 +465,16 @@ mod tests {
     use super::*;
     use crate::agent::agents::select;
     use serde_json::json;
+
+    #[test]
+    fn chat_lookup_uses_the_user_question_and_detects_direct_links() {
+        let prompt = crate::runtime::question_without_attachment("Mở https://example.com\n\nTệp: ghi-chu.txt\nprivate");
+        let (tool, args) = chat_lookup(prompt);
+        assert_eq!(tool, "fetch_url");
+        assert_eq!(args["url"], "https://example.com");
+        assert_eq!(crate::runtime::question_without_attachment("Tệp: ghi-chu.txt\nprivate"), "");
+        assert_eq!(chat_lookup("thủ đô nước Úc").0, "web_search");
+    }
 
     #[test]
     fn session_skips_setup_when_steps_exist() {

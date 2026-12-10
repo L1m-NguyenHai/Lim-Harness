@@ -286,3 +286,46 @@ pub(crate) fn mostly_from(query: &str, question: &str, site: &str) -> bool {
     let (found, total) = overlap(query, question, &[site, "official", "website"]);
     total > 0 && found * 5 >= total * 3
 }
+
+/// The decision for this turn (see "Decision" above): the decision model, on the CPU so it
+/// stays loaded beside the chat model; if it is not installed or fails, the chat model itself
+/// with the same prompt. None when neither answers.
+pub(crate) async fn decide(runtime: &crate::runtime::Runtime, model: &str, thinks: bool, context_size: usize, question: &str, history: &[(String, String)]) -> Option<Intent> {
+    let shown = history.iter().map(|(u, a)| format!("{u}\n{a}")).collect::<Vec<_>>().join("\n");
+    let chosen = runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
+    let decider_thinks = crate::runtime::model_show(runtime, &chosen).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
+    let mut candidates = vec![(chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0}))];
+    // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.
+    candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
+    for (decider, decider_thinks, options) in candidates {
+        // A follow-up is first rewritten to stand alone; the decision never sees the earlier turns.
+        let rewritten = if history.is_empty() {
+            None
+        } else {
+            let reply = structured(runtime, &decider, decider_thinks, options.clone(), crate::agent::rewrite_system(), crate::agent::rewrite_schema(), &crate::agent::decision_user(question, history)).await;
+            reply.and_then(|r| r["message"].as_str().and_then(|m| crate::agent::standalone(question, m, &shown)))
+        };
+        let asked = crate::agent::decision_user(rewritten.as_deref().unwrap_or(question), &[]);
+        let reply = structured(runtime, &decider, decider_thinks, options, crate::agent::decision_system(), crate::agent::decision_schema(), &asked).await;
+        if let Some(mut intent) = reply.and_then(|m| crate::agent::parse_decision(&m.to_string())) {
+            intent.refers_to_previous = rewritten.is_some();
+            intent.earlier = shown;
+            return Some(intent);
+        }
+    }
+    None
+}
+
+/// One decision call whose answer must match `schema` (Ollama `format`); the parsed JSON, or None.
+async fn structured(runtime: &crate::runtime::Runtime, model: &str, thinks: bool, options: Value, system: &str, schema: Value, user: &str) -> Option<Value> {
+    let mut body = json!({
+        "model": model, "stream": false, "format": schema,
+        "messages": [{"role":"system","content":system},{"role":"user","content":user}],
+        "options": options
+    });
+    if thinks {
+        body["think"] = json!(false);
+    }
+    let reply: Value = runtime.client.post(format!("{}/api/chat", harness_core::ollama::BASE)).timeout(Duration::from_secs(90)).json(&body).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+    serde_json::from_str(reply["message"]["content"].as_str()?).ok()
+}
