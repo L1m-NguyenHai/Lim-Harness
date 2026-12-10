@@ -17,7 +17,7 @@
         for mode in [false, true] {
             for web in [false, true] {
                 for workspace in [false, true] {
-                    let tools = turn_tools(mode, web, workspace);
+                    let tools = turn_tools(if mode { "agent" } else { "chat" }, web, workspace);
                     assert_eq!(tool_enabled(&tools, "web_search"), web);
                     assert_eq!(tool_enabled(&tools, "fetch_url"), web);
                     assert_eq!(tool_enabled(&tools, "browser_search"), mode && web);

@@ -26,7 +26,7 @@ impl Tool for Web {
     fn resource(&self, args: &Value) -> String {
         if self.0 == "fetch_url" { arg(args, "url").to_string() } else { "*".into() }
     }
-    fn offered(&self, _agent: bool, web: bool, _workspace: bool) -> bool {
+    fn offered(&self, _agent: &str, web: bool, _workspace: bool) -> bool {
         web
     }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {

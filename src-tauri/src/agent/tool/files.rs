@@ -25,8 +25,8 @@ impl Tool for Files {
         if matches!(self.0, "write_file" | "delete_file") { "edit" } else { "read" }
     }
     fn resource(&self, args: &Value) -> String { arg(args, "path").to_string() }
-    fn offered(&self, agent: bool, _web: bool, workspace: bool) -> bool {
-        agent && workspace
+    fn offered(&self, agent: &str, _web: bool, workspace: bool) -> bool {
+        agent != "chat" && workspace
     }
     fn in_workspace(&self) -> bool {
         true

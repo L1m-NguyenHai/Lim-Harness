@@ -368,7 +368,7 @@ pub(crate) async fn generate(
     }
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
-    let agent = crate::agent::agents::select(settings.agent_mode);
+    let agent = crate::agent::agents::select(settings);
     let tool_instructions = if let Some(instructions) = agent.instructions(settings.web_search, &settings.agent_workspace) {
         instructions
     } else if settings.web_search {

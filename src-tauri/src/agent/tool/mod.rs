@@ -31,8 +31,9 @@ pub trait Tool: Send + Sync {
     fn permission(&self, args: &Value) -> &'static str;
     /// What the action applies to (a path or URL), "*" when nothing in particular.
     fn resource(&self, args: &Value) -> String;
-    /// Whether the tool is offered in a turn: agent mode (else chat), web lookup on, a workspace set.
-    fn offered(&self, agent: bool, web: bool, workspace: bool) -> bool;
+    /// Whether the tool is offered in a turn: the agent ("chat" | "agent" | "code"), web lookup
+    /// on, a workspace set.
+    fn offered(&self, agent: &str, web: bool, workspace: bool) -> bool;
     /// Its `path` argument is resolved inside the workspace before it runs (and before approval).
     fn in_workspace(&self) -> bool {
         false
@@ -74,7 +75,7 @@ impl Registry {
     }
 
     /// The schemas of the tools offered for these settings, in registry order.
-    pub fn offered(&self, agent: bool, web: bool, workspace: bool) -> Value {
+    pub fn offered(&self, agent: &str, web: bool, workspace: bool) -> Value {
         Value::Array(self.tools.iter().filter(|t| t.offered(agent, web, workspace)).map(|t| t.spec()).collect())
     }
 
@@ -105,17 +106,17 @@ mod tests {
     #[test]
     fn turn_tools_matches_old_filter() {
         let names = |a, w, ws| crate::agent::turn_tools(a, w, ws).as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(names(false, false, false), ["current_time"]);
-        assert_eq!(names(false, true, false), ["current_time", "web_search", "fetch_url"]);
-        assert_eq!(names(true, false, false), ["current_time", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs"]);
-        assert_eq!(names(true, true, true).len(), 15);
+        assert_eq!(names("chat", false, false), ["current_time"]);
+        assert_eq!(names("chat", true, false), ["current_time", "web_search", "fetch_url"]);
+        assert_eq!(names("agent", false, false), ["current_time", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs"]);
+        assert_eq!(names("agent", true, true).len(), 15);
     }
 
     /// A registered tool is offered where it says it belongs, with no name list elsewhere.
     #[test]
     fn each_tool_declares_where_it_is_offered() {
-        for flags in 0..8 {
-            let (agent, web, workspace) = (flags & 4 != 0, flags & 2 != 0, flags & 1 != 0);
+        for (agent, flags) in ["chat", "agent", "code"].into_iter().flat_map(|a| (0..4).map(move |f| (a, f))) {
+            let (web, workspace) = (flags & 2 != 0, flags & 1 != 0);
             let expected: Vec<&str> = Registry::builtin().tools.iter().filter(|t| t.offered(agent, web, workspace)).map(|t| t.name()).collect();
             let offered = crate::agent::turn_tools(agent, web, workspace);
             let names: Vec<&str> = offered.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();

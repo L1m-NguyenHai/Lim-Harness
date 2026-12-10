@@ -463,7 +463,7 @@ pub(crate) async fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agents::select;
+    use crate::agent::agents::by_id;
     use serde_json::json;
 
     #[test]
@@ -478,14 +478,14 @@ mod tests {
 
     #[test]
     fn session_skips_setup_when_steps_exist() {
-        assert!(needs_setup(&[], &select(true)));
-        assert!(!needs_setup(&[json!({"tool": "current_time"})], &select(true)));
-        assert!(!needs_setup(&[], &select(false)));
+        assert!(needs_setup(&[], &by_id("agent")));
+        assert!(!needs_setup(&[json!({"tool": "current_time"})], &by_id("agent")));
+        assert!(!needs_setup(&[], &by_id("chat")));
     }
 
     #[test]
     fn guards_follow_agent() {
-        assert_eq!(crate::agent::guards::all(&select(false)).len(), 2, "chat keeps the universal checks");
-        assert_eq!(crate::agent::guards::all(&select(true)).len(), 6);
+        assert_eq!(crate::agent::guards::all(&by_id("chat")).len(), 2, "chat keeps the universal checks");
+        assert_eq!(crate::agent::guards::all(&by_id("agent")).len(), 6);
     }
 }
