@@ -6,6 +6,7 @@ mod chatgpt;
 mod connector_oauth;
 mod connectors;
 mod cookbook;
+mod embed;
 mod memory;
 mod memory_runtime;
 mod ner;

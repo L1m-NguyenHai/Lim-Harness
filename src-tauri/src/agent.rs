@@ -321,7 +321,10 @@ impl Intent {
         // Only a host label counts ("shopee", "fcbayern"): granite also wrote club or brand names
         // ("bayern munich"), which no host contains, so the opened page never counted as done.
         let host_like = named.chars().all(|c| c.is_alphanumeric() || c == '-');
-        if host_like && !matches!(named.as_str(), "" | "none" | "null") && self.source(question).to_lowercase().contains(&named) {
+        // A home page is looked for by the name, which need not be in its address: "trang chủ MU"
+        // is manutd.com, and with "mu" as the site the app went on to open MU Online.
+        let only_a_name = self.kind == "homepage" && !site.contains('.');
+        if host_like && !only_a_name && !matches!(named.as_str(), "" | "none" | "null") && self.source(question).to_lowercase().contains(&named) {
             return named;
         }
         match self.kind.as_str() {
@@ -652,6 +655,15 @@ pub fn opened_page(steps: &[Value], site_label: &str) -> Option<(String, String)
 
 /// opened_page, not counting a page that was already open before this turn: "mở bài khác của
 /// cô ấy" reopened the Hello video that was playing, and that counted as done.
+/// Fallback for embed::answers_from_page when the embedding model is not installed: only the
+/// plainest words for "read it back to me".
+pub fn asks_for_info(question: &str) -> bool {
+    let q = question.to_lowercase();
+    ["thống kê", "tóm tắt", "liệt kê", "summarize"].iter().any(|w| q.contains(w))
+}
+
+pub const ANSWER_FROM_PAGE: &str = "(Nhắc từ Lim Harness) Trang đã mở. Trả lời người dùng ngay bằng nội dung trang ở trên (số liệu, thống kê, tóm tắt theo yêu cầu) và ghi nguồn là trang đó. Không mở hay tìm trang khác.";
+
 pub fn opened_new_page(steps: &[Value], site_label: &str, open_before: &[String]) -> Option<(String, String)> {
     let fresh: Vec<Value> = steps.iter().filter(|s| !open_before.contains(&page_fields(s).1)).cloned().collect();
     opened_page(&fresh, site_label)
@@ -876,8 +888,19 @@ async fn web_search(client: &reqwest::Client, query: &str) -> Result<String, Str
     if query.is_empty() {
         return Err("Thiếu từ khóa tìm kiếm".into());
     }
-    let mut hits = relevant(query, searxng(client, query).await.unwrap_or_default());
+    // Videos and music ("… youtube"): SearXNG's YouTube engine returns the videos themselves with
+    // their titles; the general search found channels and playlists ("gội đầu thắng ngọt" opened
+    // the singer's channel). Falls back to the general search when it has nothing.
+    let mut hits = Vec::new();
     let mut engine = "SearXNG";
+    if let Some(videos) = youtube_query(query) {
+        hits = relevant(&videos, searxng(client, &videos, Some("youtube")).await.unwrap_or_default());
+        engine = "SearXNG YouTube";
+    }
+    if hits.is_empty() {
+        hits = relevant(query, searxng(client, query, None).await.unwrap_or_default());
+        engine = "SearXNG";
+    }
     if hits.is_empty() {
         hits = relevant(query, duckduckgo(client, query).await.unwrap_or_default());
         engine = "DuckDuckGo";
@@ -890,6 +913,8 @@ async fn web_search(client: &reqwest::Client, query: &str) -> Result<String, Str
         // An error (not "done"), so the UI shows the search failed and flags the answer.
         return Err(format!("Không tra cứu được kết quả nào cho \"{query}\" (máy tìm kiếm không trả kết quả hoặc đang chặn truy vấn tự động). Hãy mở đầu câu trả lời bằng: \"Mình chưa tra cứu được nguồn web lúc này.\" Sau đó chỉ nêu điều bạn chắc chắn và nói rõ có thể đã cũ. Không được tự tạo URL, nguồn, ngày tháng hay sự kiện."));
     }
+    // Best match first (meaning + words, see embed.rs): the app and weak models open the top link.
+    let hits = crate::embed::rerank(client, &youtube_query(query).unwrap_or_else(|| query.to_string()), hits, |(title, _, snippet)| format!("{title} — {snippet}")).await;
     let lines: Vec<String> = hits.iter().take(6).enumerate().map(|(i, (title, url, snippet))| format!("{}. {title}\n   {url}\n   {snippet}", i + 1)).collect();
     Ok(format!("Kết quả tìm kiếm ({engine}) cho \"{query}\":\n{}", lines.join("\n")))
 }
@@ -898,11 +923,22 @@ fn searxng_url() -> String {
     std::env::var("LIM_SEARXNG_URL").ok().filter(|u| u.starts_with("http")).unwrap_or_else(|| "http://127.0.0.1:8888".into()).trim_end_matches('/').to_string()
 }
 
-/// SearXNG's JSON API (results from Google, Brave… aggregated locally, no API key).
-async fn searxng(client: &reqwest::Client, query: &str) -> Result<Vec<Hit>, String> {
+/// A search for videos on YouTube: the query without the word "youtube", else None.
+fn youtube_query(query: &str) -> Option<String> {
+    let kept: Vec<&str> = query.split_whitespace().filter(|w| !w.eq_ignore_ascii_case("youtube") && !w.eq_ignore_ascii_case("youtube.com")).collect();
+    (kept.len() < query.split_whitespace().count() && !kept.is_empty()).then(|| kept.join(" "))
+}
+
+/// SearXNG's JSON API (results from Google, Brave… aggregated locally, no API key); `engines`
+/// limits it to some engines ("youtube").
+async fn searxng(client: &reqwest::Client, query: &str, engines: Option<&str>) -> Result<Vec<Hit>, String> {
     let base = searxng_url();
     ensure_local_searxng(client, &base).await;
-    let url = reqwest::Url::parse_with_params(&format!("{base}/search"), &[("q", query), ("format", "json"), ("language", "vi")]).map_err(|e| e.to_string())?;
+    let mut params = vec![("q", query), ("format", "json"), ("language", "vi")];
+    if let Some(engines) = engines {
+        params.push(("engines", engines));
+    }
+    let url = reqwest::Url::parse_with_params(&format!("{base}/search"), &params).map_err(|e| e.to_string())?;
     // SearXNG's bot detection expects a client address header even on a private instance.
     let body: Value = client.get(url).header("X-Real-IP", "127.0.0.1").timeout(Duration::from_secs(25)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
     Ok(body["results"]
@@ -912,6 +948,10 @@ async fn searxng(client: &reqwest::Client, query: &str) -> Result<Vec<Hit>, Stri
                 .iter()
                 .filter_map(|r| {
                     let url = r["url"].as_str()?.to_string();
+                    // Brave gives some results as host-less "/go/v1/…" links: nothing to open.
+                    if host_of(&url).is_none_or(|h| h.is_empty()) {
+                        return None;
+                    }
                     let mut snippet = r["content"].as_str().unwrap_or_default().trim().to_string();
                     // Publication dates help the model judge what is current.
                     if let Some(date) = r["publishedDate"].as_str().filter(|d| !d.is_empty()) {
@@ -1118,6 +1158,14 @@ mod tests {
 
     fn message(steps: Value) -> crate::storage::Message {
         serde_json::from_value(json!({"id": "a", "role": "assistant", "text": "", "steps": steps})).unwrap()
+    }
+
+    #[test]
+    fn open_and_summarize_requests_want_an_answer() {
+        assert!(asks_for_info("mở trang thời tiết đà nẵng và thống kê cho tôi"));
+        assert!(asks_for_info("mở vnexpress rồi tóm tắt tin chính"));
+        assert!(!asks_for_info("mở bài gội đầu của thắng ngọt"));
+        assert!(!asks_for_info("truy cập trang chủ MU"));
     }
 
     #[test]

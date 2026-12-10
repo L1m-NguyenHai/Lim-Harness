@@ -265,7 +265,10 @@ pub async fn install_ollama() -> Result<(), String> {
 pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value, String> {
     let decision = state.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
     let models = list_models(state).await;
-    let installed = models.as_ref().ok().map(|names| names.iter().any(|n| n == &decision || n.strip_suffix(":latest") == Some(decision.as_str())));
+    let has = |model: &str| models.as_ref().ok().map(|names| names.iter().any(|n| n == model || n.strip_suffix(":latest") == Some(model)));
+    let installed = has(&decision);
+    let embed = crate::embed::model();
+    let embed_installed = has(&embed);
     #[cfg(windows)]
     let ollama_installer = ollama_installer().is_some();
     #[cfg(not(windows))]
@@ -274,6 +277,8 @@ pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value,
         "ollamaInstaller": ollama_installer,
         "decisionModel": decision,
         "decisionInstalled": installed,
+        "embedModel": embed,
+        "embedInstalled": embed_installed,
         "ollama": models.is_ok(),
         "searxng": crate::searxng::status(),
     }))
@@ -1034,6 +1039,18 @@ async fn agent_loop(
         None
     }
     .unwrap_or_else(crate::agent::Intent::none);
+    // The decision model also marks plain pages as home pages ("mở trang thời tiết Đà Nẵng"), and
+    // "official website" in the query then found a stale weather page. Checked by meaning.
+    let mut intent = intent;
+    if intent.opens() && intent.kind == "homepage" && crate::embed::wants_homepage(&client, &question).await == Some(false) {
+        intent.kind = "other".into();
+    }
+    // Something to play is looked up on YouTube; the decision model missed songs asked for without
+    // "bài" or with a filler word ("mở gội đầu của thằng ngọt đê" opened a Q&A page).
+    if intent.opens() && !matches!(intent.kind.as_str(), "video_or_music" | "homepage") && intent.site.trim().is_empty()
+        && crate::embed::wants_media(&client, &question).await == Some(true) {
+        intent.kind = "video_or_music".into();
+    }
     // A new request is handled on its own, so the last song/page does not leak into it.
     if settings.agent_mode && steps.is_empty() {
         messages = crate::agent::focus_messages(messages, intent.refers_to_previous);
@@ -1115,10 +1132,17 @@ async fn agent_loop(
             steps.push(step);
         }
     }
+    // "mở trang … và thống kê", "có những gì trong này": the page is opened to answer from it.
+    // Decided by meaning (embed.rs); the short word list only without the embedding model.
+    let wants_info = if settings.agent_mode && intent.opens() {
+        crate::embed::answers_from_page(&client, &question).await.unwrap_or_else(|| crate::agent::asks_for_info(&question))
+    } else {
+        false
+    };
     for round in 0..=crate::agent::MAX_STEPS {
         // Finish before calling the model when the page asked for is already open (the URL the
         // user gave, above), or when it turned out to be a bot check.
-        if round == 0 && settings.agent_mode && intent.opens() {
+        if round == 0 && settings.agent_mode && intent.opens() && !wants_info {
             let finished = crate::agent::opened_new_page(&steps, &site, &open_before)
                 .map(|(title, url)| format!("Đã mở **{}** trong trình duyệt bên cạnh: {url}", if title.is_empty() { &url } else { &title }))
                 .or_else(|| crate::agent::blocked_open(&steps).map(|(_, url)| crate::agent::blocked_answer(&url)));
@@ -1197,15 +1221,27 @@ async fn agent_loop(
                 if let Some(url) = user_url.clone().or_else(|| crate::agent::first_result_url(&steps, &site)) {
                     let step_entry = app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await;
                     let done = step_entry["status"] == "done";
+                    let output = step_entry["output"].clone();
                     steps.push(step_entry);
                     if done {
-                        if let Some(output) = steps.last().and_then(|step| step["output"].as_str()) {
+                        if let Some(output) = output.as_str() {
                             seen.push('\n');
                             seen.push_str(output);
                         }
                         // What the model wrote did not open the page; say what was opened instead.
                         content.clear();
                         let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":""}));
+                        // "mở trang thời tiết … và thống kê": the first page was a bot check, the
+                        // app reopened it and the turn ended with "Đã mở" and no figures. The model
+                        // answers from the page instead.
+                        if wants_info && round < crate::agent::MAX_STEPS {
+                            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"browser_open","arguments":{"url": url}}}]}));
+                            messages.push(json!({"role":"tool","tool_name":"browser_open","content":output}));
+                            messages.push(json!({"role":"user","content":crate::agent::ANSWER_FROM_PAGE}));
+                            force_answer = true;
+                            assistant.steps = Some(steps.clone());
+                            continue;
+                        }
                     }
                 }
             }
@@ -1341,7 +1377,18 @@ async fn agent_loop(
         // An open request is done once the page is open: qwen3.5:2b kept opening more tabs and wrote
         // an essay after the song was playing. One that keeps inventing URLs (5 refused in a row
         // for vnexpress) gets the best real link opened by the app, for any model.
-        if !force_answer && settings.agent_mode && intent.opens() {
+        // "mở trang thời tiết Đà Nẵng và thống kê cho tôi": the page is opened to answer from it.
+        // Finishing with "Đã mở" dropped the statistics, and before that qwen3.5:4b went on to a
+        // Hà Nội YouTube channel (10/12). Once a page is open, the model answers from it.
+        if !force_answer && settings.agent_mode && intent.opens() && wants_info {
+            // "có những gì trong này": reading the page already open is enough too; the model
+            // read it, then reopened it and the turn ended with "Đã mở" (10/12).
+            let read = steps.iter().any(|s| s["tool"] == "browser_read" && s["status"] == "done");
+            if read || crate::agent::opened_new_page(&steps, "", &open_before).is_some() {
+                force_answer = true;
+                messages.push(json!({"role":"user","content":crate::agent::ANSWER_FROM_PAGE}));
+            }
+        } else if !force_answer && settings.agent_mode && intent.opens() {
             if crate::agent::opened_new_page(&steps, &site, &open_before).is_none() && refused >= 2 {
                 if let Some(url) = crate::agent::first_result_url(&steps, &site) {
                     steps.push(app_runs(&client, cap, "browser_open", json!({"url": url}), channel, run, session, sequence).await);
