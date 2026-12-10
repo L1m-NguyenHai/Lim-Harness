@@ -9,14 +9,26 @@ use uuid::Uuid;
 /// Debug smoke test of whole agent turns in the running app (real browser, real model):
 /// `LIM_AGENT_SMOKE=<output file>`, `LIM_AGENT_SMOKE_PROMPTS="first|second|…"` (one session, so later
 /// prompts see the earlier turns), `LIM_AGENT_MODEL` (default qwen3.5:2b), `LIM_DECISION_MODEL`
-/// (stored as the decision_model setting of the test data). Approvals are denied.
+/// (stored as the decision_model setting of the test data), LIM_AGENT_SMOKE_AGENT=code and
+/// LIM_AGENT_SMOKE_WORKSPACE (Code turns), LIM_AGENT_SMOKE_APPROVE=1 (allow instead of deny).
 #[cfg(debug_assertions)]
 pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(6)).await;
         let prompts = std::env::var("LIM_AGENT_SMOKE_PROMPTS").unwrap_or_default();
         let model = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".into());
-        let settings = InferenceSettings { agent_mode: true, web_search: true, num_predict: 2048, ..Default::default() };
+        // LIM_AGENT_SMOKE_AGENT=code with LIM_AGENT_SMOKE_WORKSPACE=<folder>: Code turns in that folder.
+        let code = std::env::var("LIM_AGENT_SMOKE_AGENT").is_ok_and(|a| a == "code");
+        let settings = InferenceSettings {
+            agent_mode: !code,
+            code_mode: code,
+            web_search: !code,
+            agent_workspace: std::env::var("LIM_AGENT_SMOKE_WORKSPACE").unwrap_or_default(),
+            num_predict: 2048,
+            ..Default::default()
+        };
+        // LIM_AGENT_SMOKE_APPROVE=1 allows every step that asks; otherwise they are denied.
+        let approve = std::env::var("LIM_AGENT_SMOKE_APPROVE").is_ok_and(|a| a == "1");
         let mut log = format!("model {model}\n");
         if let Ok(decider) = std::env::var("LIM_DECISION_MODEL") {
             let _ = runtime.store.set_setting("decision_model", &decider);
@@ -35,7 +47,7 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
                     let pending: Vec<String> = runtime.approvals.lock().map(|a| a.keys().cloned().collect()).unwrap_or_default();
                     for id in pending {
                         if let Some(sender) = runtime.approvals.lock().ok().and_then(|mut a| a.remove(&id)) {
-                            let _ = sender.send(false);
+                            let _ = sender.send(approve);
                         }
                     }
                 }
