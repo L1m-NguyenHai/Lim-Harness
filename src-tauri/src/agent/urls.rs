@@ -107,6 +107,18 @@ pub fn supplied_url(text: &str) -> Option<String> {
     url_pattern().find(text).map(|m| m.as_str().trim_end_matches(['.', ',', ';', '!', '?']).to_string())
 }
 
+/// A page of a site open in the in-app browser, so about "the page" the user means ("có thông
+/// tin gì trong trang này" with fcbayern.com/en open read https://fcbayern.com/ and was refused):
+/// that site's home page or search page, or a path that appeared in the results. Invented deep
+/// paths and other sites still fail.
+pub fn related_to_open_page(url: &str, open: &[String], seen: &str) -> bool {
+    let Some(host) = host_of(url) else { return false };
+    open.iter().any(|page| host_of(page).as_deref() == Some(host.as_str()))
+        && grounded_url(url, &format!("{seen}
+{}", open.join("
+")))
+}
+
 pub fn exact_url_seen(raw: &str, seen: &str) -> bool {
     let Ok(wanted) = reqwest::Url::parse(raw) else { return false };
     url_pattern().find_iter(seen).any(|found| {
