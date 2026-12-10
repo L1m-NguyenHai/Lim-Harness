@@ -24,36 +24,18 @@ pub(crate) fn function(name: &str, description: &str, properties: Value, require
     json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})
 }
 
-/// Tools for normal chat: only a harmless local clock. Measured on qwen3.5:2b, any tool
-/// definition in the request cuts reasoning on simple prompts by 5-15x ("chào cậu":
-/// ~1.200-1.500 tokens without tools, ~90 with one tool), while the model did not call it.
-pub(crate) fn chat_tool_specs() -> Value {
-    tool::Registry::builtin().specs(|name| name == "current_time")
-}
-
 /// Tool schemas sent to Ollama in the `tools` field in agent mode.
 pub fn tool_specs() -> Value {
     tool::Registry::builtin().specs(|_| true)
 }
 
 pub fn file_tool(tool: &str) -> bool {
-    matches!(tool, "list_dir" | "read_file" | "write_file" | "delete_file")
+    tool::Registry::builtin().get(tool).is_some_and(|t| t.in_workspace())
 }
 
+/// The tools offered this turn; each tool declares where it belongs (`Tool::offered`).
 pub fn turn_tools(agent: bool, web: bool, workspace: bool) -> Value {
-    if !agent && !web {
-        return chat_tool_specs();
-    }
-    let specs = tool_specs();
-    json!(specs.as_array().unwrap().iter().filter(|spec| {
-        match spec["function"]["name"].as_str().unwrap_or_default() {
-            "current_time" => true,
-            "web_search" | "fetch_url" => web,
-            "browser_search" => agent && web,
-            name if name.starts_with("browser_") => agent,
-            name => file_tool(name) && agent && workspace,
-        }
-    }).cloned().collect::<Vec<_>>())
+    tool::Registry::builtin().offered(agent, web, workspace)
 }
 
 pub fn tool_enabled(tools: &Value, tool: &str) -> bool {

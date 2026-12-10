@@ -25,6 +25,12 @@ impl Tool for Files {
         if matches!(self.0, "write_file" | "delete_file") { "edit" } else { "read" }
     }
     fn resource(&self, args: &Value) -> String { arg(args, "path").to_string() }
+    fn offered(&self, agent: bool, _web: bool, workspace: bool) -> bool {
+        agent && workspace
+    }
+    fn in_workspace(&self) -> bool {
+        true
+    }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
         Box::pin(async move {
             let file = workspace_path(ctx.workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?, self.0, arg(args, "path"))?;

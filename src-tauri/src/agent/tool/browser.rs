@@ -46,6 +46,10 @@ impl Tool for Browser {
         let url = arg(args, "url");
         if url.is_empty() { "*".into() } else { url.to_string() }
     }
+    /// Google results (browser_search) only with web lookup on.
+    fn offered(&self, agent: bool, web: bool, _workspace: bool) -> bool {
+        agent && (web || self.0 != "browser_search")
+    }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
         // The browser bounds its own read-out (page text first, then elements).
         Box::pin(crate::browser::run_tool(self.0, args, ctx.cap))

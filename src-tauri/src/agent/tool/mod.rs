@@ -1,7 +1,9 @@
 //! Tool registry (layout after anomalyco/opencode's tool registry, MIT; no code copied).
 //!
 //! A tool is one object: name, JSON schema for Ollama, a title for the step list, the permission
-//! action it needs, and how it runs. Adding a tool is one file here plus one line in `builtin`.
+//! action it needs, where it is offered, and how it runs. Adding a tool is one file here plus one
+//! line in `builtin`; the session still treats a few tools specially by name (which results count
+//! as "seen" URLs, which calls are URL-checked), so a new web/browser tool may need those too.
 mod browser;
 mod clock;
 pub(crate) mod files;
@@ -29,6 +31,12 @@ pub trait Tool: Send + Sync {
     fn permission(&self, args: &Value) -> &'static str;
     /// What the action applies to (a path or URL), "*" when nothing in particular.
     fn resource(&self, args: &Value) -> String;
+    /// Whether the tool is offered in a turn: agent mode (else chat), web lookup on, a workspace set.
+    fn offered(&self, agent: bool, web: bool, workspace: bool) -> bool;
+    /// Its `path` argument is resolved inside the workspace before it runs (and before approval).
+    fn in_workspace(&self) -> bool {
+        false
+    }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a>;
 }
 
@@ -65,6 +73,11 @@ impl Registry {
         self.tools.iter().find(|t| t.name() == name).map(|t| t.as_ref())
     }
 
+    /// The schemas of the tools offered for these settings, in registry order.
+    pub fn offered(&self, agent: bool, web: bool, workspace: bool) -> Value {
+        Value::Array(self.tools.iter().filter(|t| t.offered(agent, web, workspace)).map(|t| t.spec()).collect())
+    }
+
     /// The schemas of the tools `keep` accepts, in registry order.
     pub fn specs(&self, keep: impl Fn(&str) -> bool) -> Value {
         Value::Array(self.tools.iter().filter(|t| keep(t.name())).map(|t| t.spec()).collect())
@@ -98,13 +111,40 @@ mod tests {
         assert_eq!(names(true, true, true).len(), 15);
     }
 
+    /// A registered tool is offered where it says it belongs, with no name list elsewhere.
+    #[test]
+    fn each_tool_declares_where_it_is_offered() {
+        for flags in 0..8 {
+            let (agent, web, workspace) = (flags & 4 != 0, flags & 2 != 0, flags & 1 != 0);
+            let expected: Vec<&str> = Registry::builtin().tools.iter().filter(|t| t.offered(agent, web, workspace)).map(|t| t.name()).collect();
+            let offered = crate::agent::turn_tools(agent, web, workspace);
+            let names: Vec<&str> = offered.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+            assert_eq!(names, expected, "agent={agent} web={web} workspace={workspace}");
+        }
+        let in_workspace: Vec<&str> = Registry::builtin().tools.iter().filter(|t| t.in_workspace()).map(|t| t.name()).collect();
+        assert_eq!(in_workspace, ["list_dir", "read_file", "write_file", "delete_file"]);
+    }
+
     #[test]
     fn file_tools_reject_paths_outside_workspace() {
-        let dir = std::env::temp_dir().join("lim-ws-test");
+        // A real file next to the workspace: reading it must fail because it is outside, not
+        // because it is missing.
+        let base = std::env::temp_dir().join(format!("lim-ws-{}", uuid::Uuid::new_v4()));
+        let (dir, sibling) = (base.join("ws"), base.join("other"));
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("secret.txt"), "secret").unwrap();
+        std::fs::write(dir.join("note.txt"), "inside").unwrap();
+        let root = crate::agent::workspace_root(dir.to_str().unwrap()).unwrap();
         let client = reqwest::Client::new();
-        let ctx = ToolContext { client: &client, cap: 2000, workspace: Some(&dir) };
-        let out = tauri::async_runtime::block_on(Registry::builtin().run("read_file", &json!({"path": r"..\..\Windows\win.ini"}), &ctx));
-        assert!(out.is_err(), "{out:?}");
+        let ctx = ToolContext { client: &client, cap: 2000, workspace: Some(&root) };
+        let read = |path: &str| tauri::async_runtime::block_on(Registry::builtin().run("read_file", &json!({"path": path}), &ctx));
+        let outside = sibling.join("secret.txt");
+        for path in ["../other/secret.txt", r"..\other\secret.txt", outside.to_str().unwrap()] {
+            let out = read(path);
+            assert!(out.as_ref().is_err_and(|e| e.contains("thư mục làm việc")), "{path}: {out:?}");
+        }
+        assert!(read("note.txt").is_ok_and(|text| text.contains("inside")));
+        let _ = std::fs::remove_dir_all(base);
     }
 }
