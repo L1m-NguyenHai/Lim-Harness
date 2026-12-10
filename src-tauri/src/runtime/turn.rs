@@ -218,6 +218,24 @@ pub(crate) struct CloudTurn {
     reasoning_effort: Option<String>,
 }
 
+/// Runs `fut` for at most `limit` plus the time `waited()` reports (approval waits), checked again
+/// at each deadline. None when the time ran out first.
+pub(crate) async fn with_turn_limit<F: std::future::Future>(limit: Duration, waited: impl Fn() -> Duration, fut: F) -> Option<F::Output> {
+    let started = tokio::time::Instant::now();
+    tokio::pin!(fut);
+    loop {
+        let deadline = started + limit + waited();
+        tokio::select! {
+            output = &mut fut => return Some(output),
+            _ = tokio::time::sleep_until(deadline) => {
+                if started + limit + waited() <= tokio::time::Instant::now() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn run_turn(
     runtime: Arc<Runtime>,
     session: String,
@@ -238,12 +256,14 @@ pub(crate) async fn run_turn(
     let mut content = assistant.text.clone();
     let mut thinking = assistant.thinking.clone().unwrap_or_default();
     let mut metrics: Option<crate::storage::ChatMetrics> = assistant.metrics.clone();
+    let agent = crate::agent::agents::select(&settings);
+    let waited = || runtime.approval_wait.lock().ok().and_then(|w| w.get(&run).copied()).unwrap_or_default();
     let result = if *cancelled.borrow() {
         Err("__cancelled__".into())
     } else {
         tokio::select! {
             _=cancelled.changed()=>Err("__cancelled__".into()),
-            result=tokio::time::timeout(Duration::from_secs(300),async {
+            result=with_turn_limit(agent.turn_limit, waited, async {
                 if let Some(cloud) = &cloud {
                     let slug = model.strip_prefix(chatgpt::MODEL_PREFIX).ok_or("Model ChatGPT không hợp lệ.")?;
                     return cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
@@ -255,7 +275,7 @@ pub(crate) async fn run_turn(
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                     None => continue_generate(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                 }
-            })=>result.unwrap_or_else(|_|Err("Lượt chạy vượt quá 5 phút và đã dừng.".into())),
+            })=>result.unwrap_or_else(||Err(format!("Lượt chạy vượt quá {} phút và đã dừng.", agent.turn_limit.as_secs() / 60))),
         }
     };
     assistant.text = content;
@@ -283,8 +303,12 @@ pub(crate) async fn run_turn(
         error.as_deref(),
         &model,
         context_size,
-        memory_target,
+        // Code turns are not mined for memories (commands, test output, file contents).
+        memory_target.filter(|_| agent.extract_memory),
     ) };
+    if let Ok(mut wait) = runtime.approval_wait.lock() {
+        wait.remove(&run);
+    }
     if let Ok(mut active) = runtime.active.lock() {
         if active.get(&session).is_some_and(|a| a.id == run) {
             active.remove(&session);
@@ -343,6 +367,18 @@ pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Valu
         selected.remove(0);
     }
     selected
+}
+
+/// Installed models whose `/api/show` capabilities include "tools".
+pub(crate) async fn tool_models(runtime: &Runtime) -> Vec<String> {
+    let mut found = Vec::new();
+    for name in runtime.ollama.model_names().await.unwrap_or_default() {
+        let info = model_show(runtime, &name).await;
+        if info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools"))) {
+            found.push(name);
+        }
+    }
+    found
 }
 
 pub(crate) async fn generate(
@@ -486,8 +522,20 @@ pub(crate) async fn generate(
     }
     // One output limit shared by thinking and answer; Ollama counts it exactly.
     options["num_predict"] = json!(settings.num_predict);
+    agent.sampling(&mut options);
     let tools_capable = info.as_ref().is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools")));
-    if settings.agent_mode && !tools_capable {
+    if agent.id == "code" && settings.agent_workspace.trim().is_empty() {
+        return Err("Chế độ Code cần thư mục dự án. Chọn thư mục làm việc trong Cài đặt.".into());
+    }
+    if agent.id == "code" && !tools_capable {
+        let models = tool_models(runtime).await;
+        return Err(if models.is_empty() {
+            format!("Model {model} chưa hỗ trợ gọi công cụ nên không dùng được chế độ Code. Hãy cài một model hỗ trợ gọi công cụ, ví dụ qwen3.5:4b.")
+        } else {
+            format!("Model {model} chưa hỗ trợ gọi công cụ nên không dùng được chế độ Code. Hãy đổi sang model hỗ trợ: {}.", models.join(", "))
+        });
+    }
+    if agent.id == "agent" && !tools_capable {
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
@@ -906,6 +954,15 @@ mod live_tests {
 #[cfg(test)]
 mod history_tests {
     use super::*;
+
+    #[test]
+    fn turn_limit_does_not_count_waiting() {
+        let slow = tauri::async_runtime::block_on(async { with_turn_limit(Duration::from_millis(50), || Duration::ZERO, tokio::time::sleep(Duration::from_millis(300))).await });
+        assert!(slow.is_none());
+        // 400 ms spent waiting for approval: the 150 ms of work fits in 50 ms + 400 ms.
+        let waited = tauri::async_runtime::block_on(async { with_turn_limit(Duration::from_millis(50), || Duration::from_millis(400), tokio::time::sleep(Duration::from_millis(150))).await });
+        assert!(waited.is_some());
+    }
     fn msg(role: &str, text: &str, status: &str) -> Message {
         Message {
             id: Uuid::new_v4().to_string(),

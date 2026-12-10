@@ -52,6 +52,21 @@ impl AgentInfo {
             _ => None,
         }
     }
+
+    /// Code turns sample steadily: no repeat penalty (code repeats keywords, and the penalty broke
+    /// tool calls), no top_p/top_k, temperature at most 0.3. Others keep the user's settings.
+    pub fn sampling(&self, options: &mut Value) {
+        if self.id != "code" {
+            return;
+        }
+        if let Some(o) = options.as_object_mut() {
+            for key in ["top_p", "top_k", "repeat_penalty"] {
+                o.remove(key);
+            }
+            let temperature = o.get("temperature").and_then(Value::as_f64).unwrap_or(0.3).min(0.3);
+            o.insert("temperature".into(), serde_json::json!(temperature));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -101,5 +116,18 @@ mod tests {
         assert_eq!(select(&s).id, "agent");
         s.code_mode = true;
         assert_eq!(select(&s).id, "code");
+    }
+
+    #[test]
+    fn code_sampling_is_steady() {
+        let mut o = serde_json::json!({"temperature":0.7,"top_p":0.9,"top_k":40,"repeat_penalty":1.1,"num_ctx":8192});
+        by_id("code").sampling(&mut o);
+        assert_eq!(o, serde_json::json!({"temperature":0.3,"num_ctx":8192}));
+        let mut low = serde_json::json!({"temperature":0.1});
+        by_id("code").sampling(&mut low);
+        assert_eq!(low["temperature"], 0.1);
+        let mut same = serde_json::json!({"temperature":0.7,"top_p":0.9});
+        by_id("agent").sampling(&mut same);
+        assert_eq!(same, serde_json::json!({"temperature":0.7,"top_p":0.9}));
     }
 }

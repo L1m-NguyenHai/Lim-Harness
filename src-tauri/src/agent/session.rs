@@ -68,12 +68,18 @@ pub(crate) fn recent_turns(messages: &[Value], count: usize) -> Vec<(String, Str
 pub(crate) struct PendingApproval<'a> {
     pub(crate) runtime: &'a Runtime,
     pub(crate) id: &'a str,
+    pub(crate) run: &'a str,
+    pub(crate) started: std::time::Instant,
 }
 
 impl Drop for PendingApproval<'_> {
     fn drop(&mut self) {
         if let Ok(mut approvals) = self.runtime.approvals.lock() {
             approvals.remove(self.id);
+        }
+        // The turn limit does not count the time the user took to decide.
+        if let Ok(mut wait) = self.runtime.approval_wait.lock() {
+            *wait.entry(self.run.to_string()).or_default() += self.started.elapsed();
         }
     }
 }
@@ -136,7 +142,7 @@ pub(crate) async fn run_turn(
     let thinks = info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let _ = emit(channel, run, session, sequence, counts.usage());
     let question = question.to_string();
-    let workspace = if settings.agent_mode && !settings.agent_workspace.is_empty() {
+    let workspace = if agent.id != "chat" && !settings.agent_workspace.is_empty() {
         crate::agent::workspace_root(&settings.agent_workspace).ok()
     } else { None };
     let setup = needs_setup(&steps, agent);
@@ -247,13 +253,13 @@ pub(crate) async fn run_turn(
         refused: 0,
     };
     let mut guards = guards::all(agent);
-    'rounds: for round in 0..=crate::agent::MAX_STEPS {
+    'rounds: for round in 0..=agent.max_rounds {
         for guard in guards.iter_mut() {
             if let Flow::Finish { text, reset } = guard.before_round(&mut turn, round).await {
                 return finish(&mut turn, assistant, &counts, metrics, total_output, text, reset);
             }
         }
-        let last_round = round == crate::agent::MAX_STEPS || turn.force_answer;
+        let last_round = round == agent.max_rounds || turn.force_answer;
         let mut request = json!({"model":model,"messages":turn.messages,"stream":true,"options":options});
         // The final round has no tools so the model must answer with what it has.
         if !last_round && tools.as_array().is_some_and(|tools| !tools.is_empty()) {
@@ -398,7 +404,7 @@ pub(crate) async fn run_turn(
                 entry["approvalId"] = json!(id);
                 turn.steps[index] = entry.clone();
                 turn.emit(json!({"type":"agent_step","step":entry}));
-                let pending = PendingApproval { runtime, id: &id };
+                let pending = PendingApproval { runtime, id: &id, run, started: std::time::Instant::now() };
                 let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
                 drop(pending);
                 matches!(answer, Ok(Ok(true)))
