@@ -590,7 +590,7 @@ mod tests {
     }
 
     /// The turn limit leaves out the time a card waits, while it waits too (a card shown at 800 s
-    /// of a 900 s turn must not be cancelled under the user).
+    /// of a 900 s turn limit must not be cancelled under the user).
     #[test]
     fn approval_wait_counts_while_waiting() {
         let dir = std::env::temp_dir().join(format!("lim-wait-{}", Uuid::new_v4()));

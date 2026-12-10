@@ -28,7 +28,7 @@ pub fn by_id(id: &str) -> AgentInfo {
     match id {
         "agent" => AgentInfo { id: "agent", guards: true, rules: permission::defaults(), max_rounds: super::MAX_STEPS, turn_limit: Duration::from_secs(300), extract_memory: true },
         // A code turn reads, edits, waits for approval, runs tests and fixes again: longer and more rounds.
-        "code" => AgentInfo { id: "code", guards: false, rules: permission::code_defaults(), max_rounds: 25, turn_limit: Duration::from_secs(900), extract_memory: false },
+        "code" => AgentInfo { id: "code", guards: false, rules: permission::code_defaults(), max_rounds: 25, turn_limit: Duration::from_secs(1800), extract_memory: false },
         _ => AgentInfo { id: "chat", guards: false, rules: permission::defaults(), max_rounds: super::MAX_STEPS, turn_limit: Duration::from_secs(300), extract_memory: true },
     }
 }
@@ -54,7 +54,7 @@ impl AgentInfo {
     }
 
     /// How long Ollama may send nothing. It sends nothing while a model writes a tool call, so a
-    /// code turn writing a long file needs minutes (the 900 s turn limit still applies).
+    /// code turn writing a long file needs minutes (the 30-minute turn limit still applies).
     pub fn silence(&self) -> std::time::Duration {
         std::time::Duration::from_secs(if self.id == "code" { 600 } else { 120 })
     }
@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(names(code.tools(false, true)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
         assert_eq!(names(code.tools(true, true)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
         assert!(!code.guards && !code.extract_memory);
-        assert_eq!((code.max_rounds, code.turn_limit.as_secs()), (25, 900));
+        assert_eq!((code.max_rounds, code.turn_limit.as_secs()), (25, 1800), "qwen3.5:4b wrote the GREEN LEAF page (3 files) in 1120 s on 10/12");
         let agent = by_id("agent");
         assert_eq!((agent.max_rounds, agent.turn_limit.as_secs(), agent.extract_memory), (10, 300, true));
         assert_eq!(permission::evaluate(&code.rules, "shell", "cargo test"), permission::Effect::Ask);
