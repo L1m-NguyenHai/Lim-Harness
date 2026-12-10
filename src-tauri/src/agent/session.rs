@@ -347,7 +347,10 @@ pub(crate) async fn run_turn(
                 turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
                 continue;
             }
-            let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, crate::agent::arguments(&call), &turn.intent.query(&turn.question));
+            let raw = crate::agent::arguments(&call);
+            // Coder model families name and nest arguments differently (agent/repair.rs).
+            let raw = if agent.id == "code" { crate::agent::lenient_args(raw) } else { raw };
+            let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, raw, &turn.intent.query(&turn.question));
             if !crate::agent::tool_enabled(&tools, &tool) {
                 turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
                 continue;

@@ -13,6 +13,22 @@
     }
 
     #[test]
+    fn coder_models_calls_are_understood() {
+        // qwen2.5-coder:3b on 10/12: the call as text, the value nested in a schema-like object.
+        let calls = calls_from_text(r#"{"name": "read_file", "arguments": {"path": {"type": "string", "value": "calc.py"}}}"#);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(lenient_args(arguments(&calls[0])), json!({"path": "calc.py"}));
+        let renamed = lenient_args(json!({"file_path": "a.py", "old_text": "x", "new_text": "y", "limit": "20"}));
+        assert_eq!(renamed, json!({"path": "a.py", "old_string": "x", "new_string": "y", "limit": 20}));
+        assert_eq!(lenient_args(json!({"path": "a.py", "file_path": "b.py"}))["path"], "a.py");
+        assert_eq!(lenient_args(json!({"cmd": "cargo test"})), json!({"command": "cargo test"}));
+        assert!(calls_from_text("```json
+{\"name\": \"no_such_tool\", \"arguments\": {}}
+```").is_empty());
+        assert_eq!(calls_from_text("<tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}</tool_call>").len(), 1);
+    }
+
+    #[test]
     fn tool_permissions_follow_mode_and_workspace() {
         for mode in [false, true] {
             for web in [false, true] {

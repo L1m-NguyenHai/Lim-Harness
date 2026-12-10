@@ -29,6 +29,39 @@ pub fn calls_from_text(text: &str) -> Vec<Value> {
     calls
 }
 
+/// Argument shapes other model families send for the code tools, made into the expected ones.
+/// Recorded on 10/12: qwen2.5-coder:3b nested the value in a schema-like object
+/// (`{"path":{"type":"string","value":"calc.py"}}`); coder models also use other key names. A
+/// key is renamed only when the expected one is absent.
+pub fn lenient_args(args: Value) -> Value {
+    const NAMES: [(&str, &[&str]); 4] = [
+        ("path", &["file_path", "filepath", "file", "filename"]),
+        ("old_string", &["old_text", "oldText", "old", "search"]),
+        ("new_string", &["new_text", "newText", "new", "replace"]),
+        ("command", &["cmd"]),
+    ];
+    let Value::Object(mut map) = args else { return args };
+    for value in map.values_mut() {
+        if value.is_object() && value.get("value").is_some() && value.as_object().is_some_and(|o| o.keys().all(|k| k == "value" || k == "type")) {
+            *value = value["value"].take();
+        }
+    }
+    for (name, others) in NAMES {
+        if !map.contains_key(name) {
+            if let Some(other) = others.iter().find(|o| map.contains_key(**o)) {
+                let value = map.remove(*other).unwrap_or_default();
+                map.insert(name.to_string(), value);
+            }
+        }
+    }
+    for key in ["offset", "limit", "timeout"] {
+        if let Some(number) = map.get(key).and_then(Value::as_str).and_then(|s| s.trim().parse::<u64>().ok()) {
+            map.insert(key.to_string(), json!(number));
+        }
+    }
+    Value::Object(map)
+}
+
 /// Fixes a malformed call from a weak model, using `query` (the turn's search) for missing values.
 /// Recorded on llama3.2:1b: the parameter schema sent as arguments (`{"properties":…}`), the
 /// prompt copied as the query ("chế độ agent: bạn có công cụ…"), a tool name as the URL.
