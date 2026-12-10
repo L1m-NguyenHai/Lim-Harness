@@ -1,297 +1,5 @@
-use crate::{
-    chatgpt::{self, ChatGpt, PlanAccess},
-    storage::{estimate_tokens, InferenceSettings, Message, Session, Snapshot, Store},
-    vault,
-};
-use futures_util::{pin_mut, StreamExt};
-use harness_core::ollama::{Ollama, BASE as OLLAMA};
-use serde_json::{json, Value};
-use std::{
-    collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, AtomicUsize},
-        Arc, Mutex,
-    },
-    time::Duration,
-};
-use tauri::{ipc::Channel, State, Webview};
-use tokio::sync::{watch, OwnedRwLockReadGuard, RwLock};
-use uuid::Uuid;
-
-/// Tokens left for summary, notes and conversation after the system prompt, the output
-/// reservation and a framing margin.
-pub(crate) fn input_budget(context_size: usize, settings: &InferenceSettings) -> usize {
-    context_size.saturating_sub(settings.output_reserve() + estimate_tokens(&settings.system_prompt) + 256)
-}
-/// Auto-compaction starts when summary + conversation pass this share of the input budget.
-const COMPACT_AT_PERCENT: usize = 75;
-/// After compaction the newest turns kept verbatim take about this share.
-const KEEP_RECENT_PERCENT: usize = 35;
-fn summary_block(summary: &str) -> String {
-    format!("Tóm tắt phần hội thoại trước (đã thu gọn để tiết kiệm context):\n{summary}")
-}
-/// Messages after the last one covered by the session summary.
-fn after_summary(messages: Vec<Message>, until: Option<&str>) -> Vec<Message> {
-    match until.and_then(|id| messages.iter().position(|m| m.id == id)) {
-        Some(index) => messages.into_iter().skip(index + 1).collect(),
-        None => messages,
-    }
-}
-/// System prompt with the session summary appended.
-fn system_with_summary(system: &str, summary: Option<&str>) -> String {
-    match summary.filter(|s| !s.trim().is_empty()) {
-        Some(summary) if system.is_empty() => summary_block(summary),
-        Some(summary) => format!("{system}\n\n{}", summary_block(summary)),
-        None => system.to_string(),
-    }
-}
-/// `/api/show` for a model, or None when Ollama does not answer.
-pub(crate) async fn model_show(runtime: &Runtime, model: &str) -> Option<Value> {
-    runtime.ollama.model_info(model).await.ok()
-}
-/// The model's trained context length from GGUF metadata (e.g. qwen35.context_length).
-fn context_limit(info: &Value) -> Option<usize> {
-    info["model_info"].as_object()?.iter().find(|(key, _)| key.ends_with(".context_length")).and_then(|(_, v)| v.as_u64()).map(|v| v as usize)
-}
-#[tauri::command]
-pub async fn model_context(runtime: State<'_, Arc<Runtime>>, model: String) -> Result<Option<usize>, String> {
-    Ok(model_show(&runtime, model.trim()).await.as_ref().and_then(context_limit))
-}
-/// Streamed chunk counts. Ollama streams about one token per chunk, so these are live
-/// estimates; the final Ollama eval_count stays the authoritative total.
-pub(crate) struct Counts {
-    pub(crate) thinking: u64,
-    pub(crate) answer: u64,
-    pub(crate) budget: u64,
-    /// Agent mode collects tool calls instead of rejecting them.
-    pub(crate) agent: bool,
-    pub(crate) tool_calls: Vec<Value>,
-}
-impl Counts {
-    pub(crate) fn usage(&self) -> Value {
-        json!({"type":"usage","usage":{"thinkingTokens":self.thinking,"answerTokens":self.answer,"budget":self.budget}})
-    }
-}
-pub(crate) enum Step {
-    Continue,
-    Done,
-    /// Ollama stopped at num_predict (done_reason "length").
-    Length,
-}
-struct ActiveRun {
-    id: String,
-    cancel: watch::Sender<bool>,
-}
-pub struct Runtime {
-    pub store: Store,
-    active: Mutex<HashMap<String, ActiveRun>>,
-    pub(crate) client: reqwest::Client,
-    ollama: Ollama,
-    pub(crate) model_gate: Arc<RwLock<()>>,
-    /// Agent steps waiting for the user's Allow/Deny, keyed by approval id.
-    pub(crate) approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
-    pub(crate) memory_control: Mutex<()>,
-    pub(crate) memory_cancel: watch::Sender<u64>,
-    pub(crate) memory_running: AtomicBool,
-    pub(crate) foreground_waiting: AtomicUsize,
-}
-impl Runtime {
-    pub fn new(store: Store) -> Result<Self, String> {
-        let ollama = Ollama::new()?;
-        Ok(Self {
-            store,
-            active: Mutex::new(HashMap::new()),
-            client: ollama.client().clone(),
-            ollama,
-            model_gate: Arc::new(RwLock::new(())),
-            approvals: Mutex::new(HashMap::new()),
-            memory_control: Mutex::new(()),
-            memory_cancel: watch::channel(0).0,
-            memory_running: AtomicBool::new(false),
-            foreground_waiting: AtomicUsize::new(0),
-        })
-    }
-}
-pub(crate) fn emit(
-    channel: &Channel<Value>,
-    run: &str,
-    session: &str,
-    sequence: &mut u64,
-    mut event: Value,
-) -> Result<(), String> {
-    event["runId"] = json!(run);
-    event["sessionId"] = json!(session);
-    event["sequence"] = json!(*sequence);
-    *sequence += 1;
-    channel
-        .send(event)
-        .map_err(|_| "Kênh giao diện đã đóng".into())
-}
-
-#[tauri::command]
-pub fn get_snapshot(state: State<'_, Arc<Runtime>>) -> Result<Snapshot, String> {
-    state.store.snapshot()
-}
-#[tauri::command]
-pub fn create_session(state: State<'_, Arc<Runtime>>) -> Result<Session, String> {
-    state.store.create_session()
-}
-#[tauri::command]
-pub fn set_session_config(
-    state: State<'_, Arc<Runtime>>,
-    session_id: String,
-    config: crate::storage::SessionConfig,
-) -> Result<(), String> {
-    state.store.set_session_config(&session_id, &config)
-}
-#[tauri::command]
-pub fn delete_session(state: State<'_, Arc<Runtime>>, session_id: String) -> Result<Option<Session>, String> {
-    // Holding the active-run lock keeps a new turn from starting while the rows are removed.
-    let active = state.active.lock().map_err(|_| "Runtime không khả dụng")?;
-    if active.contains_key(&session_id) {
-        return Err("Phiên đang có lượt chạy; dừng trả lời trước khi xoá.".into());
-    }
-    let _control = state
-        .memory_control
-        .lock()
-        .map_err(|_| "Memory không khả dụng")?;
-    state
-        .memory_cancel
-        .send_modify(|value| *value = value.wrapping_add(1));
-    state.store.delete_session(&session_id)
-}
-/// Settings → Reset dữ liệu DB (see Store::reset_data). Refused while a turn runs; pending
-/// memory work is cancelled first. The Obsidian vault is not touched.
-#[tauri::command]
-pub fn reset_database(state: State<'_, Arc<Runtime>>) -> Result<String, String> {
-    let active = state.active.lock().map_err(|_| "Runtime không khả dụng")?;
-    if !active.is_empty() {
-        return Err("Đang có lượt chạy; dừng trả lời trước khi reset.".into());
-    }
-    let _control = state.memory_control.lock().map_err(|_| "Memory không khả dụng")?;
-    crate::memory_runtime::invalidate(&state)?;
-    state.store.reset_data()
-}
-#[tauri::command]
-pub fn import_sessions(
-    state: State<'_, Arc<Runtime>>,
-    sessions: Vec<Session>,
-) -> Result<(), String> {
-    state.store.import_sessions(sessions)
-}
-#[tauri::command]
-pub fn set_model(state: State<'_, Arc<Runtime>>, model: String) -> Result<(), String> {
-    if model.len() > 200 || model.contains(['\r', '\n']) {
-        return Err("Tên model không hợp lệ".into());
-    }
-    state.store.set_setting("model", model.trim())
-}
-#[tauri::command]
-pub fn set_inference_settings(
-    state: State<'_, Arc<Runtime>>,
-    settings: InferenceSettings,
-    context_size: usize,
-) -> Result<(), String> {
-    state.store.set_inference_config(&settings, context_size)
-}
-#[tauri::command]
-pub fn set_context_size(state: State<'_, Arc<Runtime>>, context_size: usize) -> Result<(), String> {
-    if !crate::storage::CONTEXT_SIZES.contains(&context_size) {
-        return Err("Context phải là 4K, 8K, 16K, 32K, 64K hoặc 128K token".into());
-    }
-    state
-        .store
-        .set_setting("context_size", &context_size.to_string())
-}
-#[tauri::command]
-pub fn set_vault(state: State<'_, Arc<Runtime>>, path: String) -> Result<String, String> {
-    let path = if path.trim().is_empty() {
-        String::new()
-    } else {
-        vault::validate_vault_path(&path)?
-    };
-    let _control = state
-        .memory_control
-        .lock()
-        .map_err(|_| "Memory không khả dụng")?;
-    crate::memory_runtime::invalidate(&state)?;
-    state.store.set_setting("vault", &path)?;
-    Ok(path)
-}
-#[tauri::command]
-pub async fn search_memory(
-    state: State<'_, Arc<Runtime>>,
-    query: String,
-) -> Result<vault::VaultSearchResult, String> {
-    let path = state.store.setting("vault")?;
-    if path.is_empty() {
-        return Err("Chưa chọn vault Obsidian".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || vault::search_vault(&path, &query, 10))
-        .await
-        .map_err(|e| e.to_string())?
-}
-#[cfg(windows)]
-pub(crate) fn ollama_installer() -> Option<std::path::PathBuf> {
-    let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-        .join("Microsoft/WindowsApps/winget.exe");
-    path.exists().then_some(path)
-}
-
-#[tauri::command]
-pub async fn install_ollama() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _guard = INSTALL.try_lock().map_err(|_| "Ollama đang được cài.")?;
-        let installer = ollama_installer().ok_or("Không tìm thấy WinGet. Dùng bộ cài Ollama chính thức.")?;
-        let mut command = tokio::process::Command::new(installer);
-        command.args(["install", "--id", "Ollama.Ollama", "--exact", "--source", "winget",
-            "--scope", "user", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
-            .creation_flags(0x0800_0000).kill_on_drop(true);
-        let output = tokio::time::timeout(Duration::from_secs(600), command.output()).await
-            .map_err(|_| "WinGet chưa hoàn tất trong 10 phút. Kiểm tra Ollama hoặc dùng bộ cài chính thức.")?
-            .map_err(|e| format!("Không mở được WinGet: {e}"))?;
-        if !output.status.success() {
-            return Err(format!("WinGet kết thúc với mã {}. Thử bộ cài Ollama chính thức.", output.status));
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    Err("Dùng bộ cài Ollama chính thức cho hệ điều hành của bạn.".into())
-}
-
-#[tauri::command]
-pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value, String> {
-    let decision = state.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
-    let models = list_models(state).await;
-    let has = |model: &str| models.as_ref().ok().map(|names| names.iter().any(|n| n == model || n.strip_suffix(":latest") == Some(model)));
-    let installed = has(&decision);
-    let embed = crate::embed::model();
-    let embed_installed = has(&embed);
-    #[cfg(windows)]
-    let ollama_installer = ollama_installer().is_some();
-    #[cfg(not(windows))]
-    let ollama_installer = false;
-    Ok(json!({
-        "ollamaInstaller": ollama_installer,
-        "decisionModel": decision,
-        "decisionInstalled": installed,
-        "embedModel": embed,
-        "embedInstalled": embed_installed,
-        "ollama": models.is_ok(),
-        "searxng": crate::searxng::status(),
-    }))
-}
-#[tauri::command]
-pub async fn list_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
-    state.ollama.model_names().await
-}
-
-#[tauri::command]
-pub async fn list_running_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
-    state.ollama.running_model_names().await
-}
+//! One chat turn: start, continue, cancel, and generating the answer (chat or agent).
+use super::*;
 
 #[tauri::command]
 pub async fn start_turn(
@@ -407,6 +115,7 @@ pub async fn start_turn(
     });
     Ok(returned)
 }
+
 /// Continues an answer that stopped at the output limit in a new run with a fresh budget.
 #[tauri::command]
 pub async fn continue_turn(
@@ -487,6 +196,7 @@ pub async fn continue_turn(
     });
     Ok(returned)
 }
+
 #[tauri::command]
 pub fn cancel_turn(
     state: State<'_, Arc<Runtime>>,
@@ -592,7 +302,7 @@ pub(crate) async fn run_turn(
 /// Messages the model should see: answered turns plus the latest question. A question whose
 /// answer is missing, empty, failed or cancelled is dropped with it, so the model never gets two
 /// user turns in a row (which made it reason about "which question to answer").
-fn conversation(messages: Vec<Message>) -> Vec<Message> {
+pub(crate) fn conversation(messages: Vec<Message>) -> Vec<Message> {
     let messages: Vec<Message> = messages
         .into_iter()
         .filter(|m| m.source != "ui_preview")
@@ -616,7 +326,8 @@ fn conversation(messages: Vec<Message>) -> Vec<Message> {
     }
     kept
 }
-fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
+
+pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
     let mut selected = Vec::new();
     let mut remaining = budget;
     for message in conversation(messages).into_iter().rev() {
@@ -633,6 +344,7 @@ fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
     }
     selected
 }
+
 pub(crate) async fn generate(
     runtime: &Runtime,
     session: &str,
@@ -816,30 +528,17 @@ pub(crate) async fn generate(
     let _ = emit(channel, run, session, sequence, counts.usage());
     crate::agent::session::outcome(step, content)
 }
-/// Answer from the user's Allow/Deny on an agent step.
-#[tauri::command]
-pub fn resolve_approval(state: State<'_, Arc<Runtime>>, approval_id: String, allow: bool) -> Result<bool, String> {
-    let sender = state.approvals.lock().map_err(|_| "Runtime không khả dụng")?.remove(&approval_id);
-    Ok(sender.is_some_and(|sender| sender.send(allow).is_ok()))
-}
-
 
 pub(crate) fn question_without_attachment(text: &str) -> &str {
     if text.starts_with("Tệp: ") { return ""; }
     text.split("\n\nTệp: ").next().unwrap_or_default().trim()
 }
 
-
-
-
-
-
-
 /// Continues an answer that stopped at the output limit, with a fresh output budget.
 /// The reasoning so far is passed as a note; an answer already started is prefilled so
 /// Ollama writes on from its last word.
 #[allow(clippy::too_many_arguments)]
-async fn continue_generate(
+pub(crate) async fn continue_generate(
     runtime: &Runtime,
     session: &str,
     run: &str,
@@ -1020,443 +719,12 @@ async fn continue_generate(
     let _ = emit(channel, run, session, sequence, counts.usage());
     crate::agent::session::outcome(step, content)
 }
-/// Splits raw ChatML output into thinking and answer at `</think>`, even when the tag is
-/// cut across stream chunks.
-pub(crate) struct ThinkSplit {
-    thinking: bool,
-    pending: String,
-    trim_answer: bool,
-}
-impl ThinkSplit {
-    fn new(thinking: bool) -> Self {
-        Self {
-            thinking,
-            pending: String::new(),
-            trim_answer: false,
-        }
-    }
-    fn answer(&mut self, text: &str) -> String {
-        let mut text = text.replace("<|im_end|>", "");
-        if self.trim_answer {
-            text = text.trim_start().to_string();
-            self.trim_answer = text.is_empty();
-        }
-        text
-    }
-    /// Returns (thinking delta, answer delta).
-    fn push(&mut self, chunk: &str, done: bool) -> (String, String) {
-        if !self.thinking {
-            return (String::new(), self.answer(chunk));
-        }
-        self.pending.push_str(chunk);
-        const TAG: &str = "</think>";
-        if let Some(index) = self.pending.find(TAG) {
-            let thought = self.pending[..index].to_string();
-            let rest = self.pending[index + TAG.len()..].to_string();
-            self.pending.clear();
-            self.thinking = false;
-            self.trim_answer = true;
-            return (thought, self.answer(&rest));
-        }
-        if done {
-            return (std::mem::take(&mut self.pending), String::new());
-        }
-        // Hold back a tail that could be the start of the tag.
-        let keep = (1..TAG.len())
-            .rev()
-            .find(|k| self.pending.ends_with(&TAG[..*k]))
-            .unwrap_or(0);
-        let ready = self.pending.len() - keep;
-        let thought = self.pending[..ready].to_string();
-        self.pending.drain(..ready);
-        (thought, String::new())
-    }
-}
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn stream_chat(
-    runtime: &Runtime,
-    request: &Value,
-    assistant: &mut Message,
-    channel: &Channel<Value>,
-    run: &str,
-    session: &str,
-    sequence: &mut u64,
-    content: &mut String,
-    thinking: &mut String,
-    metrics: &mut Option<crate::storage::ChatMetrics>,
-    model: &str,
-    context_size: usize,
-    counts: &mut Counts,
-) -> Result<Step, String> {
-    stream_from(
-        runtime,
-        "/api/chat",
-        request,
-        None,
-        assistant,
-        channel,
-        run,
-        session,
-        sequence,
-        content,
-        thinking,
-        metrics,
-        model,
-        context_size,
-        counts,
-    )
-    .await
-}
-/// Streams from Ollama. With a splitter, raw `/api/generate` frames are turned into chat-style
-/// frames (message.thinking / message.content) so `consume` handles both endpoints.
-#[allow(clippy::too_many_arguments)]
-async fn stream_from(
-    runtime: &Runtime,
-    path: &str,
-    request: &Value,
-    mut split: Option<&mut ThinkSplit>,
-    assistant: &mut Message,
-    channel: &Channel<Value>,
-    run: &str,
-    session: &str,
-    sequence: &mut u64,
-    content: &mut String,
-    thinking: &mut String,
-    metrics: &mut Option<crate::storage::ChatMetrics>,
-    model: &str,
-    context_size: usize,
-    counts: &mut Counts,
-) -> Result<Step, String> {
-    let frames = runtime.ollama.stream(path, request).await?;
-    pin_mut!(frames);
-    while let Some(frame) = frames.next().await {
-        let mut frame = frame?;
-        if let Some(split) = split.as_deref_mut() {
-            raw_frame(&mut frame, split);
-        }
-        match consume(
-            &frame,
-            runtime,
-            assistant,
-            channel,
-            run,
-            session,
-            sequence,
-            content,
-            thinking,
-            metrics,
-            model,
-            context_size,
-            counts,
-        )? {
-            Step::Continue => {}
-            step => return Ok(step),
-        }
-    }
-    Err("Ollama đóng stream trước tín hiệu hoàn tất.".into())
-}
-fn raw_frame(frame: &mut Value, split: &mut ThinkSplit) {
-    let done = frame.get("done").and_then(Value::as_bool) == Some(true);
-    let (thought, answer) = split.push(frame["response"].as_str().unwrap_or_default(), done);
-    frame["message"] = json!({"role":"assistant","thinking":thought,"content":answer});
-}
-/// True for models whose chat format is ChatML with a <think> block (Qwen3 family, including
-/// Qwen GGUFs from Hugging Face), which lets a continuation resume the reasoning itself.
-fn chatml_thinking(info: &Value) -> bool {
 
-    let modelfile = info["modelfile"].as_str().unwrap_or_default();
-    let template = info["template"].as_str().unwrap_or_default();
-    modelfile
-        .lines()
-        .any(|line| line.trim().to_lowercase().starts_with("renderer qwen3"))
-        || (template.contains("<|im_start|>") && template.contains("<think>"))
-}
-/// Uses at most the model's trained context; tells the UI when the session asks for more.
-fn clamp_context(context_size: usize, info: Option<&Value>, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> usize {
-    match info.and_then(context_limit) {
-        Some(limit) if limit < context_size => {
-            let _ = emit(channel, run, session, sequence, json!({"type":"notice","notice":format!("Model chỉ hỗ trợ context {limit} token; lượt này dùng {limit}.")}));
-            limit
-        }
-        _ => context_size,
-    }
-}
-#[allow(clippy::too_many_arguments)]
-async fn compact_with_events(runtime: &Runtime, session_id: &str, model: &str, context_size: usize, settings: &InferenceSettings, info: Option<&Value>, force: bool, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) {
-    if !needs_compaction(runtime, session_id, context_size, settings, force).unwrap_or(false) {
-        return;
-    }
-    let _ = emit(channel, run, session, sequence, json!({"type":"compacting"}));
-    let event = match compact(runtime, session_id, model, context_size, settings, info, force).await {
-        Ok(Some(count)) => json!({"type":"compacted","count":count}),
-        Ok(None) => json!({"type":"compacted","count":0}),
-        // Compaction is best effort: the turn continues with the rolling window.
-        Err(error) => json!({"type":"notice","notice":format!("Không thu gọn được hội thoại ({error}); dùng các tin gần nhất vừa context.")}),
-    };
-    let _ = emit(channel, run, session, sequence, event);
-}
-/// Conversation after the summary, in the form the model sees it.
-fn compactable(runtime: &Runtime, session: &str) -> Result<(Option<String>, Vec<Message>), String> {
-    let (summary, until) = runtime.store.session_summary(session)?;
-    Ok((summary, conversation(after_summary(runtime.store.messages(session)?, until.as_deref()))))
-}
-fn needs_compaction(runtime: &Runtime, session: &str, context_size: usize, settings: &InferenceSettings, force: bool) -> Result<bool, String> {
-    let (summary, messages) = compactable(runtime, session)?;
-    if messages.len() < 4 {
-        return Ok(false);
-    }
-    let used = summary.as_deref().map_or(0, |s| estimate_tokens(&summary_block(s))) + messages.iter().map(|m| estimate_tokens(&m.text)).sum::<usize>();
-    Ok(force || used * 100 > input_budget(context_size, settings) * COMPACT_AT_PERCENT)
-}
-/// Summarizes the oldest turns with the session's own model and stores the rolling summary.
-/// The newest turns (about KEEP_RECENT_PERCENT of the input budget, at least the last turn)
-/// stay verbatim. Returns how many messages were folded into the summary.
-async fn compact(runtime: &Runtime, session: &str, model: &str, context_size: usize, settings: &InferenceSettings, info: Option<&Value>, force: bool) -> Result<Option<usize>, String> {
-    let (summary, messages) = compactable(runtime, session)?;
-    let budget = input_budget(context_size, settings);
-    // Cut so the kept tail starts at a user message and holds at least one full turn.
-    let mut cut = messages.len();
-    let mut kept = 0;
-    while cut > 0 {
-        let cost = estimate_tokens(&messages[cut - 1].text);
-        if messages.len() - cut >= 2 && (kept + cost) * 100 > budget * KEEP_RECENT_PERCENT {
-            break;
-        }
-        kept += cost;
-        cut -= 1;
-    }
-    let last_turn = messages.iter().rposition(|m| m.role == "user").unwrap_or(0);
-    cut = cut.min(last_turn);
-    while cut > 0 && messages[cut].role != "user" {
-        cut -= 1;
-    }
-    // The summarizer must fit too: drop whole turns from the end of the chunk until it does.
-    let transcript = |end: usize| messages[..end].iter().map(|m| format!("{}: {}", if m.role == "user" { "Người dùng" } else { "Lim" }, m.text.trim())).collect::<Vec<_>>().join("\n\n");
-    let room = context_size.saturating_sub(512 + 400 + summary.as_deref().map_or(0, estimate_tokens));
-    while cut >= 2 && estimate_tokens(&transcript(cut)) > room {
-        cut -= 1;
-        while cut > 0 && messages[cut].role != "user" {
-            cut -= 1;
-        }
-    }
-    if cut < 2 {
-        return if force { Err("Chưa có đủ lượt cũ để thu gọn".into()) } else { Ok(None) };
-    }
-    let previous = summary.as_deref().filter(|s| !s.trim().is_empty()).map(|s| format!("Tóm tắt trước đó:\n{s}\n\n")).unwrap_or_default();
-    let mut request = json!({
-        "model": model,
-        "stream": false,
-        "messages": [
-            {"role":"system","content":"Bạn tóm tắt hội thoại cho trợ lý Lim để dùng làm ngữ cảnh. Viết bằng tiếng Việt, tối đa khoảng 200 từ, dạng gạch đầu dòng ngắn. Giữ: mục tiêu và yêu cầu của người dùng, thông tin và quyết định quan trọng, tên riêng, số liệu, việc còn dang dở. Gộp với tóm tắt trước đó nếu có. Không thêm thông tin mới, không chào hỏi."},
-            {"role":"user","content":format!("{previous}Phần hội thoại cần gộp vào tóm tắt:\n{}", transcript(cut))}
-        ],
-        "options": {"num_ctx": context_size, "num_predict": 512, "temperature": 0.3}
-    });
-    // Thinking adds nothing to a summary; only models that support it accept the flag.
-    if info.is_some_and(|info| info["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking"))) {
-        request["think"] = json!(false);
-    }
-    let response = runtime.client.post(format!("{OLLAMA}/api/chat")).json(&request).timeout(Duration::from_secs(180)).send().await.map_err(|_| "không kết nối được Ollama")?;
-    if !response.status().is_success() {
-        return Err(format!("Ollama trả HTTP {}", response.status()));
-    }
-    let body: Value = response.json().await.map_err(|_| "phản hồi không hợp lệ")?;
-    let text = body["message"]["content"].as_str().unwrap_or_default().trim().to_string();
-    if text.is_empty() {
-        return Err("model không trả bản tóm tắt".into());
-    }
-    runtime.store.set_session_summary(session, &text, &messages[cut - 1].id)?;
-    Ok(Some(cut))
-}
-/// Manual "Thu gọn ngay": summarize older turns of an idle session now.
-#[tauri::command]
-pub async fn compact_session(state: State<'_, Arc<Runtime>>, session_id: String, model: String) -> Result<usize, String> {
-    let _guard = Arc::clone(&state.model_gate).try_read_owned().map_err(|_| "Cookbook đang chuẩn bị model; thử lại sau.")?;
-    if state.active.lock().map_err(|_| "Runtime không khả dụng")?.contains_key(&session_id) {
-        return Err("Phiên đang chạy; đợi xong rồi thu gọn.".into());
-    }
-    let model = model.trim().to_string();
-    if model.is_empty() {
-        return Err("Chọn model Ollama để thu gọn.".into());
-    }
-    let (context_size, settings) = state.store.session_config(&session_id)?;
-    let info = model_show(&state, &model).await;
-    let context_size = info.as_ref().and_then(context_limit).map_or(context_size, |limit| context_size.min(limit));
-    compact(&state, &session_id, &model, context_size, &settings, info.as_ref(), true).await.map(|count| count.unwrap_or(0))
-}
 pub(crate) fn completed(content: &str) -> Result<(), String> {
     if content.trim().is_empty() {
         Err("Model không trả nội dung văn bản.".into())
     } else {
         Ok(())
-    }
-}
-fn consume(
-    frame: &Value,
-    runtime: &Runtime,
-    assistant: &Message,
-    channel: &Channel<Value>,
-    run: &str,
-    session: &str,
-    sequence: &mut u64,
-    content: &mut String,
-    thinking: &mut String,
-    metrics: &mut Option<crate::storage::ChatMetrics>,
-    model: &str,
-    context_size: usize,
-    counts: &mut Counts,
-) -> Result<Step, String> {
-    if let Some(calls) = frame["message"]["tool_calls"].as_array().filter(|a| !a.is_empty()) {
-        if !counts.agent {
-            return Err("Model yêu cầu dùng công cụ; bật chế độ Agent để cho phép.".into());
-        }
-        counts.tool_calls.extend(calls.iter().cloned());
-    }
-    // Reasoning streams: Ollama thinking models expose `message.thinking`
-    // (some builds use `message.reasoning` or top-level `thinking`).
-    let mut thought = frame["message"]["thinking"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    if thought.is_empty() {
-        thought = frame["message"]["reasoning"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-    }
-    if thought.is_empty() {
-        thought = frame
-            .get("thinking")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-    }
-    if !thought.is_empty() {
-        if thinking.len() + thought.len() > 200_000 {
-            return Err("Phần reasoning vượt giới hạn lưu 200 KB.".into());
-        }
-        thinking.push_str(&thought);
-        let _ = runtime.store.checkpoint(&assistant.id, content, thinking);
-        emit(
-            channel,
-            run,
-            session,
-            sequence,
-            json!({"type":"thinking_delta","delta":thought}),
-        )?;
-        counts.thinking += 1;
-        if counts.thinking.is_multiple_of(16) {
-            let _ = emit(channel, run, session, sequence, counts.usage());
-        }
-    }
-    if let Some(delta) = frame["message"]["content"].as_str() {
-        if !delta.is_empty() {
-            if content.len() + delta.len() > 200_000 {
-                return Err("Phản hồi vượt giới hạn lưu 200 KB.".into());
-            }
-            content.push_str(delta);
-            let _ = runtime.store.checkpoint(&assistant.id, content, thinking);
-            emit(
-                channel,
-                run,
-                session,
-                sequence,
-                json!({"type":"text_delta","delta":delta}),
-            )?;
-            counts.answer += 1;
-            if counts.answer.is_multiple_of(16) {
-                let _ = emit(channel, run, session, sequence, counts.usage());
-            }
-        }
-    }
-    let done = frame.get("done").and_then(Value::as_bool) == Some(true);
-    let length = done && frame.get("done_reason").and_then(Value::as_str) == Some("length");
-    if done {
-        let eval_count = frame["eval_count"].as_u64();
-        let eval_duration = frame["eval_duration"].as_u64();
-        let prompt_count = frame["prompt_eval_count"].as_u64();
-        let total_duration = frame["total_duration"].as_u64();
-        let speed = match (eval_count, eval_duration) {
-            (Some(tokens), Some(duration)) if tokens > 0 && duration > 0 => {
-                Some(tokens as f64 * 1e9 / duration as f64)
-            }
-            _ => None,
-        };
-        if eval_count.is_some() || speed.is_some() {
-            *metrics = Some(crate::storage::ChatMetrics {
-                thinking_tokens: Some(counts.thinking),
-                answer_tokens: Some(counts.answer),
-                output_limit: Some(counts.budget),
-                output_tokens: eval_count,
-                prompt_tokens: prompt_count,
-                eval_duration_ms: eval_duration.map(|d| d / 1_000_000),
-                total_duration_ms: total_duration.map(|d| d / 1_000_000),
-                tokens_per_second: speed,
-            });
-            if let (Some(tokens), Some(duration)) = (eval_count, eval_duration) {
-                if tokens > 0 && duration > 0 {
-                    let mut observations: Value = runtime
-                        .store
-                        .setting("model_observations")
-                        .ok()
-                        .and_then(|raw| serde_json::from_str(&raw).ok())
-                        .filter(Value::is_object)
-                        .unwrap_or_else(|| json!({}));
-                    observations[model] = json!({ "model": model, "contextSize": context_size, "tokensPerSecond": tokens as f64 * 1e9 / duration as f64, "outputTokens": tokens, "measuredAt": crate::storage::now() });
-                    // Optional observation must not turn a successfully saved answer into a failure.
-                    let _ = runtime
-                        .store
-                        .set_setting("model_observations", &observations.to_string());
-                }
-            }
-            if let Some(m) = metrics.as_ref() {
-                if let Ok(raw) = serde_json::to_value(m) {
-                    let _ = emit(
-                        channel,
-                        run,
-                        session,
-                        sequence,
-                        json!({"type":"metrics","metrics":raw}),
-                    );
-                }
-            }
-        }
-    }
-    Ok(if length {
-        Step::Length
-    } else if done {
-        Step::Done
-    } else {
-        Step::Continue
-    })
-}
-
-#[cfg(test)]
-mod split_tests {
-    use super::ThinkSplit;
-    #[test]
-    fn splits_at_close_tag_across_chunks() {
-        let mut split = ThinkSplit::new(true);
-        let mut thought = String::new();
-        let mut answer = String::new();
-        for chunk in [" 3. Mía", "...</th", "ink>\n\nĐáp", " án<|im_end|>"] {
-            let (t, a) = split.push(chunk, false);
-            thought.push_str(&t);
-            answer.push_str(&a);
-        }
-        assert_eq!(thought, " 3. Mía...");
-        assert_eq!(answer, "Đáp án");
-        // Still thinking at the end of the stream: everything held back is thinking.
-        let mut open = ThinkSplit::new(true);
-        let (t1, _) = open.push("chưa xong </", false);
-        let (t2, a) = open.push("", true);
-        assert_eq!(
-            (format!("{t1}{t2}"), a),
-            ("chưa xong </".to_string(), String::new())
-        );
-        // Answer already started: output is answer only.
-        let (t, a) = ThinkSplit::new(false).push(" tiếp", false);
-        assert_eq!((t, a), (String::new(), " tiếp".to_string()));
     }
 }
 
@@ -1634,6 +902,7 @@ mod live_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
 #[cfg(test)]
 mod history_tests {
     use super::*;
@@ -1695,65 +964,7 @@ mod history_tests {
         assert_eq!(bounded_history(partial, 10_000).len(), 3);
     }
 }
-#[cfg(test)]
-mod compaction_tests {
-    use super::*;
-    fn store_with_turns(turns: &[(&str, &str)]) -> (Runtime, String, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("lim-compact-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let runtime = Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
-        let session = runtime.store.create_session().unwrap().id;
-        for (question, answer) in turns {
-            let run = Uuid::new_v4().to_string();
-            let (_, mut assistant) = runtime.store.begin(&session, &run, "qwen3.5:2b", question).unwrap();
-            assistant.text = answer.to_string();
-            runtime.store.finish(&session, &assistant, "completed", None).unwrap();
-        }
-        (runtime, session, dir)
-    }
-    #[test]
-    fn compaction_threshold() {
-        let settings = InferenceSettings::default();
-        let (short, session, dir) = store_with_turns(&[("hi", "Chào bạn"), ("khỏe không", "Khỏe")]);
-        assert!(!needs_compaction(&short, &session, 4096, &settings, false).unwrap());
-        drop(short);
-        let _ = std::fs::remove_dir_all(dir);
-        // 4K window, 2.048 output: input budget ~1.700 tokens; 6 turns of ~600 bytes pass 75%.
-        let long = "Nội dung khá dài về kế hoạch dự án Lim Harness. ".repeat(12);
-        let turns: Vec<(&str, &str)> = (0..6).map(|_| (long.as_str(), long.as_str())).collect();
-        let (runtime, session, dir) = store_with_turns(&turns);
-        assert!(needs_compaction(&runtime, &session, 4096, &settings, false).unwrap());
-        assert!(!needs_compaction(&runtime, &session, 131072, &settings, false).unwrap());
-        drop(runtime);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    /// Live: `cargo test --lib compacts_with_local_model -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn compacts_with_local_model() {
-        let facts = [
-            ("Tên dự án của tôi là Lim Harness, viết bằng Tauri.", "Đã ghi nhận: Lim Harness dùng Tauri."),
-            ("Hạn nộp đồ án là ngày 20 tháng 12.", "Đã ghi nhận hạn nộp 20/12."),
-            ("Tôi muốn bộ nhớ dùng Obsidian vault.", "Được, bộ nhớ sẽ đọc từ Obsidian vault."),
-            ("Model chính là qwen3.5:2b qua Ollama.", "Đã ghi nhận model qwen3.5:2b."),
-            ("Giao diện tối giản, màu xanh lá.", "Đã ghi nhận giao diện tối giản xanh lá."),
-            ("Giờ hãy nhắc lại hạn nộp giúp tôi.", "Hạn nộp là 20/12."),
-        ];
-        let padded: Vec<(String, String)> = facts.iter().map(|(q, a)| (format!("{q} {}", "Ghi chú thêm. ".repeat(25)), a.to_string())).collect();
-        let turns: Vec<(&str, &str)> = padded.iter().map(|(q, a)| (q.as_str(), a.as_str())).collect();
-        let (runtime, session, dir) = store_with_turns(&turns);
-        let settings = InferenceSettings::default();
-        let info = tauri::async_runtime::block_on(model_show(&runtime, "qwen3.5:2b"));
-        let folded = tauri::async_runtime::block_on(compact(&runtime, &session, "qwen3.5:2b", 4096, &settings, info.as_ref(), false)).unwrap();
-        let (summary, until) = runtime.store.session_summary(&session).unwrap();
-        let kept = after_summary(runtime.store.messages(&session).unwrap(), until.as_deref());
-        println!("folded {folded:?} messages, kept {} verbatim\nsummary:\n{}", kept.len(), summary.clone().unwrap_or_default());
-        assert!(folded.unwrap_or(0) >= 2 && summary.is_some());
-        assert!(kept.len() >= 2 && kept[0].role == "user", "newest turns stay verbatim, starting at a question");
-        drop(runtime);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
+
 #[cfg(test)]
 mod chat_live_tests {
     use super::*;
