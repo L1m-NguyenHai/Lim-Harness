@@ -29,6 +29,28 @@ pub fn denied_note(steps: &[serde_json::Value]) -> Option<String> {
     (!denied.is_empty()).then(|| format!("\n\n> ⚠️ Chưa thực hiện vì bạn đã từ chối: {}.", denied.join("; ")))
 }
 
+/// The code agent wrote a program into its answer (see guards/code_in_files.rs).
+pub const FILES_REMINDER: &str = "(Nhắc từ Lim Harness) Đừng viết mã vào câu trả lời: người dùng cần tệp trong thư mục dự án, và câu trả lời dài bị cắt giữa chừng. Ghi mã bằng write_file (path và content), mỗi tệp một lần gọi. Tệp lớn thì chia nhỏ, ví dụ index.html, style.css, script.js, ghi lần lượt từng tệp. Câu trả lời cuối chỉ cần tóm tắt ngắn đã làm gì.";
+
+/// The message a code turn continues with after "Tiếp tục": the steps already taken and what the
+/// project folder holds now, so the model goes on with tools instead of writing code into the
+/// chat (10/12, GREEN LEAF page).
+pub fn code_continuation(steps: &[serde_json::Value], root: &std::path::Path) -> String {
+    let done: Vec<String> = steps.iter()
+        .filter(|s| s["tool"] != "project_tree")
+        .filter_map(|s| {
+            let title = s["title"].as_str()?;
+            Some(match s["status"].as_str() {
+                Some("done") => format!("- {title}"),
+                Some("denied") => format!("- (bị từ chối) {title}"),
+                _ => format!("- (lỗi) {title}"),
+            })
+        })
+        .collect();
+    let done = if done.is_empty() { "- (chưa có bước nào)".to_string() } else { done.join("\n") };
+    format!("(Nhắc từ Lim Harness) Lượt trước dừng giữa chừng vì hết giới hạn output. Các bước đã làm:\n{done}\n\n{}\n\nTiếp tục phần việc còn lại bằng công cụ: ghi hoặc sửa tệp bằng write_file/edit (mỗi tệp một lần gọi, tệp lớn thì chia nhỏ), không viết mã vào câu trả lời. Xong thì tóm tắt ngắn.", tool::code::tree(root, 2, 100))
+}
+
 pub const FORMAT_REMINDER: &str = "(Nhắc từ Lim Harness) Lời gọi công cụ vừa rồi sai định dạng nên không chạy được. Gọi lại công cụ đó, với tham số là JSON hợp lệ.";
 
 /// Ollama ended the stream because the model's tool call did not parse: the round can be asked

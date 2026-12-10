@@ -569,6 +569,26 @@ mod tests {
         assert_eq!(crate::agent::relative_header(root, read), "a.py (dòng 1–1 / 1)\n1│ DATA = r\"C:\\work\\dự án\\data\\in.csv\"");
     }
 
+    /// "Tiếp tục" on a code turn runs the tools again, told what was done and what the folder
+    /// holds now (10/12: it only wrote more code into the chat).
+    #[test]
+    fn code_continuation_says_what_was_done() {
+        let base = std::env::temp_dir().join(format!("lim-cont-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("index.html"), "<html></html>").unwrap();
+        let root = crate::agent::workspace_root(base.to_str().unwrap()).unwrap();
+        let steps = vec![
+            json!({"tool": "project_tree", "status": "done", "title": "Xem thư mục dự án"}),
+            json!({"tool": "write_file", "status": "done", "title": "Ghi tệp: index.html"}),
+            json!({"tool": "run_command", "status": "denied", "title": "Chạy lệnh: start index.html"}),
+        ];
+        let note = crate::agent::code_continuation(&steps, &root);
+        assert!(note.contains("- Ghi tệp: index.html") && note.contains("(bị từ chối) Chạy lệnh: start index.html"), "{note}");
+        assert!(!note.contains("Xem thư mục dự án"), "{note}");
+        assert!(note.contains("index.html") && note.contains("write_file") && note.contains("Các tệp trong thư mục dự án"), "{note}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     /// The turn limit leaves out the time a card waits, while it waits too (a card shown at 800 s
     /// of a 900 s turn must not be cancelled under the user).
     #[test]
@@ -613,6 +633,6 @@ mod tests {
     fn guards_follow_agent() {
         assert_eq!(crate::agent::guards::all(&by_id("chat")).len(), 2, "chat keeps the universal checks");
         assert_eq!(crate::agent::guards::all(&by_id("agent")).len(), 6);
-        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 4, "duplicate, grounding, read_first, act_first");
+        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 5, "duplicate, grounding, read_first, code_in_files, act_first");
     }
 }

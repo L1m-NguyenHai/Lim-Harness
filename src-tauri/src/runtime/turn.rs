@@ -273,6 +273,7 @@ pub(crate) async fn run_turn(
                 }
                 match &text {
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
+                    None if agent.id == "code" => continue_code(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                     None => continue_generate(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                 }
             })=>result.unwrap_or_else(||Err(format!("Lượt chạy vượt quá {} phút và đã dừng.", agent.turn_limit.as_secs() / 60))),
@@ -381,6 +382,7 @@ pub(crate) async fn tool_models(runtime: &Runtime) -> Vec<String> {
     found
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate(
     runtime: &Runtime,
     session: &str,
@@ -395,6 +397,56 @@ pub(crate) async fn generate(
     content: &mut String,
     thinking: &mut String,
     metrics: &mut Option<crate::storage::ChatMetrics>,
+) -> Result<bool, String> {
+    generate_with(runtime, session, run, model, text, context_size, settings, assistant, channel, sequence, content, thinking, metrics, None).await
+}
+
+/// "Tiếp tục" on a code turn: the agent loop runs again on the last request, told what was done
+/// (`agent::code_continuation`), instead of writing on in the chat without tools.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn continue_code(
+    runtime: &Runtime,
+    session: &str,
+    run: &str,
+    model: &str,
+    context_size: usize,
+    settings: &InferenceSettings,
+    assistant: &mut Message,
+    channel: &Channel<Value>,
+    sequence: &mut u64,
+    content: &mut String,
+    thinking: &mut String,
+    metrics: &mut Option<crate::storage::ChatMetrics>,
+) -> Result<bool, String> {
+    let messages = runtime.store.messages(session)?;
+    let index = messages.iter().position(|m| m.id == assistant.id).ok_or("Không tìm thấy câu trả lời cần tiếp tục")?;
+    let text = messages[..index].iter().rev().find(|m| m.role == "user").map(|m| m.text.clone()).ok_or("Không tìm thấy yêu cầu cần tiếp tục")?;
+    let root = crate::agent::workspace_root(&settings.agent_workspace)?;
+    let note = crate::agent::code_continuation(assistant.steps.as_deref().unwrap_or_default(), &root);
+    // Code the model wrote into the chat is dropped: the work goes on in files.
+    if crate::agent::guards::longest_block(content) >= 20 {
+        content.clear();
+        let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":""}));
+    }
+    generate_with(runtime, session, run, model, &text, context_size, settings, assistant, channel, sequence, content, thinking, metrics, Some(note)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn generate_with(
+    runtime: &Runtime,
+    session: &str,
+    run: &str,
+    model: &str,
+    text: &str,
+    context_size: usize,
+    settings: &InferenceSettings,
+    assistant: &mut Message,
+    channel: &Channel<Value>,
+    sequence: &mut u64,
+    content: &mut String,
+    thinking: &mut String,
+    metrics: &mut Option<crate::storage::ChatMetrics>,
+    continuation: Option<String>,
 ) -> Result<bool, String> {
     let info = model_show(runtime, model).await;
     let context_size = clamp_context(context_size, info.as_ref(), channel, run, session, sequence);
@@ -540,6 +592,10 @@ pub(crate) async fn generate(
     }
     if tools_capable {
         let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
+        if let Some(note) = continuation {
+            history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
+            history.push(json!({"role":"user","content":note}));
+        }
         return crate::agent::session::run_turn(runtime, session, run, model, history, options, tools, question_without_attachment(text), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics, &agent).await;
     }
     let question = question_without_attachment(text);

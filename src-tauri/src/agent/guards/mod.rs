@@ -18,6 +18,8 @@ use tauri::ipc::Channel;
 
 mod act_first;
 mod answer;
+mod code_in_files;
+pub(crate) use code_in_files::longest_block;
 mod duplicate;
 mod grounding;
 mod lookup;
@@ -140,6 +142,7 @@ pub(crate) fn all(agent: &AgentInfo) -> Vec<Box<dyn Guard>> {
     }
     if agent.id == "code" {
         guards.push(Box::new(read_first::ReadFirst));
+        guards.push(Box::new(code_in_files::CodeInFiles::default()));
         guards.push(Box::new(act_first::ActFirst));
     }
     guards
