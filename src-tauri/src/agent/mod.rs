@@ -22,6 +22,7 @@ mod pages;
 mod urls;
 mod tools_impl;
 pub mod tool;
+pub mod permission;
 #[allow(unused_imports)]
 pub(crate) use tool::{files::*, web::*};
 pub use prompt::*;

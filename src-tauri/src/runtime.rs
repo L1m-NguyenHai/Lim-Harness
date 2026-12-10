@@ -1314,15 +1314,22 @@ async fn agent_loop(
                     .or_else(|| Some("URL cần đến từ tin nhắn người dùng hoặc kết quả công cụ.".to_string()));
             }
             let id = Uuid::new_v4().to_string();
-            let browser_approval = matches!(tool.as_str(), "browser_click" | "browser_type")
-                || (tool == "browser_open" && url.is_empty());
+            // Which calls ask first comes from the permission rules (agent/permission.rs).
+            let found = crate::agent::tool::Registry::builtin().get(&tool);
+            let action = found.map_or("*", |t| t.permission(&args));
+            let effect = found.map_or(crate::agent::permission::Effect::Ask, |t| crate::agent::permission::evaluate(&crate::agent::permission::defaults(), action, &t.resource(&args)));
+            if effect == crate::agent::permission::Effect::Deny && blocked.is_none() {
+                blocked = Some("Thao tác này bị chặn theo luật quyền.".into());
+            }
+            // Acting on the page the user sees needs that page open, and the approval names it.
+            let browser_approval = action == "browser_act";
             let browser_target = if browser_approval { crate::browser::active_target().ok() } else { None };
             if let Some((_, location)) = &browser_target {
                 args["page"] = json!(location);
             } else if browser_approval {
                 blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
             }
-            let approval = blocked.is_none() && (browser_approval || crate::agent::needs_approval(&tool));
+            let approval = blocked.is_none() && effect == crate::agent::permission::Effect::Ask;
             let mut entry = json!({"id":id,"tool":tool,"title":crate::agent::title(&tool, &args),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
             steps.push(entry.clone());
             let index = steps.len() - 1;

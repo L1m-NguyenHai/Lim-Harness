@@ -87,11 +87,8 @@
     }
 
     #[test]
-    fn approval_policy() {
-        assert!(needs_approval("write_file") && needs_approval("delete_file"));
-        assert!(!needs_approval("read_file"));
-        assert!(needs_approval("browser_click") && needs_approval("browser_type") && !needs_approval("browser_open") && !needs_approval("browser_read"));
-        assert!(!needs_approval("web_search") && !needs_approval("fetch_url") && !needs_approval("list_dir"));
+    fn string_arguments_are_parsed() {
+        // Which tools ask first is tested with the rules in permission.rs.
         assert_eq!(arguments(&json!({"function":{"arguments":"{\"query\":\"a\"}"}}))["query"], "a");
     }
 

@@ -81,10 +81,6 @@ pub(crate) fn tool_names() -> Vec<String> {
     tool_specs().as_array().into_iter().flatten().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect()
 }
 
-pub fn needs_approval(tool: &str) -> bool {
-    matches!(tool, "write_file" | "delete_file" | "browser_click" | "browser_type")
-}
-
 pub(crate) fn arg<'a>(args: &'a Value, key: &str) -> &'a str {
     args[key].as_str().unwrap_or_default().trim()
 }
