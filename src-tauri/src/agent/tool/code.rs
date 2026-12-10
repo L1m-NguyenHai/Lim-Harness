@@ -32,7 +32,7 @@ pub(crate) fn tree(root: &Path, depth: usize, max: usize) -> String {
         .map(|e| format!("{}{}{}", "  ".repeat(e.depth() - 1), e.file_name().to_string_lossy(), if e.file_type().is_dir() { "/" } else { "" }))
         .collect();
     let more = entries.len().saturating_sub(max);
-    let mut text = format!("Thư mục dự án {}:\n{}", root.display(), entries.into_iter().take(max).collect::<Vec<_>>().join("\n"));
+    let mut text = format!("Các tệp trong thư mục dự án:\n{}", entries.into_iter().take(max).collect::<Vec<_>>().join("\n"));
     if more > 0 {
         text.push_str(&format!("\n… còn {more} mục"));
     }
@@ -219,7 +219,9 @@ mod tests {
     fn code_reads_files_by_lines() {
         let (base, root) = workspace();
         let out = run_as(&root, "code", "read_file", json!({"path": "src/a.py", "offset": 2, "limit": 1})).unwrap();
-        assert!(out.contains("(dòng 2–2 / 2)") && out.contains("    2│     return a - b"), "{out}");
+        // Numbers without padding (padded numbers were copied as indentation), paths relative to
+        // the project folder.
+        assert!(out.starts_with("src/a.py (dòng 2–2 / 2)") && out.lines().any(|l| l == "2│     return a - b"), "{out}");
         let first = run_as(&root, "code", "read_file", json!({"path": "src/a.py", "limit": 1})).unwrap();
         assert!(first.contains("còn 1 dòng") && first.contains("offset=2"), "{first}");
         let agent = run_as(&root, "agent", "read_file", json!({"path": "src/a.py"})).unwrap();
@@ -233,6 +235,7 @@ mod tests {
         let t = tree(&root, 2, 100);
         assert!(t.contains("src/") && t.contains("  a.py") && t.contains("  deep/") && t.contains("bin.dat"), "{t}");
         assert!(!t.contains("node_modules") && !t.contains(".git") && !t.contains("deep.py"), "{t}");
+        assert!(t.starts_with("Các tệp trong thư mục dự án:"), "{t}");
         let _ = std::fs::remove_dir_all(base);
     }
 }

@@ -21,10 +21,54 @@ pub(crate) fn apply_edit(text: &str, old: &str, new: &str, all: bool) -> Result<
         return Err("old_string trống; chép nguyên văn đoạn cần thay.".into());
     }
     match text.matches(old.as_str()).count() {
-        0 => Err(format!("Không tìm thấy đoạn cần sửa (old_string phải chép nguyên văn, kể cả khoảng trắng đầu dòng). Các dòng gần giống:\n{}", nearby(text, &old))),
+        0 => shifted(text, &old, &new).unwrap_or_else(|| Err(format!("Không tìm thấy đoạn cần sửa (old_string phải chép nguyên văn, kể cả khoảng trắng đầu dòng). Các dòng gần giống:\n{}", nearby(text, &old)))),
         1 => Ok(text.replacen(old.as_str(), &new, 1)),
         _ if all => Ok(text.replace(old.as_str(), &new)),
         n => Err(format!("Đoạn cần sửa xuất hiện {n} chỗ; thêm vài dòng xung quanh cho khác nhau hoặc đặt replace_all=true.")),
+    }
+}
+
+fn indent(line: &str) -> usize {
+    line.chars().take_while(|c| *c == ' ' || *c == '\t').count()
+}
+
+/// Lines without their common indentation (blank lines empty, trailing spaces dropped).
+fn dedent(lines: &[&str]) -> (usize, Vec<String>) {
+    let least = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| indent(l)).min().unwrap_or(0);
+    (least, lines.iter().map(|l| if l.trim().is_empty() { String::new() } else { l.chars().skip(least).collect::<String>().trim_end().to_string() }).collect())
+}
+
+/// The edit when `old` matches one block of whole lines with its indentation shifted evenly
+/// (qwen3.5:4b added 4 spaces to every copied line): that block becomes `new`, moved to the
+/// block's indentation. None when no block matches.
+fn shifted(text: &str, old: &str, new: &str) -> Option<Result<String, String>> {
+    let crlf = text.contains("\r\n");
+    let plain = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = plain.split('\n').collect();
+    let old_text = old.replace("\r\n", "\n");
+    let old_lines: Vec<&str> = old_text.trim_end_matches('\n').split('\n').collect();
+    let (_, wanted) = dedent(&old_lines);
+    if wanted.iter().all(String::is_empty) || old_lines.len() > lines.len() {
+        return None;
+    }
+    let found: Vec<usize> = (0..=lines.len() - old_lines.len()).filter(|&i| dedent(&lines[i..i + old_lines.len()]).1 == wanted).collect();
+    match found.as_slice() {
+        [] => None,
+        [start] => {
+            let block = &lines[*start..*start + old_lines.len()];
+            let first = block.iter().find(|l| !l.trim().is_empty()).unwrap_or(&"");
+            let prefix: String = first.chars().take(dedent(block).0).collect();
+            let new_text = new.replace("\r\n", "\n");
+            let new_lines: Vec<&str> = new_text.trim_end_matches('\n').split('\n').collect();
+            let (least, _) = dedent(&new_lines);
+            let moved: Vec<String> = new_lines.iter().map(|l| if l.trim().is_empty() { String::new() } else { format!("{prefix}{}", l.chars().skip(least).collect::<String>()) }).collect();
+            let mut result: Vec<String> = lines[..*start].iter().map(|l| l.to_string()).collect();
+            result.extend(moved);
+            result.extend(lines[*start + old_lines.len()..].iter().map(|l| l.to_string()));
+            let joined = result.join("\n");
+            Some(Ok(if crlf { joined.replace('\n', "\r\n") } else { joined }))
+        }
+        many => Some(Err(format!("Đoạn cần sửa xuất hiện {} chỗ; thêm vài dòng xung quanh cho khác nhau hoặc đặt replace_all=true.", many.len()))),
     }
 }
 
@@ -47,7 +91,7 @@ fn nearby(text: &str, old: &str) -> String {
     if picked.is_empty() {
         return "(không có dòng nào gần giống; hãy read_file trước)".into();
     }
-    picked.iter().map(|&i| format!("{:>5}│ {}", i + 1, lines[i].trim_end_matches('\r'))).collect::<Vec<_>>().join("\n")
+    picked.iter().map(|&i| format!("{}│ {}", i + 1, lines[i].trim_end_matches('\r'))).collect::<Vec<_>>().join("\n")
 }
 
 /// The changed lines between two texts: common first and last lines dropped, the rest as `- `
@@ -133,6 +177,20 @@ mod tests {
         let text = "dòng một\r\ndef add(a, b):\r\n    return a - b\r\nhết\r\n";
         let out = apply_edit(text, "    return a - b\n", "    return a + b\n", false).unwrap();
         assert_eq!(out, "dòng một\r\ndef add(a, b):\r\n    return a + b\r\nhết\r\n");
+    }
+
+    /// qwen3.5:4b on 10/12 copied the lines from read_file with 4 more spaces in front of each
+    /// (`    def add(a, b):\n        return a - b`): one block matching with the indentation
+    /// shifted evenly is edited, with the file's own indentation kept.
+    #[test]
+    fn edit_tolerates_shifted_indentation() {
+        let text = "def add(a, b):\n    return a - b\n\n\ndef multiply(a, b):\n    return a * b\n";
+        let out = apply_edit(text, "    def add(a, b):\n        return a - b", "    def add(a, b):\n        return a + b", false).unwrap();
+        assert_eq!(out, "def add(a, b):\n    return a + b\n\n\ndef multiply(a, b):\n    return a * b\n");
+        let crlf = text.replace('\n', "\r\n");
+        assert_eq!(apply_edit(&crlf, "  return a - b", "  return a + b", false).unwrap(), crlf.replace("a - b", "a + b"));
+        // Two blocks match once indentation is ignored: still an error.
+        assert!(apply_edit("if x:\n    y = 1\ny = 1\n", "      y = 1", "y = 2", false).is_err());
     }
 
     #[test]

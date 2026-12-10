@@ -61,6 +61,9 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
             let status = if result.is_ok() { "completed" } else { "failed" };
             let _ = runtime.store.finish(&session.id, &assistant, status, result.as_ref().err().map(String::as_str));
             log.push_str(&format!("\n===== {prompt} ({} s, {status})\n", started.elapsed().as_secs()));
+            if let Err(error) = &result {
+                log.push_str(&format!("  error: {error}\n"));
+            }
             for step in assistant.steps.iter().flatten() {
                 let text = step["output"].as_str().unwrap_or_default();
                 let output = if step["tool"] == "recent_context" { text.lines().filter(|l| l.contains("Hiểu yêu cầu")).collect::<Vec<_>>().join(" ") } else { text.lines().take(2).collect::<Vec<_>>().join(" | ") };

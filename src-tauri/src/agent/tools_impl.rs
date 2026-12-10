@@ -52,3 +52,23 @@ pub fn html_to_text(html: &str) -> String {
     }
     lines.join("\n")
 }
+
+/// `text` with paths inside `root` shown relative to it, with `/` (code steps; the resolved
+/// `\?\C:\…` paths were long and the model copied them back).
+pub fn relative_display(root: &Path, text: &str) -> String {
+    let full = root.display().to_string();
+    let plain = full.trim_start_matches(r"\\?\").to_string();
+    let mut out = text.to_string();
+    for prefix in [full, plain] {
+        for separator in ['\\', '/'] {
+            let needle = format!("{prefix}{separator}");
+            while let Some(start) = out.find(&needle) {
+                let rest = &out[start + needle.len()..];
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let path = rest[..end].replace('\\', "/");
+                out = format!("{}{path}{}", &out[..start], &rest[end..]);
+            }
+        }
+    }
+    out
+}

@@ -44,6 +44,8 @@ impl Tool for Files {
                     format!("Đã xoá {}", file.display())
                 }
             };
+            // Code steps name files relative to the project folder.
+            let text = match ctx.workspace { Some(root) if ctx.agent == "code" => crate::agent::relative_display(root, &text), _ => text };
             Ok(crate::agent::truncate(&text, ctx.cap))
         })
     }
@@ -94,7 +96,7 @@ pub(crate) fn read_lines(file: &Path, offset: u64, limit: u64, cap: usize) -> Re
     let mut shown = Vec::new();
     let mut size = 0;
     for (index, line) in lines.iter().enumerate().skip(start - 1).take(limit.max(1) as usize) {
-        let numbered = format!("{:>5}│ {line}", index + 1);
+        let numbered = format!("{}│ {line}", index + 1);
         if size + numbered.len() > cap.saturating_sub(300) && !shown.is_empty() {
             break;
         }

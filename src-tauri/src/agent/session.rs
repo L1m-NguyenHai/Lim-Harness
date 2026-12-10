@@ -423,7 +423,8 @@ pub(crate) async fn run_turn(
                 blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
             }
             let approval = blocked.is_none() && effect == Effect::Ask;
-            let mut entry = json!({"id":id,"tool":tool,"title":crate::agent::title(&tool, &args),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
+            let shown = |text: String| match &workspace { Some(root) if agent.id == "code" => crate::agent::relative_display(root, &text), _ => text };
+            let mut entry = json!({"id":id,"tool":tool,"title":shown(crate::agent::title(&tool, &args)),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
             turn.steps.push(entry.clone());
             let index = turn.steps.len() - 1;
             // Once the user denied something this round, further risky calls are denied too.
@@ -461,6 +462,7 @@ pub(crate) async fn run_turn(
                 }
             };
             entry["status"] = json!(status);
+            let result = shown(result);
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
             entry.as_object_mut().map(|o| o.remove("approvalId"));
             turn.steps[index] = entry.clone();
@@ -521,6 +523,17 @@ mod tests {
     #[test]
     fn code_turns_start_with_the_project_tree() {
         assert_eq!(crate::agent::title("project_tree", &json!({})), "Xem thư mục dự án");
+    }
+
+    /// Code steps name files relative to the project (the resolved `\\?\C:\…` paths were long and
+    /// the model copied them back).
+    #[test]
+    fn code_paths_are_shown_relative() {
+        let root = std::path::Path::new(r"\\?\C:\work\dự án");
+        assert_eq!(crate::agent::relative_display(root, r"Sửa tệp: \\?\C:\work\dự án\src\calc.py"), "Sửa tệp: src/calc.py");
+        assert_eq!(crate::agent::relative_display(root, r"Đã ghi 3 byte vào \\?\C:\work\dự án\a.py"), "Đã ghi 3 byte vào a.py");
+        assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án\b.py (dòng 1–2 / 2)"), "b.py (dòng 1–2 / 2)");
+        assert_eq!(crate::agent::relative_display(root, "Mã thoát: 0"), "Mã thoát: 0");
     }
 
     #[test]
