@@ -1,0 +1,250 @@
+//! run_command: a PowerShell command in the project folder (after anomalyco/opencode's bash tool,
+//! MIT; no code copied). Every command needs the user's approval (permission "shell"); it runs in
+//! a Job Object, so the whole process tree ends on timeout or when the turn stops.
+
+use super::*;
+use crate::agent::arg;
+use serde_json::Value;
+use std::{path::Path, sync::OnceLock, time::Duration};
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+const WARNING: &str = "Lệnh có đường dẫn ra ngoài thư mục dự án";
+
+/// A command naming an absolute path, a network or home path, an environment variable or a parent
+/// folder may reach outside the project; the approval card says so (it is not blocked).
+pub(crate) fn reaches_outside(command: &str) -> bool {
+    static OUTSIDE: OnceLock<regex::Regex> = OnceLock::new();
+    OUTSIDE.get_or_init(|| regex::Regex::new(r#"(?i)(^|[\s'"(=,;])([a-z]:[\\/]|\\\\|~[\\/]|\$env:|\.\.([\\/\s'";]|$))"#).unwrap()).is_match(command)
+}
+
+/// Keeps the last `cap` bytes read from `reader`; true when the start was dropped.
+async fn tail(reader: Option<impl AsyncRead + Unpin>, cap: usize) -> (Vec<u8>, bool) {
+    let (mut kept, mut cut) = (Vec::new(), false);
+    let Some(mut reader) = reader else { return (kept, cut) };
+    let mut chunk = [0u8; 8192];
+    while let Ok(read) = reader.read(&mut chunk).await {
+        if read == 0 {
+            break;
+        }
+        kept.extend_from_slice(&chunk[..read]);
+        if kept.len() > cap * 2 {
+            kept.drain(..kept.len() - cap);
+            cut = true;
+        }
+    }
+    if kept.len() > cap {
+        kept.drain(..kept.len() - cap);
+        cut = true;
+    }
+    (kept, cut)
+}
+
+fn text(bytes: &[u8], cut: bool) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    // A cut may split the first character.
+    let text = text.trim_start_matches('\u{FFFD}').trim_end();
+    if cut { format!("(đã bỏ phần đầu)\n{text}") } else { text.to_string() }
+}
+
+/// Closing the job ends every process in it (KILL_ON_JOB_CLOSE): on timeout and when the turn
+/// drops the command (Stop, turn limit).
+#[cfg(windows)]
+struct Job(Option<isize>);
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(job) = self.0 {
+            crate::searxng::job::close(job);
+        }
+    }
+}
+
+/// Runs `command` with PowerShell in `root`: stdin closed, UTF-8 output, at most `timeout`.
+/// Returns the exit code with the end of stdout and stderr (each within `cap` bytes).
+pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, cap: usize) -> Result<String, String> {
+    use base64::Engine;
+    let script = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'\n{command}");
+    // -EncodedCommand (UTF-16LE, base64) avoids every quoting problem of the command line.
+    let encoded = base64::engine::general_purpose::STANDARD.encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+    let mut process = tokio::process::Command::new("powershell.exe");
+    process.args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+        .current_dir(root)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    process.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut child = process.spawn().map_err(|e| format!("Không chạy được PowerShell: {e}"))?;
+    #[cfg(windows)]
+    let job = Job(crate::searxng::job::create().filter(|job| child.id().is_some_and(|pid| crate::searxng::job::assign(*job, pid))));
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let finished = tokio::time::timeout(timeout, async {
+        let (out, err, status) = tokio::join!(tail(stdout, cap), tail(stderr, cap), child.wait());
+        (out, err, status)
+    }).await;
+    let Ok(((out, out_cut), (err, err_cut), status)) = finished else {
+        #[cfg(windows)]
+        if let Some(job) = job.0 {
+            crate::searxng::job::terminate_members(job);
+        }
+        let _ = child.start_kill();
+        return Err(format!("Lệnh bị dừng sau {} giây.", timeout.as_secs()));
+    };
+    let code = status.map_err(|e| format!("Không chờ được lệnh: {e}"))?.code().map_or("?".to_string(), |c| c.to_string());
+    let mut result = format!("Mã thoát: {code}");
+    let out = text(&out, out_cut);
+    if !out.is_empty() {
+        result.push('\n');
+        result.push_str(&out);
+    }
+    let err = text(&err, err_cut);
+    if !err.is_empty() {
+        result.push_str("\n--- stderr ---\n");
+        result.push_str(&err);
+    }
+    Ok(result)
+}
+
+pub(crate) struct Shell;
+
+impl Tool for Shell {
+    fn name(&self) -> &'static str { "run_command" }
+    fn spec(&self) -> Value {
+        function("run_command", "Chạy một lệnh PowerShell trong thư mục dự án, ví dụ python -m unittest, python app.py, npm test, cargo test; trả về mã thoát và kết quả. Cần người dùng cho phép.",
+            json!({"command":{"type":"string","description":"Lệnh cần chạy, ví dụ python -m unittest"},"timeout":{"type":"integer","description":"Giới hạn giây (mặc định 60, tối đa 300)"}}),
+            &["command"])
+    }
+    fn title(&self, args: &Value) -> String { format!("Chạy lệnh: {}", arg(args, "command")) }
+    fn permission(&self, _args: &Value) -> &'static str { "shell" }
+    fn resource(&self, args: &Value) -> String { arg(args, "command").to_string() }
+    fn offered(&self, agent: &str, _web: bool, workspace: bool) -> bool { agent == "code" && workspace }
+    fn prepare(&self, args: &Value, workspace: Option<&Path>) -> Result<Value, String> {
+        let root = workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?;
+        let command = arg(args, "command");
+        if command.is_empty() {
+            return Err("Thiếu lệnh cần chạy.".into());
+        }
+        // A file name alone is not a command (llama3.2:3b "read" calc.py with run_command "calc.py";
+        // PowerShell would open it in another program).
+        let runnable = Path::new(command).extension().is_some_and(|e| ["ps1", "bat", "cmd", "exe"].contains(&e.to_string_lossy().to_lowercase().as_str()));
+        if !command.contains(char::is_whitespace) && !runnable && crate::agent::workspace_path(root, "read_file", command).is_ok() {
+            return Err(format!("{command} là tệp, không phải lệnh. Muốn xem nội dung thì dùng read_file với path=\"{command}\"; muốn chạy script Python thì dùng lệnh python {command}."));
+        }
+        let mut card = json!({"cwd": root.display().to_string()});
+        if reaches_outside(command) {
+            card["warning"] = json!(WARNING);
+        }
+        Ok(card)
+    }
+    fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let root = ctx.workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?;
+            let seconds = args["timeout"].as_u64().unwrap_or(60).clamp(1, 300);
+            run_command(root, arg(args, "command"), Duration::from_secs(seconds), ctx.cap).await
+        })
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::agent::tool::Registry;
+    use serde_json::json;
+    use std::{path::PathBuf, time::{Duration, Instant}};
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    /// A workspace with spaces and Vietnamese letters in its name.
+    fn workspace() -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("lim-shell-{}", uuid::Uuid::new_v4()));
+        let dir = base.join("lệnh có dấu cách");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("calc.py"), "print(1)\n").unwrap();
+        (base, crate::agent::workspace_root(dir.to_str().unwrap()).unwrap())
+    }
+
+    fn command(root: &Path, text: &str, timeout: Duration, cap: usize) -> Result<String, String> {
+        tauri::async_runtime::block_on(async { run_command(root, text, timeout, cap).await })
+    }
+
+    fn read_pid(root: &Path) -> u32 {
+        let text = std::fs::read_to_string(root.join("pid.txt")).unwrap();
+        text.trim_matches(|c: char| !c.is_ascii_digit()).parse().unwrap()
+    }
+
+    fn alive(pid: u32) -> bool {
+        let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+    }
+
+    #[test]
+    fn reports_exit_code_and_utf8_output() {
+        let (base, root) = workspace();
+        let out = command(&root, "python -c \"print('xin chào')\"; Write-Output 'dòng PowerShell'; exit 3", secs(30), 4000).unwrap();
+        assert!(out.contains("Mã thoát: 3") && out.contains("xin chào") && out.contains("dòng PowerShell"), "{out}");
+        let missing = command(&root, "no-such-program-xyz", secs(30), 4000).unwrap();
+        assert!(missing.contains("--- stderr ---") && !missing.contains("Mã thoát: 0"), "{missing}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn input_prompts_do_not_hang() {
+        let (base, root) = workspace();
+        let started = Instant::now();
+        let _ = command(&root, "python -c \"input()\"", secs(30), 4000);
+        assert!(started.elapsed() < secs(15), "{:?}", started.elapsed());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn endless_output_keeps_the_tail_within_cap() {
+        let (base, root) = workspace();
+        let out = command(&root, "python -c \"[print(f'dòng {i}') for i in range(1, 200001)]\"", secs(60), 3000).unwrap();
+        assert!(out.len() <= 3500 && out.contains("dòng 200000") && out.contains("đã bỏ phần đầu"), "{} bytes", out.len());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn timeout_and_drop_kill_the_process_tree() {
+        let (base, root) = workspace();
+        // The command starts a grandchild, writes its pid, then waits.
+        let tree = "$p = Start-Process powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 60' -PassThru -WindowStyle Hidden; Set-Content pid.txt $p.Id; Start-Sleep 60";
+        let started = Instant::now();
+        let error = command(&root, tree, secs(5), 4000).unwrap_err();
+        assert!(error.contains("dừng sau 5 giây") && started.elapsed() < secs(15), "{error}");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!alive(read_pid(&root)), "grandchild still running after the timeout");
+        // Stop: the turn drops the running command.
+        std::fs::remove_file(root.join("pid.txt")).unwrap();
+        let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(secs(5), run_command(&root, tree, secs(60), 4000)).await });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!alive(read_pid(&root)), "grandchild still running after the stop");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn outside_paths_are_flagged_and_file_names_redirected() {
+        for c in [r"Get-Content C:\Windows\win.ini", r"cd ..\other", r"type \\server\share\a", "ls ~/x", "echo $env:USERPROFILE", "cat ../secret"] {
+            assert!(reaches_outside(c), "{c}");
+        }
+        for c in ["python -m unittest", "cargo test", "node a.js", "python calc.py", "echo a..b"] {
+            assert!(!reaches_outside(c), "{c}");
+        }
+        let (base, root) = workspace();
+        let tool = Registry::builtin().get("run_command").unwrap();
+        // llama3.2:3b on 10/12 "read" calc.py with run_command "calc.py": hinted, no approval asked.
+        assert!(tool.prepare(&json!({"command": "calc.py"}), Some(&root)).unwrap_err().contains("read_file"));
+        assert!(tool.prepare(&json!({"command": "  "}), Some(&root)).is_err());
+        let card = tool.prepare(&json!({"command": r"Get-Content C:\x.txt"}), Some(&root)).unwrap();
+        assert_eq!(card["warning"], "Lệnh có đường dẫn ra ngoài thư mục dự án");
+        assert_eq!(card["cwd"], root.display().to_string());
+        assert!(tool.prepare(&json!({"command": "python -m unittest"}), Some(&root)).unwrap().get("warning").is_none());
+        let _ = std::fs::remove_dir_all(base);
+    }
+}

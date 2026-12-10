@@ -8,6 +8,7 @@ mod browser;
 mod clock;
 pub(crate) mod code;
 mod edit;
+mod shell;
 pub(crate) mod files;
 pub(crate) mod web;
 
@@ -79,6 +80,7 @@ impl Registry {
                 Box::new(files::Files("delete_file")),
                 Box::new(code::Code("glob")),
                 Box::new(code::Code("grep")),
+                Box::new(shell::Shell),
             ],
         })
     }
@@ -113,7 +115,7 @@ mod tests {
     #[test]
     fn registry_keeps_tool_order() {
         let names: Vec<&str> = Registry::builtin().tools.iter().map(|t| t.name()).collect();
-        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep"]);
+        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
     }
 
     #[test]
