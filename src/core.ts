@@ -28,11 +28,11 @@ export type VaultSearchResult = {
   skippedFiles: number;
   truncated: boolean;
 };
-export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; webSearch: boolean; agentWorkspace: string };
+export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; codeMode: boolean; webSearch: boolean; agentWorkspace: string };
 export type RunUsage = { thinkingTokens: number; answerTokens: number; budget: number };
 export const defaultInference: InferenceSettings = {
   systemPrompt: "You are a helpful assistant.",
-  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, webSearch: false, agentWorkspace: "",
+  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, codeMode: false, webSearch: false, agentWorkspace: "",
 
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };

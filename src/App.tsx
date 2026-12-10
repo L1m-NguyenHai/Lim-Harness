@@ -48,6 +48,7 @@ import {
   Play,
   Globe,
   MoreHorizontal,
+  FolderOpen,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { moduleCatalog, newSession, readState, STORAGE_KEY } from "./state";
@@ -656,7 +657,7 @@ export default function App() {
     } catch (error) { setRuntimeError(String(error)); }
   }
   // Agent mode is a per-session setting, saved like the other run parameters.
-  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "webSearch" | "agentWorkspace">>) {
+  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "codeMode" | "webSearch" | "agentWorkspace">>) {
     if (toolSavePending.current) return;
     toolSavePending.current = true;
     setSavingTools(true);
@@ -1061,7 +1062,7 @@ export default function App() {
                     <textarea
                       id="message-input"
                       ref={composer}
-                      placeholder={!cloudModel && effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : modelLabel ? `Nhắn cho ${modelLabel}...` : "Nhắn cho Lim..."}
+                      placeholder={!cloudModel && effective.codeMode ? "Giao việc lập trình trong thư mục dự án…" : !cloudModel && effective.agentMode ? "Giao việc cho model: mở trang, đọc hoặc sửa tệp…" : modelLabel ? `Nhắn cho ${modelLabel}...` : "Nhắn cho Lim..."}
                       value={draft}
                       readOnly={busy}
                       maxLength={20000}
@@ -1136,10 +1137,11 @@ export default function App() {
                           <option value="">Effort · Mặc định</option>
                           {effortOptions.map((effort) => <option key={effort} value={effort}>Effort · {effortLabel[effort]}</option>)}
                         </select>}
-                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={effective.agentMode ? "agent" : "chat"}
-                          disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent" })}>
+                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={effective.codeMode ? "code" : effective.agentMode ? "agent" : "chat"}
+                          disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent", codeMode: event.target.value === "code" })}>
                           <option value="chat">Chat</option>
                           <option value="agent">Agent</option>
+                          <option value="code">Code</option>
                         </select>
                         <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
                           aria-pressed={effective.webSearch} aria-label="Tìm web"
@@ -1176,6 +1178,12 @@ export default function App() {
                   </form>
                   {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={`connections:${session.id}`} session={session.id}
                     version={connectionVersion} openLink={(url) => { showBrowser(); void browser.open(url, true).catch((error: unknown) => setNotice(String(error))); }} />}
+                  {native && ready && effective.codeMode && !cloudModel && <div className="code-workspace">
+                    <FolderOpen size={13} aria-hidden="true" />
+                    {effective.agentWorkspace
+                      ? <span title={effective.agentWorkspace}>Thư mục dự án: {effective.agentWorkspace}</span>
+                      : <span>Chưa chọn thư mục dự án — <button type="button" className="link-button" onClick={() => setPage("settings")}>chọn trong Cài đặt</button></span>}
+                  </div>}
                   <div className="composer-hint">
                     <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
                     <span>

@@ -6,7 +6,7 @@ import type { InferenceSettings } from "./core";
 import "./inference.css";
 
 type Props = { sessionTitle: string; modelMax: number | null; open: boolean; settings: InferenceSettings; contextSize: number; ready: boolean; model: string; onClose: () => void; onDirty: (dirty: boolean) => void; onSave: (settings: InferenceSettings, contextSize: number) => Promise<void> };
-function modelParameters({ agentMode: _agent, webSearch: _web, agentWorkspace: _folder, ...parameters }: InferenceSettings) {
+function modelParameters({ agentMode: _agent, codeMode: _code, webSearch: _web, agentWorkspace: _folder, ...parameters }: InferenceSettings) {
   return parameters;
 }
 type ModelParameters = ReturnType<typeof modelParameters>;
