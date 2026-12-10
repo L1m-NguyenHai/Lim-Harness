@@ -53,6 +53,12 @@ impl AgentInfo {
         }
     }
 
+    /// The app may search the web before the model sees the request (with Tìm web on); Code
+    /// never does (spec 5.1).
+    pub fn searches_first(&self) -> bool {
+        self.id != "code"
+    }
+
     /// Code turns sample steadily: no repeat penalty (code repeats keywords, and the penalty broke
     /// tool calls), no top_p/top_k, temperature at most 0.3. Others keep the user's settings.
     pub fn sampling(&self, options: &mut Value) {
@@ -116,6 +122,14 @@ mod tests {
         assert_eq!(select(&s).id, "agent");
         s.code_mode = true;
         assert_eq!(select(&s).id, "code");
+    }
+
+    /// Spec 5.1: Code does not search the web before the model sees the request (file names and
+    /// pasted code would go to the search engine).
+    #[test]
+    fn code_does_not_search_first() {
+        assert!(!by_id("code").searches_first());
+        assert!(by_id("chat").searches_first() && by_id("agent").searches_first());
     }
 
     #[test]

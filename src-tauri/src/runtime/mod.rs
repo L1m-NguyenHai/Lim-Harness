@@ -113,8 +113,9 @@ pub struct Runtime {
     pub(crate) model_gate: Arc<RwLock<()>>,
     /// Agent steps waiting for the user's Allow/Deny, keyed by approval id.
     pub(crate) approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
-    /// Time each run spent waiting for approvals, keyed by run id; not counted in the turn limit.
-    pub(crate) approval_wait: Mutex<HashMap<String, Duration>>,
+    /// Time each run spent waiting for approvals, and when the current wait began, keyed by run
+    /// id; not counted in the turn limit.
+    pub(crate) approval_wait: Mutex<HashMap<String, (Duration, Option<std::time::Instant>)>>,
     pub(crate) memory_control: Mutex<()>,
     pub(crate) memory_cancel: watch::Sender<u64>,
     pub(crate) memory_running: AtomicBool,
@@ -122,6 +123,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// Time run `run` has spent waiting for approvals, the current wait included.
+    pub(crate) fn waited(&self, run: &str) -> Duration {
+        let Ok(wait) = self.approval_wait.lock() else { return Duration::ZERO };
+        wait.get(run).map_or(Duration::ZERO, |(total, since)| *total + since.map_or(Duration::ZERO, |s| s.elapsed()))
+    }
+
     pub fn new(store: Store) -> Result<Self, String> {
         let ollama = Ollama::new()?;
         Ok(Self {

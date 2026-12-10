@@ -84,3 +84,12 @@ pub fn relative_display(root: &Path, text: &str) -> String {
     }
     out
 }
+
+/// `text` with only its first line passed through `relative_display`: the rest of a tool result
+/// (file contents, command output) reaches the model as it is.
+pub fn relative_header(root: &Path, text: &str) -> String {
+    match text.split_once('\n') {
+        Some((head, rest)) => format!("{}\n{rest}", relative_display(root, head)),
+        None => relative_display(root, text),
+    }
+}

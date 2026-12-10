@@ -65,11 +65,20 @@ pub(crate) fn recent_turns(messages: &[Value], count: usize) -> Vec<(String, Str
     pairs.into_iter().skip(skip).collect()
 }
 
+/// An approval card on screen: its wait is left out of the turn limit, also while it lasts.
 pub(crate) struct PendingApproval<'a> {
-    pub(crate) runtime: &'a Runtime,
-    pub(crate) id: &'a str,
-    pub(crate) run: &'a str,
-    pub(crate) started: std::time::Instant,
+    runtime: &'a Runtime,
+    id: &'a str,
+    run: &'a str,
+}
+
+impl<'a> PendingApproval<'a> {
+    pub(crate) fn new(runtime: &'a Runtime, id: &'a str, run: &'a str) -> Self {
+        if let Ok(mut wait) = runtime.approval_wait.lock() {
+            wait.entry(run.to_string()).or_default().1 = Some(std::time::Instant::now());
+        }
+        Self { runtime, id, run }
+    }
 }
 
 impl Drop for PendingApproval<'_> {
@@ -77,9 +86,11 @@ impl Drop for PendingApproval<'_> {
         if let Ok(mut approvals) = self.runtime.approvals.lock() {
             approvals.remove(self.id);
         }
-        // The turn limit does not count the time the user took to decide.
         if let Ok(mut wait) = self.runtime.approval_wait.lock() {
-            *wait.entry(self.run.to_string()).or_default() += self.started.elapsed();
+            let entry = wait.entry(self.run.to_string()).or_default();
+            if let Some(since) = entry.1.take() {
+                entry.0 += since.elapsed();
+            }
         }
     }
 }
@@ -204,7 +215,7 @@ pub(crate) async fn run_turn(
             messages.push(json!({"role":"tool","tool_name":"project_tree","content":tree}));
         }
     }
-    let lookup = if !settings.web_search || question.is_empty() {
+    let lookup = if !settings.web_search || question.is_empty() || !agent.searches_first() {
         None
     } else if agent.guards {
         intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
@@ -451,7 +462,7 @@ pub(crate) async fn run_turn(
                 entry["approvalId"] = json!(id);
                 turn.steps[index] = entry.clone();
                 turn.emit(json!({"type":"agent_step","step":entry}));
-                let pending = PendingApproval { runtime, id: &id, run, started: std::time::Instant::now() };
+                let pending = PendingApproval::new(runtime, &id, run);
                 let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
                 drop(pending);
                 matches!(answer, Ok(Ok(true)))
@@ -479,7 +490,7 @@ pub(crate) async fn run_turn(
                 }
             };
             entry["status"] = json!(status);
-            let result = shown(result);
+            let result = match &workspace { Some(root) if agent.id == "code" => crate::agent::relative_header(root, &result), _ => result };
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
             entry.as_object_mut().map(|o| o.remove("approvalId"));
             turn.steps[index] = entry.clone();
@@ -553,6 +564,26 @@ mod tests {
         assert_eq!(crate::agent::relative_display(root, "Mã thoát: 0"), "Mã thoát: 0");
         assert_eq!(crate::agent::relative_display(root, r"Xem thư mục: \\?\C:\work\dự án"), "Xem thư mục: .");
         assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án2\x"), r"C:\work\dự án2\x");
+        // Results: only the header line; file contents and command output stay as they are.
+        let read = "\\\\?\\C:\\work\\dự án\\a.py (dòng 1–1 / 1)\n1│ DATA = r\"C:\\work\\dự án\\data\\in.csv\"";
+        assert_eq!(crate::agent::relative_header(root, read), "a.py (dòng 1–1 / 1)\n1│ DATA = r\"C:\\work\\dự án\\data\\in.csv\"");
+    }
+
+    /// The turn limit leaves out the time a card waits, while it waits too (a card shown at 800 s
+    /// of a 900 s turn must not be cancelled under the user).
+    #[test]
+    fn approval_wait_counts_while_waiting() {
+        let dir = std::env::temp_dir().join(format!("lim-wait-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
+        let pending = PendingApproval::new(&runtime, "a", "r");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(runtime.waited("r") >= Duration::from_millis(150), "{:?}", runtime.waited("r"));
+        drop(pending);
+        let after = runtime.waited("r");
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(runtime.waited("r"), after, "no longer counting once decided");
+        assert_eq!(runtime.waited("other"), Duration::ZERO);
     }
 
     /// qwen3.5:4b on 10/12 answered "Đã sửa lỗi … tất cả test đều qua" after the user denied the

@@ -45,7 +45,7 @@ impl Tool for Files {
                 }
             };
             // Code steps name files relative to the project folder.
-            let text = match ctx.workspace { Some(root) if ctx.agent == "code" => crate::agent::relative_display(root, &text), _ => text };
+            let text = match ctx.workspace { Some(root) if ctx.agent == "code" => crate::agent::relative_header(root, &text), _ => text };
             Ok(crate::agent::truncate(&text, ctx.cap))
         })
     }

@@ -64,7 +64,7 @@ fn shifted(text: &str, old: &str, new: &str) -> Option<Result<String, String>> {
     let lines: Vec<&str> = plain.split('\n').collect();
     let old_text = old.replace("\r\n", "\n");
     let old_lines: Vec<&str> = old_text.trim_end_matches('\n').split('\n').collect();
-    let (_, wanted) = dedent(&old_lines);
+    let (old_least, wanted) = dedent(&old_lines);
     if wanted.iter().all(String::is_empty) || old_lines.len() > lines.len() {
         return None;
     }
@@ -74,11 +74,15 @@ fn shifted(text: &str, old: &str, new: &str) -> Option<Result<String, String>> {
         [start] => {
             let block = &lines[*start..*start + old_lines.len()];
             let first = block.iter().find(|l| !l.trim().is_empty()).unwrap_or(&"");
-            let prefix: String = first.chars().take(dedent(block).0).collect();
+            // new moves by the same amount old was off, so its own nesting stays.
+            let shift = dedent(block).0 as isize - old_least as isize;
+            let pad = first.chars().next().filter(|c| *c == '\t').unwrap_or(' ').to_string();
             let new_text = new.replace("\r\n", "\n");
             let new_lines: Vec<&str> = new_text.trim_end_matches('\n').split('\n').collect();
-            let (least, _) = dedent(&new_lines);
-            let moved: Vec<String> = new_lines.iter().map(|l| if l.trim().is_empty() { String::new() } else { format!("{prefix}{}", l.chars().skip(least).collect::<String>()) }).collect();
+            let moved: Vec<String> = new_lines.iter().map(|l| if l.trim().is_empty() { String::new() } else {
+                let depth = (indent(l) as isize + shift).max(0) as usize;
+                format!("{}{}", pad.repeat(depth), l.trim_start_matches([' ', '\t']))
+            }).collect();
             let mut result: Vec<String> = lines[..*start].iter().map(|l| l.to_string()).collect();
             result.extend(moved);
             result.extend(lines[*start + old_lines.len()..].iter().map(|l| l.to_string()));
@@ -163,12 +167,19 @@ impl Tool for Edit {
         let (before, after) = plan(args)?;
         Ok(json!({"diff": line_diff(&before, &after)}))
     }
-    fn run<'a>(&'a self, args: &'a Value, _ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
+    fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
         Box::pin(async move {
+            // The path is checked again: a folder may have become a link while the user decided.
+            let root = ctx.workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?;
+            let file = crate::agent::workspace_path(root, "edit", arg(args, "path"))?;
+            let mut args = args.clone();
+            args["path"] = json!(file.display().to_string());
             // Planned again: the file may have changed while the user decided.
-            let (before, after) = plan(args)?;
-            let file = Path::new(arg(args, "path"));
-            super::files::write_file(file, &after)?;
+            let (before, after) = plan(&args)?;
+            if args["diff"].as_str().is_some_and(|shown| shown != line_diff(&before, &after)) {
+                return Err("Tệp đã thay đổi trong lúc chờ duyệt; đọc lại tệp rồi sửa lại.".into());
+            }
+            super::files::write_file(&file, &after)?;
             let verb = if before.is_empty() { "Đã tạo" } else { "Đã sửa" };
             Ok(format!("{verb} {}\n{}", file.display(), crate::agent::truncate(&line_diff(&before, &after), 1_500)))
         })
@@ -206,6 +217,10 @@ mod tests {
         assert_eq!(out, "def add(a, b):\n    return a + b\n\n\ndef multiply(a, b):\n    return a * b\n");
         let crlf = text.replace('\n', "\r\n");
         assert_eq!(apply_edit(&crlf, "  return a - b", "  return a + b", false).unwrap(), crlf.replace("a - b", "a + b"));
+        // new moves by the same amount as old (here -4): its own nesting stays.
+        let one = "def add(a, b):\n    return a - b\n";
+        let added = apply_edit(one, "        return a - b", "        return a + b\n\n    def subtract(a, b):\n        return a - b", false).unwrap();
+        assert_eq!(added, "def add(a, b):\n    return a + b\n\ndef subtract(a, b):\n    return a - b\n");
         // Two blocks match once indentation is ignored: still an error.
         assert!(apply_edit("if x:\n    y = 1\ny = 1\n", "      y = 1", "y = 2", false).is_err());
     }
@@ -257,6 +272,20 @@ mod tests {
         run(&resolved("new.py", "", "print(1)\n")).unwrap();
         assert_eq!(std::fs::read_to_string(base.join("new.py")).unwrap(), "print(1)\n");
         assert!(run(&resolved("a.py", "", "x")).unwrap_err().contains("đã có"));
+        // run checks the workspace again (a folder may become a link while the user decides).
+        let outside = std::env::temp_dir().join(format!("lim-outside-{}.py", uuid::Uuid::new_v4()));
+        std::fs::write(&outside, "x = 1\n").unwrap();
+        assert!(run(&json!({"path": outside.display().to_string(), "old_string": "x = 1", "new_string": "x = 2"})).is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "x = 1\n");
+        let _ = std::fs::remove_file(outside);
+        // The file changed after the diff was shown: the shown diff is not what would be written.
+        let mut approved = resolved("a.py", "x = 1", "x = 5");
+        approved["diff"] = tool.prepare(&approved, Some(&root)).unwrap()["diff"].clone();
+        std::fs::write(base.join("a.py"), "x = 1\ny = 3\nz = 0\n").unwrap();
+        assert!(run(&approved).is_ok(), "same change, other lines differ: the diff of the change is the same");
+        std::fs::write(base.join("a.py"), "w = 0\nx = 1\n").unwrap();
+        assert!(run(&approved).unwrap_err().contains("thay đổi"));
+        assert_eq!(std::fs::read_to_string(base.join("a.py")).unwrap(), "w = 0\nx = 1\n");
         let _ = std::fs::remove_dir_all(base);
     }
 }
