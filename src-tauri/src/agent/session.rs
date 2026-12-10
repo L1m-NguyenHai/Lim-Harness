@@ -104,6 +104,26 @@ pub(crate) fn outcome(step: Step, content: &str) -> Result<bool, String> {
 }
 
 /// Ends the turn with `text`; `reset` first clears what the model wrote.
+/// Asking again after a reply with neither text nor a call: without thinking, and with the same
+/// tools unless this is the last round, so a file the model writes on the retry still runs.
+pub(crate) fn answer_retry(request: &Value, thinks: bool, last_round: bool) -> Value {
+    let mut retry = json!({"model":request["model"],"messages":request["messages"],"stream":true,"options":request["options"]});
+    if thinks {
+        retry["think"] = json!(false);
+    }
+    if !last_round {
+        if let Some(tools) = request.get("tools") {
+            retry["tools"] = tools.clone();
+        }
+    }
+    retry
+}
+
+/// The calls of the retry: Ollama's, or ones a weak model wrote as JSON text.
+pub(crate) fn retry_calls(tool_calls: Vec<Value>, text: &str) -> Vec<Value> {
+    if tool_calls.is_empty() { crate::agent::calls_from_text(text) } else { tool_calls }
+}
+
 /// Output tokens a round may use: the context left after the request. Estimated from bytes, which
 /// over-counts, so Ollama stops before the window is full instead of dropping earlier tokens.
 pub(crate) fn output_room(context_size: usize, request: &Value) -> usize {
@@ -345,13 +365,20 @@ pub(crate) async fn run_turn(
         // Small models sometimes write the final answer inside an unclosed reasoning block, so
         // Ollama returns it as thinking with empty content. Ask once more for the answer only.
         if (calls.is_empty() || last_round) && matches!(step, Step::Done) && turn.content[before..].trim().is_empty() {
-            let mut retry = json!({"model":model,"messages":turn.messages,"stream":true,"options":request["options"]});
-            if thinks {
-                retry["think"] = json!(false);
-            }
+            let retry = answer_retry(&request, thinks, last_round);
             step = stream_chat(runtime, &retry, assistant, channel, run, session, &mut *turn.sequence, &mut *turn.content, thinking, metrics, model, context_size, &mut counts).await?;
             total_output += metrics.as_ref().and_then(|m| m.output_tokens).unwrap_or(0);
-            counts.tool_calls.clear();
+            let retried = std::mem::take(&mut counts.tool_calls);
+            if !last_round {
+                let from_text = retried.is_empty();
+                calls = retry_calls(retried, &turn.content[before..]);
+                // A call written as text is run, not shown.
+                if from_text && !calls.is_empty() {
+                    turn.content.truncate(before);
+                    let text = turn.content.clone();
+                    turn.emit(json!({"type":"text_reset","text":text}));
+                }
+            }
         }
         if calls.is_empty() || last_round || matches!(step, Step::Length) {
             let reply = Reply { done: matches!(step, Step::Done), ..reply };
@@ -648,6 +675,26 @@ mod tests {
         assert!(room > 6000 && room < 8192 - 1000, "room {room}");
         let full = json!({"messages":[{"role":"user","content":"x".repeat(30000)}]});
         assert_eq!(output_room(8192, &full), 512, "a full window still lets the model answer");
+    }
+
+    #[test]
+    fn asking_again_keeps_the_tools() {
+        let request = json!({"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,"options":{"num_predict":900},"tools":[{"type":"function"}]});
+        let retry = answer_retry(&request, true, false);
+        assert_eq!(retry["tools"], request["tools"], "a file written on the retry must still run");
+        assert_eq!(retry["think"], json!(false));
+        assert_eq!(retry["options"]["num_predict"], json!(900));
+        assert!(answer_retry(&request, false, true).get("tools").is_none(), "the last round has no tools");
+        assert!(answer_retry(&request, false, true).get("think").is_none());
+    }
+
+    #[test]
+    fn calls_on_the_retry_are_kept() {
+        let call = json!({"function":{"name":"write_file","arguments":{"path":"script.js","content":"x"}}});
+        assert_eq!(retry_calls(vec![call.clone()], ""), vec![call]);
+        let text = r#"{"name":"write_file","arguments":{"path":"script.js","content":"x"}}"#;
+        assert_eq!(retry_calls(Vec::new(), text).len(), 1, "a call written as text runs too");
+        assert!(retry_calls(Vec::new(), "Xong.").is_empty());
     }
 
     #[test]

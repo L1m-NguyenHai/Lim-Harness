@@ -102,15 +102,22 @@ impl Ollama {
         .map_err(|_| format!("Ollama không gửi dữ liệu trong {}; lượt đã dừng.", silence(idle)))?
         .map_err(|_| "Không kết nối được Ollama. Kiểm tra Ollama đang mở và model đã tải.")?;
         if !response.status().is_success() {
-            return Err(format!(
-                "Ollama trả HTTP {}. Kiểm tra model đã tải và đang khả dụng.",
-                response.status()
-            ));
+            let status = response.status().to_string();
+            return Err(http_error(&status, &response.text().await.unwrap_or_default()));
         }
         Ok(frames(
             StreamReader::new(response.bytes_stream().map_err(io::Error::other)),
             idle,
         ))
+    }
+}
+
+/// An HTTP error with Ollama's own reason when it sent one ("Ollama: XML syntax error …"), so a
+/// broken tool call is recognised and retried like one reported inside the stream.
+fn http_error(status: &str, body: &str) -> String {
+    match serde_json::from_str::<Value>(body).ok().and_then(|v| v["error"].as_str().map(str::to_string)) {
+        Some(error) => format!("Ollama: {}", error.chars().take(300).collect::<String>()),
+        None => format!("Ollama trả HTTP {status}. Kiểm tra model đã tải và đang khả dụng."),
     }
 }
 
@@ -210,6 +217,13 @@ mod tests {
 
     /// Ollama sends nothing while a model writes a tool call (a 1500-token write_file: one frame
     /// after 48 s, 10/12), so the silence allowed is set by the caller.
+    #[test]
+    fn http_errors_keep_ollamas_reason() {
+        let body = r#"{"error":"XML syntax error on line 3: element <function> closed by </parameter>"}"#;
+        assert_eq!(http_error("500 Internal Server Error", body), "Ollama: XML syntax error on line 3: element <function> closed by </parameter>");
+        assert_eq!(http_error("500 Internal Server Error", "oops"), "Ollama trả HTTP 500 Internal Server Error. Kiểm tra model đã tải và đang khả dụng.");
+    }
+
     #[test]
     fn silence_limit_is_the_callers() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
