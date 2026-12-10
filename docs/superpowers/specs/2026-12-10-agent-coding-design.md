@@ -76,7 +76,7 @@ tuyệt đối hoặc `..`. Luật quyền cho phép sau này đặt allow/deny 
   `run_command`; thêm `web_search`, `fetch_url` khi bật Tìm web. Không có công cụ trình duyệt.
 - **Thời gian và số vòng** *(quyết định của agent)*: hiện mọi lượt bị dừng cứng sau 300 giây
   (`runtime/turn.rs`) và tối đa 10 vòng model (`MAX_STEPS`). Một lượt code (đọc → sửa → chờ cho phép → chạy test →
-  sửa lại) dễ vượt cả hai. Agent code: giới hạn lượt 15 phút, **không tính thời gian chờ người dùng bấm cho phép**;
+  sửa lại) dễ vượt cả hai. Agent code: giới hạn lượt 30 phút (ban đầu 15 phút; đo 10/12: qwen3.5:4b viết trang GREEN LEAF 3 tệp mất 1.120 giây), **không tính thời gian chờ người dùng bấm cho phép**;
   tối đa 25 vòng; mỗi lệnh lấy `min(timeout, thời gian lượt còn lại)`. Chat/Agent giữ 300 giây và 10 vòng —
   giới hạn đặt trong `AgentInfo`.
 - Cần thư mục làm việc: nếu chưa chọn, lượt Code trả lời ngay bằng hướng dẫn chọn thư mục (không gọi model).
