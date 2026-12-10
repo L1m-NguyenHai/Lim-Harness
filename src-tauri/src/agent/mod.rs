@@ -1,6 +1,16 @@
 //! Agent mode: tools the local model calls through Ollama tool calling, plus the helpers that
-//! keep small models on track. Sections: (1) prompt and tool specs, (2) intent: reading the
-//! request, (3) turn context, (4) weak-model repairs, (5) URL checks, (6) tool implementations.
+//! keep small models on track. Laid out after anomalyco/opencode (MIT; structure only, no code
+//! copied): agents as configuration, a tool registry, permission rules and a session loop.
+//!
+//! - `agents.rs`: the built-in agents ("agent", "chat"): tools, instructions, rules, guards on/off.
+//! - `tool/`: the tool registry, one file per tool group (clock, web, browser, files).
+//! - `permission.rs`: allow/ask/deny rules on (action, resource); the last match wins.
+//! - `session.rs`: one agent turn: prepare it, then rounds of model call → tool calls.
+//! - `guards/`: the small-model rules hooked into the session (nudge, lookup, open, answer,
+//!   grounding, duplicate), each with the measurements that motivated it.
+//! - `intent.rs`: the decision model reading the request; `context.rs`: what earlier turns found;
+//!   `repair.rs`: fixing calls weak models get wrong; `urls.rs`, `pages.rs`: URL and page checks;
+//!   `prompt.rs`: instructions and the tool lists per turn; `tools_impl.rs`: shared text helpers.
 //!
 //! File tools stay inside the session workspace. Changes and browser clicks/typing require approval.
 pub use harness_core::workspace::{workspace_path, workspace_root};
