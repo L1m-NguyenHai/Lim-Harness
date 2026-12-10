@@ -42,6 +42,22 @@ Biến `OPEN_HARNESS_HOME` đổi thư mục gốc (dùng cho thử nghiệm). S
 
 ## Viết plugin
 
+### Bắt đầu nhanh
+
+```powershell
+open-harness plugins new weather
+open-harness plugins validate weather
+open-harness plugins pack weather -o weather.zip
+open-harness plugins install weather.zip
+```
+
+- `new` chép mẫu ở `sdk/plugin/template`, thay id và tiền tố tên tool. Mẫu có một tool đọc (gọi API GitHub công khai) và một tool ghi cần người dùng duyệt.
+- Thư mục mới có sẵn `harness-plugin.d.ts` (kiểu của `host` và các hàm export) và `plugin.schema.json`. VS Code dùng hai tệp này để gợi ý và báo lỗi trong `main.js` (`// @ts-check`) và `plugin.json` (`"$schema"`). Kiểm tra kiểu bằng dòng lệnh:
+  `npx tsc --noEmit --checkJs --allowJs --target es2022 --module es2022 --lib es2022 main.js`.
+- `validate` kiểm tra giống lúc cài: manifest, giới hạn 200 tệp / 5 MB, tệp entry và icon. Ngoài ra nó nạp module trong sandbox, nhưng không chạy hàm nào, để bắt lỗi cú pháp, lời gọi `host` ở cấp module, và hàm `tool`/`action` chưa export dù manifest có khai báo.
+- `pack` chạy `validate` rồi nén. Các tệp chỉ dành cho trình soạn thảo (`.d.ts`, `tsconfig.json`, tệp ẩn) và khoá `$schema` không được đưa vào gói.
+- `scripts/pack-plugins.ps1` đóng gói các plugin trong `plugins/` bằng chính lệnh `pack`.
+
 Một plugin là một thư mục (hoặc `.zip` chứa thư mục đó) có `plugin.json` và tệp JS ES module. Mã chạy trong sandbox QuickJS nhúng trong app: không có Node, không có hệ thống tệp hay tiến trình, chỉ có `host` bên dưới.
 
 ### `plugin.json`

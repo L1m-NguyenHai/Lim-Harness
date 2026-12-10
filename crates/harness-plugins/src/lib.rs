@@ -6,6 +6,7 @@
 //! See `docs/plugins.md` for the plugin author's view.
 
 pub mod http;
+pub mod kit;
 pub mod manifest;
 pub mod oauth;
 pub mod registry;

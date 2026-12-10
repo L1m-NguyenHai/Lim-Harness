@@ -60,7 +60,9 @@ const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
 type ToolPage = Exclude<Page, "chat">;
 type Attachment = { name: string; text: string };
 type ComposerDraft = { text: string; attachment: Attachment | null };
-type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string };
+type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string; masked: Record<string, number> };
+/** Ollama cloud models run off this machine; the native side masks what they receive. */
+const ollamaCloud = (model: string) => /[-:]cloud$/i.test(model.trim());
 const MarkdownReply = lazy(() => import("./MarkdownReply"));
 const chatGptPrefix = "chatgpt:";
 const effortLabel: Record<string, string> = {
@@ -1121,7 +1123,7 @@ export default function App() {
                     {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">Nội dung dùng {payloadBytes.toLocaleString("vi-VN")} / {cloudModel ? "8.000" : messageLimitLabel} byte UTF-8. Hãy rút gọn trước khi gửi.</p>}
                     {review && <section className="cloud-review" aria-labelledby="cloud-review-title">
                       <strong id="cloud-review-title">Tin sẽ gửi tới {modelLabel}{review.effort && ` · Effort ${effortLabel[review.effort]}`}</strong>
-                      <p>Đã lọc các mẫu nhạy cảm nhận diện được. Hãy kiểm tra tên riêng và chi tiết cần giữ kín.</p>
+                      <p>Đã che {Object.entries(review.masked ?? {}).map(([kind, n]) => `${n} ${kind}`).join(", ") || "không mục nào"}. Câu trả lời sẽ được đổi lại giá trị thật trên máy. Hãy kiểm tra chi tiết cần giữ kín mà bộ lọc chưa nhận ra.</p>
                       <pre>{review.text}</pre>
                       <div className="vault-controls">
                         <button type="button" className="primary-button" onClick={() => void send(review)}>Gửi tới ChatGPT</button>
@@ -1130,7 +1132,7 @@ export default function App() {
                     </section>}
                   </form>
                   <div className="composer-hint">
-                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
+                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : ollamaCloud(selectedModel) ? "Ollama cloud · che dữ liệu nhạy cảm trước khi gửi" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
                     <span>
                       <kbd>Enter</kbd> gửi · <kbd>Shift Enter</kbd> xuống dòng
                     </span>

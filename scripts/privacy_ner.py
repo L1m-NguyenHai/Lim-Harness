@@ -1,4 +1,7 @@
-"""Windows Open Harness CPU NER worker. Stdout carries JSON lines only."""
+"""Windows Open Harness CPU NER worker. Stdout carries JSON lines only.
+
+The model is chosen by LIM_NER_MODEL / LIM_NER_REVISION (default: NlpHUST, a placeholder).
+Labels PER/LOC/ORG are read as PERSON/LOCATION/ORGANIZATION; others are ignored."""
 import json
 import os
 from pathlib import Path
@@ -6,11 +9,12 @@ import subprocess
 import sys
 import venv
 
-MODEL = "NlpHUST/ner-vietnamese-electra-base"
-REVISION = "0292941f879af923edf4acf5b082b41f7492b352"
+MODEL = os.environ.get("LIM_NER_MODEL") or "NlpHUST/ner-vietnamese-electra-base"
+REVISION = os.environ.get("LIM_NER_REVISION") or "0292941f879af923edf4acf5b082b41f7492b352"
 FILES = ["config.json", "model.safetensors", "special_tokens_map.json",
          "tokenizer.json", "tokenizer_config.json", "vocab.txt"]
 LABELS = {"PERSON", "LOCATION", "ORGANIZATION"}
+ALIASES = {"PER": "PERSON", "LOC": "LOCATION", "ORG": "ORGANIZATION"}
 MAX_TEXT_BYTES = 12_000
 
 
@@ -33,7 +37,7 @@ def setup(root):
                    check=True, stdout=sys.stderr)
     subprocess.run([str(python), "-I", "-c", WORKER_SOURCE,
                     "prepare", str(root)], check=True, stdout=sys.stderr)
-    marker.write_text(REVISION, encoding="ascii")
+    marker.write_text(f"{MODEL}@{REVISION}", encoding="ascii")
 
 
 def load(root):
@@ -69,29 +73,34 @@ def detect(runtime, text):
     offsets = enc.pop("offset_mapping").tolist()
     enc.pop("overflow_to_sample_mapping")
     with torch.inference_mode():
-        tags = model(**enc).logits.argmax(dim=-1).tolist()
+        probs = model(**enc).logits.softmax(dim=-1)
+        best = probs.max(dim=-1)
+        tags = best.indices.tolist()
+        scores = best.values.tolist()
 
     # Prefer the window where that token has the most context on both sides.
     predictions = {}
-    for window, window_tags in zip(offsets, tags):
-        tokens = [(start, end, tag) for (start, end), tag in zip(window, window_tags) if start < end]
-        for index, (start, end, tag) in enumerate(tokens):
+    for window, window_tags, window_scores in zip(offsets, tags, scores):
+        tokens = [(start, end, tag, score) for (start, end), tag, score in zip(window, window_tags, window_scores) if start < end]
+        for index, (start, end, tag, score) in enumerate(tokens):
             near_edge = min(index, len(tokens) - index - 1)
             key = (start, end)
             if key not in predictions or near_edge > predictions[key][0]:
-                predictions[key] = (near_edge, model.config.id2label[tag])
+                predictions[key] = (near_edge, model.config.id2label[tag], score)
 
     spans = []
     current = None
-    for (start, end), (_, tag) in sorted(predictions.items()):
+    for (start, end), (_, tag, score) in sorted(predictions.items()):
         prefix, _, kind = tag.partition("-")
+        kind = ALIASES.get(kind, kind)
         if kind not in LABELS:
             current = None
             continue
         if current and current["label"] == kind and (prefix == "I" or start == current["end"]):
             current["end"] = max(current["end"], end)
+            current["score"] = min(current["score"], score)
         else:
-            current = {"label": kind, "start": start, "end": end}
+            current = {"label": kind, "start": start, "end": end, "score": score}
             spans.append(current)
     return spans
 

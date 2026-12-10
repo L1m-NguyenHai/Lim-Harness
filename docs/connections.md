@@ -34,5 +34,4 @@ Chạy một instance Node trên máy chủ do dự án quản lý, phía sau re
 
 ## NER tiếng Việt
 
-Trong **Cài đặt → Bộ lọc riêng tư**, chọn **Cài NER**, sau đó bật **Dùng NER cho tin gửi ChatGPT**. Cần Python 3.11 x64 và Internet cho lần cài. Model tạm là [NlpHUST Electra ở revision được ghim](https://huggingface.co/NlpHUST/ner-vietnamese-electra-base/tree/0292941f879af923edf4acf5b082b41f7492b352). App tải trọng số SafeTensors và chạy inference local trên CPU. Chọn **Đo trên mẫu tiếng Việt** để xem precision, recall và F1 theo nhãn. Đây là mẫu đánh giá nhỏ của Open Harness.
-
+NER là một phần của bộ lọc cho mọi model online (ChatGPT, Ollama `-cloud`); xem [privacy.md](privacy.md). Trong **Cài đặt → Bộ lọc cho model online**, chọn **Cài NER**, sau đó bật **Dùng NER cho mọi model online**. Cần Python 3.11 x64 và Internet cho lần cài. Model mặc định là [NlpHUST Electra ở revision được ghim](https://huggingface.co/NlpHUST/ner-vietnamese-electra-base/tree/0292941f879af923edf4acf5b082b41f7492b352), là model giữ chỗ và thay được. App tải trọng số SafeTensors và chạy inference local trên CPU. Chọn **Đo trên mẫu tiếng Việt** để xem precision, recall và F1 theo nhãn trên mẫu nhỏ của Open Harness.

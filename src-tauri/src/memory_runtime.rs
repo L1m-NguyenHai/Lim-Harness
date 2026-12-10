@@ -3,7 +3,6 @@ use crate::{
     memory::{self, MemorySource},
     runtime::Runtime,
     storage::{MemoryJob, Message},
-    vault,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1119,25 +1118,35 @@ fn release_background(runtime: &Runtime, guard: OwnedRwLockWriteGuard<()>) {
     runtime.memory_running.store(false, Ordering::SeqCst);
 }
 
-pub fn record_hit(record: &memory::MemoryRecord) -> vault::VaultHit {
-    let category = match record.category.as_str() {
-        "preference" => "Sở thích của người dùng",
-        "personal" => "Thông tin cá nhân của người dùng",
-        "work" => "Công việc / quyết định",
-        other => other,
-    };
-    vault::VaultHit {
-        path: record.path.clone(),
-        title: record.title.clone(),
-        excerpt: format!("{category}: {}", record.content),
-        memory_id: Some(record.id.clone()),
-        revision: Some(record.revision.clone()),
+/// Memories for a chat turn: keyword match plus, when an embedding model is installed in
+/// Ollama, semantic similarity, reordered by past citations and recent use.
+pub async fn recall_for_turn(runtime: &Runtime, path: &str, query: &str) -> Result<memory::MemoryList, String> {
+    recall_with(runtime, harness_core::ollama::BASE, path, query).await
+}
+async fn recall_with(runtime: &Runtime, base: &str, path: &str, query: &str) -> Result<memory::MemoryList, String> {
+    let chosen = runtime.store.setting("memory_embedding_model").unwrap_or_default();
+    harness_memory::recall::recall(&runtime.client, base, &runtime.store, Some(&chosen), path, query).await
+}
+/// After a completed answer: every memory given to the model counts as recalled, and the
+/// ones the answer cites as [vault:N] count as cited. Errors only lose a ranking signal.
+pub fn note_usage(runtime: &Runtime, assistant: &Message) {
+    let Some(sources) = &assistant.sources else { return };
+    let Ok(path) = memory_target(runtime) else { return };
+    let (recalled, cited) = usage_from_answer(sources, &assistant.text);
+    if !recalled.is_empty() {
+        let _ = runtime.store.record_memory_usage(&path, &recalled, &cited);
     }
 }
+pub use harness_memory::recall::record_hit;
+#[cfg(test)]
+use harness_memory::recall::{pick_embedding_model, usage_from_answer};
+#[cfg(not(test))]
+use harness_memory::recall::usage_from_answer;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault;
     use std::{
         fs,
         io::{Read, Write},
@@ -1174,6 +1183,126 @@ mod tests {
         }
     }
 
+    /// Fake Ollama /api/embed: dimension 0 for drinks, 1 for code. Returns the request count.
+    fn embed_server(requests: usize) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut bodies = Vec::new();
+            for _ in 0..requests {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut data = Vec::new();
+                let mut chunk = [0; 4096];
+                let body = loop {
+                    let n = socket.read(&mut chunk).unwrap();
+                    assert!(n > 0);
+                    data.extend_from_slice(&chunk[..n]);
+                    let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                    let headers = String::from_utf8_lossy(&data[..end]).to_lowercase();
+                    let len: usize = headers.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap();
+                    if data.len() >= end + 4 + len {
+                        break serde_json::from_slice::<Value>(&data[end + 4..end + 4 + len]).unwrap();
+                    }
+                };
+                let vectors: Vec<Vec<f32>> = body["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|text| {
+                        let text = memory::normalize(text.as_str().unwrap());
+                        let drink = ["uong", "tra", "ca phe"].iter().any(|w| text.contains(w));
+                        let code = ["rust", "code"].iter().any(|w| text.contains(w));
+                        vec![f32::from(u8::from(drink)), f32::from(u8::from(code)), 0.2]
+                    })
+                    .collect();
+                let reply = json!({"embeddings": vectors}).to_string();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+                bodies.push(body);
+            }
+            bodies
+        });
+        (base, handle)
+    }
+    /// Embeddings find a reworded fact, vectors are cached by content, and a cited answer
+    /// is counted for later ranking.
+    #[tokio::test]
+    async fn embeddings_and_citations_feed_recall() {
+        let fixture = Fixture::new();
+        let runtime = fixture.runtime();
+        let path = runtime.store.setting("vault").unwrap();
+        runtime.store.set_setting("memory_embedding_model", "test-embed").unwrap();
+        let tea = memory::create(&path, "Trà", "preference", "Người dùng thích trà xanh.", &[], "tea").unwrap().record;
+        memory::create(&path, "Ngôn ngữ", "work", "Dự án viết bằng Rust.", &[], "rust").unwrap();
+        let (base, server) = embed_server(2);
+        let question = "Buổi sáng mình hay chọn gì?";
+        assert!(memory::recall(&path, question).unwrap().records.is_empty(), "keywords alone miss it");
+        let found = recall_with(&runtime, &base, &path, "Sáng nay nên uống gì?").await.unwrap();
+        assert_eq!(found.records.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), [tea.id.clone()]);
+        // Second turn: only the question is embedded; both memories come from the cache.
+        recall_with(&runtime, &base, &path, "Sáng nay nên uống gì?").await.unwrap();
+        let bodies = server.join().unwrap();
+        assert_eq!(bodies[0]["input"].as_array().unwrap().len(), 3);
+        assert_eq!(bodies[1]["input"].as_array().unwrap().len(), 1);
+        // No embedding server: keyword ranking still works.
+        assert_eq!(recall_with(&runtime, "http://127.0.0.1:9", &path, "trà xanh").await.unwrap().records.len(), 1);
+
+        let hit = record_hit(&tea);
+        let other = vault::VaultHit { path: "Notes/a.md".into(), title: "a".into(), excerpt: "a".into(), memory_id: None, revision: None };
+        let (recalled, cited) = usage_from_answer(&[other, hit], "Bạn thích trà xanh [vault:2].");
+        assert_eq!((recalled.clone(), cited.clone()), (vec![tea.id.clone()], vec![tea.id.clone()]));
+        runtime.store.record_memory_usage(&path, &recalled, &cited).unwrap();
+        runtime.store.record_memory_usage(&path, &recalled, &[]).unwrap();
+        let usage = &runtime.store.memory_usage(&path).unwrap()[&tea.id];
+        assert_eq!((usage.recalled, usage.cited), (2, 1));
+        assert!(pick_embedding_model(&["llama3:8b".into(), "nomic-embed-text:latest".into(), "bge-m3:latest".into()]).as_deref() == Some("bge-m3:latest"));
+        assert!(pick_embedding_model(&["llama3:8b".into()]).is_none());
+    }
+    /// Real embeddings: each reworded question finds its memory, unrelated ones find nothing.
+    /// Run: LIM_EMBED_LIVE_MODEL=bge-m3 cargo test --lib live_embedding_recall -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "Requires local Ollama with an embedding model in LIM_EMBED_LIVE_MODEL"]
+    async fn live_embedding_recall() {
+        let model = std::env::var("LIM_EMBED_LIVE_MODEL").unwrap_or_else(|_| "bge-m3".into());
+        let fixture = Fixture::new();
+        let runtime = fixture.runtime();
+        let path = runtime.store.setting("vault").unwrap();
+        runtime.store.set_setting("memory_embedding_model", &model).unwrap();
+        let facts = [
+            ("Trà", "Người dùng thích trà xanh."),
+            ("Ngôn ngữ dự án", "Dự án Lim Harness viết bằng Rust và React."),
+            ("Nơi ở", "Người dùng sống ở Hà Nội."),
+            ("Lịch học", "Người dùng học tiếng Nhật vào tối thứ Ba."),
+            ("Thú cưng", "Người dùng nuôi một con mèo tên Mướp."),
+        ];
+        let ids: Vec<String> = facts
+            .iter()
+            .enumerate()
+            .map(|(i, (title, content))| memory::create(&path, title, "fact", content, &[], &format!("op-{i}")).unwrap().record.id)
+            .collect();
+        let cases = [
+            ("Sáng nay nên uống gì?", Some(0)),
+            ("Tôi hay uống loại đồ uống nào?", Some(0)),
+            ("App này code bằng ngôn ngữ gì?", Some(1)),
+            ("Mình đang ở thành phố nào?", Some(2)),
+            ("Tuần này tôi có lớp ngoại ngữ hôm nào?", Some(3)),
+            ("Con vật nhà tôi tên gì?", Some(4)),
+            ("2 + 2 bằng bao nhiêu?", None),
+            ("Thời tiết hôm nay thế nào?", None),
+            ("Viết giúp tôi một bài thơ về biển.", None),
+        ];
+        let (mut keyword_hits, mut hits) = (0, 0);
+        for (question, want) in cases {
+            let keyword = memory::recall(&path, question).unwrap().records.first().map(|r| r.id.clone());
+            let found = recall_for_turn(&runtime, &path, question).await.unwrap().records.first().map(|r| r.id.clone());
+            let want = want.map(|i| ids[i].clone());
+            keyword_hits += usize::from(keyword == want);
+            hits += usize::from(found == want);
+            println!("{question:45} keyword={} embedding={}", keyword == want, found == want);
+        }
+        println!("top-1 correct: keyword {keyword_hits}/{n}, with {model} {hits}/{n}", n = cases.len());
+        assert_eq!(hits, cases.len());
+    }
     /// Reset: sessions and DB memories go, settings stay, and the backup still has everything.
     #[test]
     fn reset_keeps_settings_and_backs_up_first() {

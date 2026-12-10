@@ -26,6 +26,7 @@ impl Services for DesktopServices {
         if model.trim().is_empty() {
             return Err("Chọn một model Ollama trong Cài đặt để soạn bản nháp.".into());
         }
+        crate::privacy::local_only(&model, "Soạn bản nháp cho plugin")?;
         let _model = self
             .runtime
             .model_gate
@@ -77,6 +78,7 @@ pub(crate) async fn local_draft(runtime: &Runtime, system: &str, prompt: &str) -
     if model.trim().is_empty() {
         return Err("Chọn một model Ollama trong Cài đặt để soạn bản nháp.".into());
     }
+    crate::privacy::local_only(&model, "Soạn bản nháp")?;
     let _model = runtime
         .model_gate
         .try_read()

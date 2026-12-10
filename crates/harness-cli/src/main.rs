@@ -1,4 +1,8 @@
+mod cookbook;
+mod privacy;
 mod engine;
+mod memory;
+mod mcp;
 mod plugins;
 mod store;
 mod tasks;
@@ -28,6 +32,9 @@ Open Harness CLI v0.1
   open-harness doctor                              Kiểm tra Ollama
   open-harness tasks add NAME -- EXE [ARGS...]      Đăng ký tác vụ của workspace
   open-harness tasks list                          Xem tác vụ của workspace
+  open-harness memory …                            Bộ nhớ dùng chung với app (xem memory --help)
+  open-harness mcp [--allow-write]                 MCP server qua stdio cho agent khác
+  open-harness privacy …                           Bộ lọc cho model online (xem privacy --help)
 ";
 
 struct Args {
@@ -72,6 +79,19 @@ fn root(path: Option<&str>) -> Result<PathBuf, String> {
     harness_core::workspace::workspace_root(
         absolute.to_str().ok_or("Tên workspace không phải UTF-8.")?,
     )
+}
+
+/// Current branch for the footer; empty when git is missing or this is not a repository.
+fn git_branch(root: &Path) -> String {
+    std::process::Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|branch| branch.trim().chars().take(80).collect())
+        .unwrap_or_default()
 }
 
 fn display(path: &Path) -> String {
@@ -126,6 +146,18 @@ async fn one_shot(
     jsonl: bool,
 ) -> Result<u8, String> {
     let (tx, mut rx) = mpsc::channel(24);
+    let shield = privacy::shield();
+    let online = privacy::online(model);
+    let store = Store::open(root).ok();
+    let recalled = match &store {
+        Some(store) => memory::recall_for_turn(store, ollama.client(), prompt).await,
+        None => None,
+    };
+    let hits = recalled.as_ref().map_or(&[][..], |(_, hits)| hits.as_slice());
+    let mut answer = String::new();
+    if online && !jsonl {
+        eprintln!("{}", privacy::ONLINE_NOTICE);
+    }
     let job = engine::generate(
         ollama,
         Turn {
@@ -136,6 +168,8 @@ async fn one_shot(
             files: &[],
             build: false,
             tasks: &[],
+            shield: online.then_some((&shield, "run")),
+            memory: hits,
         },
         tx,
     );
@@ -156,6 +190,7 @@ async fn one_shot(
             update = rx.recv(), if open => match update {
                 Some(Event::FirstChunk(_) | Event::Activity(_) | Event::Thinking(_)) => {},
                 Some(Event::Delta(text)) => {
+                    answer.push_str(&text);
                     let text = safe_terminal(&text);
                     if jsonl { writeln!(stdout, "{}", json!({"type":"delta","text":text})) }
                     else { write!(stdout, "{text}") }.map_err(|e| e.to_string())?;
@@ -163,11 +198,19 @@ async fn one_shot(
                 }
                 Some(Event::Metrics { context_tokens, tokens_per_sec }) => metrics=Some((context_tokens,tokens_per_sec)),
                 Some(Event::Approval { reply, .. }) => { let _ = reply.send(false); }
+                Some(Event::Masked(report)) => {
+                    let _ = Store::open(root).and_then(|store| store.log_privacy(model, &report));
+                    if jsonl { writeln!(stdout, "{}", json!({"type":"masked","counts":report.counts,"ner":report.ner})).map_err(|e| e.to_string())?; }
+                    else { eprintln!("Đã che trước khi gửi: {}", report.summary()); }
+                }
                 None => open = false,
             },
             result = &mut job, if completed.is_none() => completed = Some(result.map(|_| 0)),
         }
     };
+    if let (Some(store), Some((target, hits)), Ok(0)) = (&store, &recalled, &result) {
+        memory::note_usage(store, target, hits, &answer);
+    }
     match result {
         Ok(code) => {
             if jsonl {
@@ -199,6 +242,9 @@ struct Interactive {
     session: String,
     model: String,
     build: bool,
+    shield: harness_privacy::Shield,
+    /// Sessions already told that their model runs online.
+    warned: std::collections::HashSet<String>,
 }
 
 enum Exit {
@@ -224,8 +270,16 @@ impl Interactive {
             self.store.set_model(&self.model)?;
             let _ = ui.send(Update::Model(self.model.clone())).await;
         }
+        let online = privacy::online(&self.model);
+        if online && self.warned.insert(self.session.clone()) {
+            let _ = ui.send(Update::Notice(privacy::ONLINE_NOTICE.into())).await;
+        }
         let history = self.store.history(&self.session)?;
         let registered = self.store.tasks()?;
+        let recalled = memory::recall_for_turn(&self.store, self.ollama.client(), &text).await;
+        if let Some((_, hits)) = &recalled {
+            let _ = ui.send(Update::Activity(format!("Dùng {} ghi nhớ liên quan", hits.len()))).await;
+        }
         let id = self.store.begin(&self.session, &text)?;
         let (tx, mut rx) = mpsc::channel(24);
         let mut written = Instant::now();
@@ -242,6 +296,8 @@ impl Interactive {
                     files: &files,
                     build: self.build,
                     tasks: &registered,
+                    shield: online.then_some((&self.shield, self.session.as_str())),
+                    memory: recalled.as_ref().map_or(&[][..], |(_, hits)| hits.as_slice()),
                 },
                 tx,
             );
@@ -286,6 +342,12 @@ impl Interactive {
                         Some(Event::Metrics { context_tokens, tokens_per_sec }) => {
                             let _ = ui.send(Update::Metrics { context_tokens, tokens_per_sec }).await;
                         }
+                        Some(Event::Masked(report)) => {
+                            self.store.log_privacy(&self.model, &report)?;
+                            if report.total() > 0 {
+                                let _ = ui.send(Update::Activity(format!("Đã che trước khi gửi: {}", report.summary()))).await;
+                            }
+                        }
                         None => open = false,
                     },
                     result = &mut generate, if completed.is_none() => {
@@ -298,6 +360,9 @@ impl Interactive {
             }
         };
         self.store.finish(&id, &output, status)?;
+        if let (Some((target, hits)), "done") = (&recalled, status) {
+            memory::note_usage(&self.store, target, hits, &output);
+        }
         if let Some(error) = error {
             return Err(error);
         }
@@ -335,6 +400,42 @@ impl Interactive {
                 self.store.set_model(model)?;
                 self.model = model.to_string();
                 let _ = ui.send(Update::Model(self.model.clone())).await;
+            }
+            Command::Cookbook => {
+                let rows = cookbook::menu_rows(self.ollama.client()).await?;
+                let _ = ui.send(Update::Cookbook(rows)).await;
+            }
+            Command::CookbookLoad(model) => {
+                let (progress, mut lines) = mpsc::unbounded_channel::<String>();
+                let job = cookbook::prepare(self.ollama.client(), &model, move |line| {
+                    let _ = progress.send(line);
+                });
+                tokio::pin!(job);
+                let _ = ui.send(Update::Working(format!("Chuẩn bị {}", safe_terminal(&model)))).await;
+                // Ctrl+C drops the request; Ollama keeps what it has downloaded for next time.
+                let outcome = loop {
+                    tokio::select! {
+                        result = &mut job => break Some(result),
+                        Some(line) = lines.recv() => { let _ = ui.send(Update::Working(safe_terminal(&line))).await; }
+                        command = commands.recv() => match command {
+                            Some(Command::Cancel) => break None,
+                            Some(Command::Quit) | None => return Ok(false),
+                            _ => {}
+                        },
+                    }
+                };
+                let notice = match outcome {
+                    Some(Ok(name)) => {
+                        self.store.set_model(&name)?;
+                        self.model = name;
+                        let _ = ui.send(Update::Model(self.model.clone())).await;
+                        format!("Đã nạp {} và chuyển sang model này.", safe_terminal(&self.model))
+                    }
+                    Some(Err(error)) => safe_terminal(&error),
+                    None => "Đã dừng. Ollama giữ phần đã tải để lần sau tải tiếp.".into(),
+                };
+                let _ = ui.send(Update::Done).await;
+                let _ = ui.send(Update::Notice(notice)).await;
             }
             Command::SetBuild(build) => self.build = build,
             Command::FindFiles(query) => {
@@ -399,12 +500,13 @@ async fn interactive(
             },
         },
     };
-    let ui = tui::UiState::new(
+    let mut ui = tui::UiState::new(
         display(&root),
         model.clone(),
         title,
         store.history(&session)?,
     );
+    ui.set_branch(&git_branch(&root));
     let mut app = Interactive {
         root,
         store,
@@ -412,6 +514,8 @@ async fn interactive(
         session,
         model,
         build: false,
+        shield: privacy::shield(),
+        warned: Default::default(),
     };
     let (tx, mut commands) = mpsc::channel(20);
     let (updates, rx) = mpsc::channel(48);
@@ -437,7 +541,10 @@ async fn app() -> Result<u8, String> {
     let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
     if matches!(cmd.first(), Some(&"--help" | &"-h" | &"help")) {
         print!("{HELP}");
+        print!("{}", cookbook::HELP);
         print!("{}", plugins::HELP);
+        print!("{}", memory::HELP);
+        print!("{}", privacy::HELP);
         return Ok(0);
     }
     if let ["plugins", rest @ ..] = cmd.as_slice() {
@@ -464,6 +571,14 @@ async fn app() -> Result<u8, String> {
     }
     let ollama = Ollama::new()?;
     match cmd.as_slice() {
+        ["cookbook", "--help" | "-h" | "help"] => {
+            print!("{}", cookbook::HELP);
+            Ok(0)
+        }
+        ["cookbook", rest @ ..] => cookbook::command(rest, &root(args.workspace.as_deref())?, &ollama).await,
+        ["privacy", rest @ ..] => privacy::command(rest, &root(args.workspace.as_deref())?).await,
+        ["memory", rest @ ..] => memory::command(rest, &root(args.workspace.as_deref())?, ollama.client()).await,
+        ["mcp", rest @ ..] => mcp::run(rest, &root(args.workspace.as_deref())?, ollama.client().clone()).await,
         ["models"] | ["doctor"] => {
             let names = ollama.model_names().await?;
             if cmd[0] == "doctor" {

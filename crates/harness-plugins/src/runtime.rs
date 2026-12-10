@@ -286,6 +286,54 @@ fn message(ctx: &rquickjs::Ctx<'_>, error: rquickjs::Error, deadline: &Mutex<Ins
     format!("Lỗi khi chạy plugin: {error}")
 }
 
+/// Loads the module without running any export and lists the functions it exports.
+/// Host calls fail here, so code that reaches the network at load time is reported.
+pub(crate) fn exports(manifest: &Manifest, source: &str) -> Result<Vec<String>, String> {
+    let (entry, source) = (manifest.entry.clone(), source.to_string());
+    std::thread::Builder::new()
+        .name("plugin-check".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let deadline = Arc::new(Mutex::new(Instant::now() + Duration::from_secs(5)));
+            let runtime = Runtime::new().map_err(|e| e.to_string())?;
+            runtime.set_memory_limit(MEMORY);
+            runtime.set_max_stack_size(STACK);
+            let watch = deadline.clone();
+            runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > *watch.lock().unwrap())));
+            let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+            context.with(|ctx| -> Result<Vec<String>, String> {
+                let fail = |error| message(&ctx, error, &deadline);
+                let raw = Object::new(ctx.clone()).map_err(fail)?;
+                for name in HOST_FUNCTIONS {
+                    let function = Function::new(ctx.clone(), move |_: String| -> String {
+                        json!({"e": format!("host.{name} không chạy khi nạp plugin; gọi trong hàm export.")}).to_string()
+                    })
+                    .map_err(fail)?;
+                    raw.set(*name, function).map_err(fail)?;
+                }
+                ctx.globals().set("__h", raw).map_err(fail)?;
+                ctx.eval::<(), _>(PRELUDE).map_err(fail)?;
+                let declared = Module::declare(ctx.clone(), entry, source).map_err(fail)?;
+                let (module, done) = declared.eval().map_err(fail)?;
+                done.finish::<()>().map_err(fail)?;
+                let namespace = module.namespace().map_err(fail)?;
+                let mut names = Vec::new();
+                for key in namespace.keys::<String>() {
+                    let key = key.map_err(fail)?;
+                    let value: rquickjs::Value = namespace.get(&key).map_err(fail)?;
+                    if value.is_function() {
+                        names.push(key);
+                    }
+                }
+                names.sort();
+                Ok(names)
+            })
+        })
+        .map_err(|_| "Không khởi chạy được bộ kiểm tra plugin.".to_string())?
+        .join()
+        .map_err(|_| "Bộ kiểm tra plugin dừng bất thường.".to_string())?
+}
+
 /// Calls `function(...args)` exported by the plugin. `Ok(None)` when the
 /// function is optional and the plugin does not export it.
 pub(crate) fn invoke(env: Env, function: &str, args: Vec<Value>, optional: bool) -> Result<Option<Value>, String> {

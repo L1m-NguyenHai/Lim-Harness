@@ -94,6 +94,8 @@ pub struct Runtime {
     pub(crate) memory_cancel: watch::Sender<u64>,
     pub(crate) memory_running: AtomicBool,
     pub(crate) foreground_waiting: AtomicUsize,
+    /// Masks everything sent to online models and restores their answers.
+    pub privacy: crate::privacy::Privacy,
 }
 impl Runtime {
     pub fn new(store: Store) -> Result<Self, String> {
@@ -109,6 +111,7 @@ impl Runtime {
             memory_cancel: watch::channel(0).0,
             memory_running: AtomicBool::new(false),
             foreground_waiting: AtomicUsize::new(0),
+            privacy: crate::privacy::Privacy::new(),
         })
     }
 }
@@ -314,7 +317,7 @@ pub async fn start_turn(
         let approved = cloud_approval_id.as_deref().ok_or("Hãy kiểm tra nội dung trước khi gửi tới ChatGPT.")?;
         chatgpt::validate_effort(reasoning_effort.as_deref())?;
         let access = chatgpt.plan_access()?.ok_or("Kết nối lại gói ChatGPT trong Cookbook.")?;
-        let outgoing = ner.approved(approved, &session_id, &model, reasoning_effort.as_deref(), &text).await?;
+        let outgoing = ner.approved(&state, approved, &session_id, &model, reasoning_effort.as_deref(), &text).await?;
         Some(CloudTurn { access, outgoing, reasoning_effort })
     } else {
         if cloud_approval_id.is_some() || reasoning_effort.is_some() {
@@ -324,7 +327,8 @@ pub async fn start_turn(
     };
     let model_guard = if cloud.is_none() { Some(state.foreground_read().await?) } else { None };
     let (context_size, settings) = state.store.session_config(&session_id)?;
-    let memory_target = if cloud.is_none() { crate::memory_runtime::capture_target(&state)? } else { None };
+    // Memory writing reads the turn again with a model; that stays on this machine.
+    let memory_target = if !crate::privacy::online(&model) { crate::memory_runtime::capture_target(&state)? } else { None };
     // Message size in bytes: what the window can hold (~3 bytes/token), capped at 8.000.
 
     let maximum = if cloud.is_some() { 8000 } else { input_budget(context_size, &settings)
@@ -531,10 +535,19 @@ pub(crate) async fn run_turn(
             result=tokio::time::timeout(Duration::from_secs(300),async {
                 if let Some(cloud) = &cloud {
                     let slug = model.strip_prefix(chatgpt::MODEL_PREFIX).ok_or("Model ChatGPT không hợp lệ.")?;
-                    return cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
-                        content.push_str(delta);
+                    // The answer speaks in placeholders; real values are put back here, on the machine.
+                    let mut restore = runtime.privacy.shield.restorer(&session);
+                    cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
+                        let delta = restore.push_content(delta);
+                        content.push_str(&delta);
                         emit(&channel, &run, &session, &mut sequence, json!({"type":"text_delta","delta":delta}))
-                    }).await.map(|()| false);
+                    }).await?;
+                    let tail = restore.finish_content();
+                    if !tail.is_empty() {
+                        content.push_str(&tail);
+                        emit(&channel, &run, &session, &mut sequence, json!({"type":"text_delta","delta":tail}))?;
+                    }
+                    return Ok(false);
                 }
                 match &text {
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
@@ -558,6 +571,9 @@ pub(crate) async fn run_turn(
         Err(e) => ("failed", Some(e)),
     };
     assistant.status = Some(status.into());
+    if status == "completed" && cloud.is_none() {
+        crate::memory_runtime::note_usage(&runtime, &assistant);
+    }
     let persisted = if cloud.is_some() {
         runtime.store.finish(&session, &assistant, status, error.as_deref())
     } else { crate::memory_runtime::finish_turn(
@@ -687,7 +703,7 @@ async fn generate(
         let mut hits = Vec::new();
         let mut memory_diagnostics = Vec::new();
         if config.enabled && config.use_memory {
-            match crate::memory::recall(&path, text) {
+            match crate::memory_runtime::recall_for_turn(runtime, &path, text).await {
                 Ok(memories) => {
                     context_truncated |= memories.truncated || !memories.diagnostics.is_empty();
                     memory_diagnostics = memories.diagnostics;
@@ -936,9 +952,15 @@ async fn decide(runtime: &Runtime, model: &str, thinks: bool, context_size: usiz
     let shown = history.iter().map(|(u, a)| format!("{u}\n{a}")).collect::<Vec<_>>().join("\n");
     let chosen = runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
     let decider_thinks = model_show(runtime, &chosen).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
-    let mut candidates = vec![(chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0}))];
+    let mut candidates = Vec::new();
+    if !crate::privacy::online(&chosen) {
+        candidates.push((chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0})));
+    }
     // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.
-    candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
+    // An online chat model is not asked: the decision call is not masked.
+    if !crate::privacy::online(model) {
+        candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
+    }
     for (decider, decider_thinks, options) in candidates {
         // A follow-up is first rewritten to stand alone; the decision never sees the earlier turns.
         let rewritten = if history.is_empty() {
@@ -1697,12 +1719,19 @@ async fn stream_from(
     context_size: usize,
     counts: &mut Counts,
 ) -> Result<Step, String> {
-    let frames = runtime.ollama.stream(path, request).await?;
+    // Online models get a masked copy of the whole request; answers are restored frame by frame.
+    let mut masked = request.clone();
+    let online = crate::privacy::guard(runtime, session, model, &mut masked).await?;
+    let mut restore = online.then(|| runtime.privacy.shield.restorer(session));
+    let frames = runtime.ollama.stream(path, if online { &masked } else { request }).await?;
     pin_mut!(frames);
     while let Some(frame) = frames.next().await {
         let mut frame = frame?;
         if let Some(split) = split.as_deref_mut() {
             raw_frame(&mut frame, split);
+        }
+        if let Some(restore) = restore.as_mut() {
+            restore.frame(&mut frame);
         }
         match consume(
             &frame,
@@ -1826,11 +1855,7 @@ async fn compact(runtime: &Runtime, session: &str, model: &str, context_size: us
     if info.is_some_and(|info| info["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking"))) {
         request["think"] = json!(false);
     }
-    let response = runtime.client.post(format!("{OLLAMA}/api/chat")).json(&request).timeout(Duration::from_secs(180)).send().await.map_err(|_| "không kết nối được Ollama")?;
-    if !response.status().is_success() {
-        return Err(format!("Ollama trả HTTP {}", response.status()));
-    }
-    let body: Value = response.json().await.map_err(|_| "phản hồi không hợp lệ")?;
+    let body = crate::privacy::post_chat(runtime, session, request, Duration::from_secs(180)).await?;
     let text = body["message"]["content"].as_str().unwrap_or_default().trim().to_string();
     if text.is_empty() {
         return Err("model không trả bản tóm tắt".into());

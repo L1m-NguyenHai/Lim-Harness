@@ -24,7 +24,7 @@ impl Store {
         Self::at(root, &data_dir()?, true)
     }
 
-    fn at(root: &Path, directory: &Path, interactive: bool) -> Result<Self, String> {
+    pub(crate) fn at(root: &Path, directory: &Path, interactive: bool) -> Result<Self, String> {
         fs::create_dir_all(directory)
             .map_err(|error| format!("Không tạo được thư mục dữ liệu CLI: {error}"))?;
         let lock = if interactive {
@@ -65,6 +65,23 @@ impl Store {
              CREATE TABLE IF NOT EXISTS tasks (
                root TEXT NOT NULL REFERENCES workspaces(root), name TEXT NOT NULL,
                task_json TEXT NOT NULL, PRIMARY KEY(root, name)
+             );
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS memory_usage (
+               target TEXT NOT NULL, id TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0,
+               cited INTEGER NOT NULL DEFAULT 0, last_used TEXT, PRIMARY KEY(target, id)
+             );
+             CREATE TABLE IF NOT EXISTS memory_vectors (
+               target TEXT NOT NULL, id TEXT NOT NULL, model TEXT NOT NULL, hash TEXT NOT NULL,
+               vector TEXT NOT NULL, PRIMARY KEY(target, id, model)
+             );
+             CREATE TABLE IF NOT EXISTS memory_proposals (
+               id TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL,
+               title TEXT NOT NULL, category TEXT NOT NULL, content TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS privacy_log (
+               id INTEGER PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL,
+               counts TEXT NOT NULL, ner INTEGER NOT NULL
              );",
         )
         .map_err(db_error)?;
@@ -283,6 +300,56 @@ impl Store {
             .map_err(db_error)
     }
 
+    pub fn setting(&self, key: &str) -> Result<Option<String>, String> {
+        self.db
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0))
+            .optional()
+            .map_err(db_error)
+    }
+
+    pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), String> {
+        match value {
+            Some(value) => self.db.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [key, value],
+            ),
+            None => self.db.execute("DELETE FROM settings WHERE key = ?1", [key]),
+        }
+        .map(|_| ())
+        .map_err(db_error)
+    }
+
+    /// One line per request to an online model: kinds and counts masked, never the values.
+    pub fn log_privacy(&self, model: &str, report: &harness_privacy::Report) -> Result<(), String> {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let counts = serde_json::to_string(&report.counts).map_err(|e| e.to_string())?;
+        self.db
+            .execute(
+                "INSERT INTO privacy_log (at, model, counts, ner) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![at, model, counts, report.ner],
+            )
+            .map_err(db_error)?;
+        self.db
+            .execute("DELETE FROM privacy_log WHERE id <= (SELECT MAX(id) FROM privacy_log) - 2000", [])
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Newest first: (unix seconds, model, counts, ner).
+    pub fn privacy_log(&self, limit: usize) -> Result<Vec<(i64, String, std::collections::BTreeMap<String, usize>, bool)>, String> {
+        let mut query = self
+            .db
+            .prepare("SELECT at, model, counts, ner FROM privacy_log ORDER BY id DESC LIMIT ?1")
+            .map_err(db_error)?;
+        let rows = query
+            .query_map([limit as i64], |row| {
+                let counts: String = row.get(2)?;
+                Ok((row.get(0)?, row.get(1)?, serde_json::from_str(&counts).unwrap_or_default(), row.get(3)?))
+            })
+            .map_err(db_error)?;
+        rows.collect::<Result<_, _>>().map_err(db_error)
+    }
+
     pub fn tasks(&self) -> Result<Vec<Task>, String> {
         let mut query = self
             .db
@@ -323,6 +390,48 @@ fn data_dir() -> Result<PathBuf, String> {
     }
     let base = env::var_os("LOCALAPPDATA").ok_or("Không tìm được thư mục LOCALAPPDATA.")?;
     Ok(PathBuf::from(base).join("OpenHarness").join("cli"))
+}
+
+/// A memory an outside agent suggested (MCP `memory_write`); it reaches the store only
+/// when the user accepts it with `open-harness memory accept`.
+#[derive(Clone, Debug)]
+pub struct Proposal {
+    pub id: String,
+    pub source: String,
+    pub title: String,
+    pub category: String,
+    pub content: String,
+}
+
+impl Store {
+    pub fn propose(&self, source: &str, title: &str, category: &str, content: &str) -> Result<String, String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        self.db
+            .execute(
+                "INSERT INTO memory_proposals (id, at, source, title, category, content) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![id, at, source, title, category, content],
+            )
+            .map_err(db_error)?;
+        Ok(id)
+    }
+
+    pub fn proposals(&self) -> Result<Vec<Proposal>, String> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id, source, title, category, content FROM memory_proposals ORDER BY at, id")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(Proposal { id: row.get(0)?, source: row.get(1)?, title: row.get(2)?, category: row.get(3)?, content: row.get(4)? })
+            })
+            .map_err(db_error)?;
+        rows.collect::<Result<_, _>>().map_err(db_error)
+    }
+
+    pub fn drop_proposal(&self, id: &str) -> Result<(), String> {
+        self.db.execute("DELETE FROM memory_proposals WHERE id = ?1", [id]).map(|_| ()).map_err(db_error)
+    }
 }
 
 fn db_error(error: rusqlite::Error) -> String {
@@ -386,5 +495,56 @@ mod tests {
         }
         let _ = fs::remove_dir(data);
         let _ = fs::remove_dir(directory);
+    }
+}
+
+/// Recall's usage counts and embedding vectors, kept in the CLI database
+/// (memories themselves stay in the vault or the desktop database, unchanged by recall).
+impl harness_memory::recall::Index for Store {
+    fn usage(&self, target: &str) -> std::collections::HashMap<String, harness_memory::memory::Usage> {
+        let Ok(mut query) = self.db.prepare("SELECT id, recalled, cited, last_used FROM memory_usage WHERE target = ?1") else {
+            return Default::default();
+        };
+        query
+            .query_map([target], |row| {
+                Ok((row.get::<_, String>(0)?, harness_memory::memory::Usage { recalled: row.get(1)?, cited: row.get(2)?, last_used: row.get(3)? }))
+            })
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    }
+
+    fn vectors(&self, target: &str, model: &str) -> std::collections::HashMap<String, (String, Vec<f32>)> {
+        let Ok(mut query) = self.db.prepare("SELECT id, hash, vector FROM memory_vectors WHERE target = ?1 AND model = ?2") else {
+            return Default::default();
+        };
+        query
+            .query_map([target, model], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))
+            .map(|rows| {
+                rows.filter_map(Result::ok)
+                    .filter_map(|(id, hash, raw)| serde_json::from_str(&raw).ok().map(|vector| (id, (hash, vector))))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn save_vector(&self, target: &str, id: &str, model: &str, hash: &str, vector: &[f32]) {
+        if let Ok(raw) = serde_json::to_string(vector) {
+            let _ = self.db.execute(
+                "INSERT INTO memory_vectors (target, id, model, hash, vector) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(target, id, model) DO UPDATE SET hash = excluded.hash, vector = excluded.vector",
+                [target, id, model, hash, &raw],
+            );
+        }
+    }
+
+    fn record_usage(&self, target: &str, recalled: &[String], cited: &[String]) {
+        let now = chrono::Utc::now().to_rfc3339();
+        for id in recalled {
+            let _ = self.db.execute(
+                "INSERT INTO memory_usage (target, id, recalled, cited, last_used) VALUES (?1, ?2, 1, ?3, ?4)
+                 ON CONFLICT(target, id) DO UPDATE SET recalled = recalled + 1, cited = cited + excluded.cited, last_used = excluded.last_used",
+                params![target, id, i64::from(cited.contains(id)), now],
+            );
+        }
     }
 }

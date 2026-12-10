@@ -14,6 +14,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 harness-core = { path = "../crates/harness-core" }
 harness-plugins = { path = "../crates/harness-plugins" }
+harness-privacy = { path = "../crates/harness-privacy" }
+harness-memory = { path = "../crates/harness-memory" }
 rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
 base64 = "0.22"
 # "unstable" enables Window::add_child for the in-app browser tabs.

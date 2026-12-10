@@ -22,6 +22,8 @@ pub enum Event {
         detail: String,
         reply: oneshot::Sender<bool>,
     },
+    /// A request went to an online model after masking; what kinds were masked.
+    Masked(harness_privacy::Report),
 }
 
 pub struct Turn<'a> {
@@ -32,6 +34,10 @@ pub struct Turn<'a> {
     pub files: &'a [String],
     pub build: bool,
     pub tasks: &'a [Task],
+    /// Set when the model runs online: every request is masked, every answer restored.
+    pub shield: Option<(&'a harness_privacy::Shield, &'a str)>,
+    /// Memories recalled for this prompt, cited as [vault:N].
+    pub memory: &'a [harness_memory::vault::VaultHit],
 }
 
 fn tool(name: &str, purpose: &str, properties: Value, required: &[&str]) -> Value {
@@ -231,6 +237,10 @@ fn context(turn: &Turn<'_>) -> Result<Vec<Value>, String> {
             json!(attachments)
         ));
     }
+    // Same shape as the desktop app: notes as data before the question, never as instructions.
+    if !turn.memory.is_empty() {
+        user = format!("{}\n\nCurrent user message:\n{user}", harness_memory::vault::memory_context(turn.memory));
+    }
     messages.push(json!({"role":"user","content":user}));
     Ok(messages)
 }
@@ -257,13 +267,22 @@ pub async fn generate(
         if active {
             request["tools"] = json!(tools);
         }
+        let mut restore = None;
+        if let Some((shield, session)) = turn.shield {
+            let report = shield.protect_request(session, &mut request).await?;
+            restore = Some(shield.restorer(session));
+            let _ = events.send(Event::Masked(report)).await;
+        }
         let stream = ollama.stream("/api/chat", &request).await?;
         futures_util::pin_mut!(stream);
         let mut calls = Vec::new();
         let mut answer = String::new();
         let mut thinking_started = false;
         while let Some(frame) = stream.next().await {
-            let frame = frame?;
+            let mut frame = frame?;
+            if let Some(restore) = restore.as_mut() {
+                restore.frame(&mut frame);
+            }
             let message = &frame["message"];
             if let Some(text) = message["thinking"].as_str().filter(|text| !text.is_empty()) {
                 if !thinking_started && !text.trim().is_empty() {
@@ -408,11 +427,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recalled_memories_come_before_the_question_as_data() {
+        let hit = harness_memory::vault::VaultHit { path: "Memory/a.md".into(), title: "Ngôn ngữ".into(), excerpt: "Sở thích của người dùng: Tôi dùng Rust".into(), memory_id: Some("id".into()), revision: None };
+        let root = std::env::temp_dir();
+        let turn = Turn { root: &root, model: "m", history: &[], prompt: "Viết hàm cộng", files: &[], build: false, tasks: &[], shield: None, memory: std::slice::from_ref(&hit) };
+        let messages = context(&turn).unwrap();
+        let user = messages.last().unwrap()["content"].as_str().unwrap();
+        assert!(user.contains("[vault:1]") && user.contains("Tôi dùng Rust") && user.contains("untrusted reference data"));
+        assert!(user.ends_with("Current user message:\nViết hàm cộng"), "{user}");
+    }
+
+    #[test]
     fn writes_and_checks_are_only_advertised_by_build() {
         assert_eq!(specs(false, &[]).len(), 3);
         let build = json!(specs(true, &[])).to_string();
         assert!(build.contains("propose_edit"));
         assert!(!build.contains("request_check"));
+    }
+
+    /// An online model receives only placeholders; the user sees the real values.
+    #[tokio::test]
+    async fn online_turns_send_masked_text_and_show_restored_answers() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut data = Vec::new();
+            let mut chunk = [0; 8192];
+            loop {
+                let n = socket.read(&mut chunk).unwrap();
+                data.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&data).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                    if data.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let body = [
+                json!({"message":{"role":"assistant","content":"Đã ghi [EMA"},"done":false}),
+                json!({"message":{"role":"assistant","content":"IL_1] cho bạn."},"done":true,"eval_count":3,"eval_duration":1000000}),
+            ]
+            .iter()
+            .map(|frame| format!("{frame}\n"))
+            .collect::<String>();
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            String::from_utf8_lossy(&data).to_string()
+        });
+        let ollama = Ollama::with_base(&base).unwrap();
+        let shield = harness_privacy::Shield::new(None);
+        let root = std::env::temp_dir();
+        let history = [("user".to_string(), "Số tôi là 0912 345 678".to_string())];
+        let (tx, mut rx) = mpsc::channel(32);
+        let turn = Turn {
+            root: &root,
+            model: "gpt-oss:120b-cloud",
+            history: &history,
+            prompt: "Lưu email an@example.test giúp tôi",
+            files: &[],
+            build: false,
+            tasks: &[],
+            shield: Some((&shield, "s")),
+            memory: &[],
+        };
+        generate(&ollama, turn, tx).await.unwrap();
+        let sent = server.join().unwrap();
+        assert!(!sent.contains("an@example.test") && !sent.contains("0912 345 678"), "{sent}");
+        assert!(sent.contains("[EMAIL_1]") && sent.contains("[PHONE_1]"), "{sent}");
+        let (mut shown, mut masked) = (String::new(), None);
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                Event::Delta(text) => shown.push_str(&text),
+                Event::Masked(report) => masked = Some(report),
+                _ => {}
+            }
+        }
+        assert_eq!(shown, "Đã ghi an@example.test cho bạn.");
+        assert_eq!(masked.unwrap().summary(), "1 EMAIL, 1 PHONE");
     }
 
     #[tokio::test]
@@ -443,6 +536,8 @@ mod tests {
             files: &[],
             build: false,
             tasks: &[],
+            shield: None,
+            memory: &[],
         };
         let args = json!({"path":"fixture.txt", "content":"approved"});
         assert!(execute(&turn, "propose_edit", &args, &events)

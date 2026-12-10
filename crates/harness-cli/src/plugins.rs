@@ -6,7 +6,7 @@ use harness_plugins::{Context, PluginHost, Services};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, IsTerminal, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
@@ -106,8 +106,7 @@ pub fn is_tool(name: &str) -> bool {
 
 // ───────────────────────────── Commands ─────────────────────────────
 
-pub const HELP: &str = "\
-  open-harness plugins list                        Xem plugin đã cài
+pub const HELP: &str = "  open-harness plugins list                        Xem plugin đã cài
   open-harness plugins install <ZIP|THƯ MỤC>       Cài hoặc cập nhật plugin
   open-harness plugins restore <ID>                Cài lại plugin dựng sẵn đã gỡ
   open-harness plugins remove <ID>                 Gỡ plugin, cài đặt và bí mật của nó
@@ -117,9 +116,65 @@ pub const HELP: &str = "\
   open-harness plugins action <ID> <ACTION>        Chạy hành động, ví dụ connect
   open-harness plugins call <TOOL> [--args JSON]   Gọi tool; tool ghi sẽ hỏi Y/N
   open-harness plugins audit <ID>                  Xem lịch sử thao tác
+  open-harness plugins new <ID> [THƯ MỤC]          Tạo plugin mới từ mẫu
+  open-harness plugins validate <THƯ MỤC|ZIP>      Kiểm tra plugin như lúc cài
+  open-harness plugins pack <THƯ MỤC> [-o ZIP]     Kiểm tra rồi đóng gói .zip
 ";
 
+/// Author commands need no installed plugins and no host.
+fn kit_command(args: &[&str]) -> Option<Result<u8, String>> {
+    use harness_plugins::kit;
+    let report = |inspection: &kit::Inspection| {
+        let m = &inspection.manifest;
+        println!("{} {} ({}) hợp lệ.", safe_terminal(&m.name), safe_terminal(&m.version), m.id);
+        println!("  {} tệp, {} byte · export: {}", inspection.files.len(), inspection.bytes(), inspection.exports.join(", "));
+        println!("  {} tool, {} hành động, {} cài đặt", m.tools.len(), m.actions.len(), m.settings.len());
+        let p = &m.permissions;
+        let mut grants: Vec<String> = p.http.clone();
+        for (name, on) in [("secrets", p.secrets), ("oauth", p.oauth), ("llm", p.llm)] {
+            if on {
+                grants.push(name.into());
+            }
+        }
+        println!("  quyền: {}", if grants.is_empty() { "không".into() } else { grants.join(", ") });
+    };
+    let result = match args {
+        ["new", id] | ["new", id, _] => {
+            let dir = args.get(2).map_or_else(|| PathBuf::from(id), PathBuf::from);
+            kit::scaffold(id, &dir).map(|()| {
+                println!("Đã tạo plugin {id} ở {}.", dir.display());
+                println!("Sửa plugin.json và main.js, rồi: open-harness plugins validate {}", dir.display());
+                0
+            })
+        }
+        ["validate", path] => kit::inspect(Path::new(path)).map(|inspection| {
+            report(&inspection);
+            0
+        }),
+        ["pack", dir] | ["pack", dir, "-o" | "--out", _] => {
+            let dir = Path::new(dir);
+            let out = match args.get(3) {
+                Some(out) => PathBuf::from(out),
+                None => {
+                    let name = dir.canonicalize().ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
+                    PathBuf::from(format!("{}.zip", name.unwrap_or_else(|| "plugin".into())))
+                }
+            };
+            kit::pack(dir, &out).map(|inspection| {
+                report(&inspection);
+                println!("Đã đóng gói {}.", out.display());
+                0
+            })
+        }
+        _ => return None,
+    };
+    Some(result)
+}
+
 pub fn command(args: &[&str], root: &Path, model: Option<&str>) -> Result<u8, String> {
+    if let Some(result) = kit_command(args) {
+        return result;
+    }
     let host = host(model);
     let ctx = context(root);
     match args {

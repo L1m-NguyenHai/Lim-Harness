@@ -11,6 +11,9 @@ const MAX_SETTINGS: usize = 24;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Manifest {
+    /// Editor hint (`sdk/plugin/plugin.schema.json`); ignored by the host.
+    #[serde(default, rename = "$schema", skip_serializing)]
+    pub schema: String,
     pub id: String,
     pub name: String,
     pub version: String,

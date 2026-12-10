@@ -11,6 +11,7 @@ const MAX_FRAME_BYTES: u64 = 1_000_000;
 #[derive(Clone)]
 pub struct Ollama {
     client: Client,
+    base: String,
 }
 
 impl Ollama {
@@ -21,7 +22,15 @@ impl Ollama {
             .connect_timeout(Duration::from_secs(3))
             .build()
             .map_err(|error| error.to_string())?;
-        Ok(Self { client })
+        Ok(Self { client, base: BASE.into() })
+    }
+
+    /// Another Ollama on this machine (e.g. a test server on `http://127.0.0.1:PORT`).
+    pub fn with_base(base: &str) -> Result<Self, String> {
+        if !base.starts_with("http://127.0.0.1:") {
+            return Err("Ollama phải chạy trên máy này (http://127.0.0.1:PORT).".into());
+        }
+        Ok(Self { base: base.trim_end_matches('/').into(), ..Self::new()? })
     }
 
     pub fn client(&self) -> &Client {
@@ -39,7 +48,7 @@ impl Ollama {
     async fn names(&self, path: &str) -> Result<Vec<String>, String> {
         let response = self
             .client
-            .get(format!("{BASE}{path}"))
+            .get(format!("{}{path}", self.base))
             .timeout(Duration::from_secs(8))
             .send()
             .await
@@ -62,7 +71,7 @@ impl Ollama {
 
     pub async fn model_info(&self, model: &str) -> Result<Value, String> {
         self.client
-            .post(format!("{BASE}/api/show"))
+            .post(format!("{}/api/show", self.base))
             .json(&json!({"model": model}))
             .timeout(Duration::from_secs(8))
             .send()
@@ -85,7 +94,7 @@ impl Ollama {
         }
         let response = tokio::time::timeout(
             Duration::from_secs(120),
-            self.client.post(format!("{BASE}{path}")).json(body).send(),
+            self.client.post(format!("{}{path}", self.base)).json(body).send(),
         )
         .await
         .map_err(|_| "Ollama không gửi dữ liệu trong 2 phút; lượt đã dừng.")?

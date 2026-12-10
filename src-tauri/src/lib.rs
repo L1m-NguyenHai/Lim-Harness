@@ -57,7 +57,7 @@ pub fn run() {
             plugins::init(Arc::clone(&runtime));
             app.manage(runtime);
             app.manage(report::Reports::default());
-            app.manage(ner::Ner::new(directory.join("privacy-ner")));
+            app.manage(ner::Ner::default());
             app.manage(Arc::new(cookbook::Cookbook::new()));
             // Local SearXNG for agent web search lives as long as the app (see searxng.rs).
             std::thread::spawn(searxng::start);
@@ -90,6 +90,8 @@ pub fn run() {
             ner::ner_install,
             ner::ner_set_enabled,
             ner::ner_benchmark,
+            ner::ner_configure,
+            ner::privacy_log,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,
