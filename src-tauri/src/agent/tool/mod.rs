@@ -7,6 +7,7 @@
 mod browser;
 mod clock;
 pub(crate) mod code;
+mod edit;
 pub(crate) mod files;
 pub(crate) mod web;
 
@@ -41,6 +42,12 @@ pub trait Tool: Send + Sync {
     fn in_workspace(&self) -> bool {
         false
     }
+    /// Checked after the path is resolved and before the permission rules: an error blocks the
+    /// call (no approval asked); an object is added to the call's arguments for the approval card
+    /// (e.g. the diff of an edit).
+    fn prepare(&self, _args: &Value, _workspace: Option<&Path>) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a>;
 }
 
@@ -67,6 +74,7 @@ impl Registry {
                 Box::new(browser::Browser("browser_tabs")),
                 Box::new(files::Files("list_dir")),
                 Box::new(files::Files("read_file")),
+                Box::new(edit::Edit),
                 Box::new(files::Files("write_file")),
                 Box::new(files::Files("delete_file")),
                 Box::new(code::Code("glob")),
@@ -105,7 +113,7 @@ mod tests {
     #[test]
     fn registry_keeps_tool_order() {
         let names: Vec<&str> = Registry::builtin().tools.iter().map(|t| t.name()).collect();
-        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "write_file", "delete_file", "glob", "grep"]);
+        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep"]);
     }
 
     #[test]
@@ -128,7 +136,7 @@ mod tests {
             assert_eq!(names, expected, "agent={agent} web={web} workspace={workspace}");
         }
         let in_workspace: Vec<&str> = Registry::builtin().tools.iter().filter(|t| t.in_workspace()).map(|t| t.name()).collect();
-        assert_eq!(in_workspace, ["list_dir", "read_file", "write_file", "delete_file"]);
+        assert_eq!(in_workspace, ["list_dir", "read_file", "edit", "write_file", "delete_file"]);
     }
 
     #[test]

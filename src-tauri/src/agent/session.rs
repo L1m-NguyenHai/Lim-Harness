@@ -380,6 +380,18 @@ pub(crate) async fn run_turn(
                     Err(error) => blocked = Some(error),
                 }
             }
+            // What the approval card needs (an edit's diff), or why the call cannot run at all.
+            if blocked.is_none() {
+                match crate::agent::tool::Registry::builtin().get(&tool).map(|t| t.prepare(&args, workspace.as_deref())) {
+                    Some(Ok(Value::Object(extra))) => {
+                        for (key, value) in extra {
+                            args[key] = value;
+                        }
+                    }
+                    Some(Err(error)) => blocked = Some(error),
+                    _ => {}
+                }
+            }
             let id = Uuid::new_v4().to_string();
             // Which calls ask first comes from the agent's permission rules (agent/permission.rs).
             let found = crate::agent::tool::Registry::builtin().get(&tool);
