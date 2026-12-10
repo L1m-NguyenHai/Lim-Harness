@@ -107,7 +107,7 @@ tuyệt đối hoặc `..`. Luật quyền cho phép sau này đặt allow/deny 
 - Luật mặc định của agent code: `("*","*",Allow)`, `("edit","*",Ask)`, `("shell","*",Ask)`.
 - Thẻ xin phép (`AgentSteps.tsx`): `edit` hiện diff từng dòng (`-` cam, `+` xanh) tính trước khi ghi;
   `run_command` hiện lệnh và thư mục, kèm dòng cảnh báo "Lệnh có đường dẫn ra ngoài thư mục dự án" khi lệnh chứa
-  đường dẫn tuyệt đối (`C:\`, `\`, `~`, `$env:`) hoặc `..` — chỉ cảnh báo, không chặn; `write_file` giữ như hiện tại
+  đường dẫn tuyệt đối (`C:\`, `\\máy\thư-mục`, `~`, `$env:`) hoặc `..` — chỉ cảnh báo, không chặn; `write_file` giữ như hiện tại
   (nội dung).
 
 ### 5.4 Guard riêng cho code (`agent/guards/`)
