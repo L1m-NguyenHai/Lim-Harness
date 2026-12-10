@@ -1350,7 +1350,8 @@ async fn agent_loop(
             let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":entry}));
             // Only real results count: an error (e.g. the refusal of a made-up URL) quotes that
             // URL, and must not make it "seen" for the model's next try.
-            if status == "done" && matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs") {
+            // A plugin tool's own result (e.g. discord_send's message link) is a real result too.
+            if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs")) {
                 seen.push('\n');
                 seen.push_str(&result);
             }
@@ -1800,7 +1801,7 @@ async fn compact(runtime: &Runtime, session: &str, model: &str, context_size: us
         cut -= 1;
     }
     // The summarizer must fit too: drop whole turns from the end of the chunk until it does.
-    let transcript = |end: usize| messages[..end].iter().map(|m| format!("{}: {}", if m.role == "user" { "Người dùng" } else { "Lim" }, m.text.trim())).collect::<Vec<_>>().join("\n\n");
+    let transcript = |end: usize| messages[..end].iter().map(|m| format!("{}: {}", if m.role == "user" { "Người dùng" } else { "Trợ lý" }, m.text.trim())).collect::<Vec<_>>().join("\n\n");
     let room = context_size.saturating_sub(512 + 400 + summary.as_deref().map_or(0, estimate_tokens));
     while cut >= 2 && estimate_tokens(&transcript(cut)) > room {
         cut -= 1;
@@ -1816,7 +1817,7 @@ async fn compact(runtime: &Runtime, session: &str, model: &str, context_size: us
         "model": model,
         "stream": false,
         "messages": [
-            {"role":"system","content":"Bạn tóm tắt hội thoại cho trợ lý Lim để dùng làm ngữ cảnh. Viết bằng tiếng Việt, tối đa khoảng 200 từ, dạng gạch đầu dòng ngắn. Giữ: mục tiêu và yêu cầu của người dùng, thông tin và quyết định quan trọng, tên riêng, số liệu, việc còn dang dở. Gộp với tóm tắt trước đó nếu có. Không thêm thông tin mới, không chào hỏi."},
+            {"role":"system","content":"Bạn tóm tắt hội thoại cho trợ lý để dùng làm ngữ cảnh. Viết bằng tiếng Việt, tối đa khoảng 200 từ, dạng gạch đầu dòng ngắn. Giữ: mục tiêu và yêu cầu của người dùng, thông tin và quyết định quan trọng, tên riêng, số liệu, việc còn dang dở. Gộp với tóm tắt trước đó nếu có. Không thêm thông tin mới, không chào hỏi."},
             {"role":"user","content":format!("{previous}Phần hội thoại cần gộp vào tóm tắt:\n{}", transcript(cut))}
         ],
         "options": {"num_ctx": context_size, "num_predict": 512, "temperature": 0.3}

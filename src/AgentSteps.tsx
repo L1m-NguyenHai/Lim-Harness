@@ -3,14 +3,13 @@ import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, Trash
 import type { AgentStep } from "./state";
 import { ThinkingSteps } from "./ThinkingSteps";
 import type { ThinkingStep } from "./thinking-steps";
-import { ModelAvatar } from "./ModelAvatar";
 
 const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, list_dir: FolderOpen, read_file: FileText, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
 const statusLabels: Record<AgentStep["status"], string> = { waiting: "Chờ cho phép", running: "Đang chạy", done: "Xong", denied: "Đã từ chối", error: "Lỗi" };
 
 /** A turn's activity is collapsible; approvals stay visible independently. */
-export function MessageActivity({ model, steps = [], thinking, live, thinkingTokens, onResolve }: {
-  model: string; steps?: AgentStep[]; thinking: ThinkingStep[]; live: boolean; thinkingTokens?: number;
+export function MessageActivity({ steps = [], thinking, live, thinkingTokens, onResolve }: {
+  steps?: AgentStep[]; thinking: ThinkingStep[]; live: boolean; thinkingTokens?: number;
   onResolve?: (approvalId: string, allow: boolean) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
@@ -30,8 +29,6 @@ export function MessageActivity({ model, steps = [], thinking, live, thinkingTok
   return <>
     {(thinking.length > 0 || history.length > 0) && <details className="message-activity">
       <summary className="activity-summary" title={thinkingTokens ? `Suy nghĩ khoảng ${thinkingTokens.toLocaleString("vi-VN")} token` : undefined}>
-        <ModelAvatar model={model} size={15} />
-        <span className="activity-model" title={model}>{model}</span>
         <small>{live ? "Đang xử lý · " : ""}{summary}</small>
         {errors > 0 && <small className="activity-error">{errors} lỗi</small>}
         <ChevronDown className="activity-caret" size={14} aria-hidden="true" />

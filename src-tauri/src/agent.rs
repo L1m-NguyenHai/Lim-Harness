@@ -11,9 +11,9 @@ use std::{fs, io, path::Path, time::Duration};
 
 pub const MAX_STEPS: usize = 10;
 /// Sent once when the model ended an agent turn without doing or saying anything.
-pub const ACT_REMINDER: &str = "(Nhắc từ Lim Harness) Bạn chưa gọi công cụ nào và chưa trả lời. Hãy làm điều người dùng vừa nhờ: gọi công cụ phù hợp ngay (ví dụ web_search, browser_search, browser_open), hoặc nếu không cần công cụ thì trả lời ngắn gọn.";
+pub const ACT_REMINDER: &str = "(Nhắc từ hệ thống) Bạn chưa gọi công cụ nào và chưa trả lời. Hãy làm điều người dùng vừa nhờ: gọi công cụ phù hợp ngay (ví dụ web_search, browser_search, browser_open), hoặc nếu không cần công cụ thì trả lời ngắn gọn.";
 /// Sent once when the user asked to open something and the model only answered with text.
-pub const OPEN_REMINDER: &str = "(Nhắc từ Lim Harness) Người dùng muốn bạn MỞ trang trong trình duyệt của app, chưa phải chỉ đưa link. Hãy gọi browser_open ngay với một URL thật lấy nguyên văn từ kết quả công cụ (kể cả mục \"Liên kết thật từ kết quả công cụ ở các lượt trước\"), hoặc browser_open với index [i] trên trang đang mở. Nếu chưa có URL thật cho thứ người dùng cần, hãy web_search hoặc browser_search trước. browser_open không cần xin phép.";
+pub const OPEN_REMINDER: &str = "(Nhắc từ hệ thống) Người dùng muốn bạn MỞ trang trong trình duyệt của app, chưa phải chỉ đưa link. Hãy gọi browser_open ngay với một URL thật lấy nguyên văn từ kết quả công cụ (kể cả mục \"Liên kết thật từ kết quả công cụ ở các lượt trước\"), hoặc browser_open với index [i] trên trang đang mở. Nếu chưa có URL thật cho thứ người dùng cần, hãy web_search hoặc browser_search trước. browser_open không cần xin phép.";
 
 // ───────────────────────────── 1. Prompt and tool specs ─────────────────────────────
 
@@ -390,7 +390,9 @@ impl Intent {
             "open_page" => "mở trang trong trình duyệt (gọi browser_open với link thật)",
             "find_info" => "tra cứu rồi trả lời bằng chữ",
             "use_computer" => "thao tác trên máy",
-            _ => "trò chuyện, không cần công cụ",
+            // The classifier has no plugin category: "gửi tin Discord" lands here, so the hint must
+            // not rule tools out.
+            _ => "trò chuyện hoặc việc khác; tự gọi công cụ nếu yêu cầu cần",
         };
         let mut note = format!("Hiểu yêu cầu (tự động, có thể sai): {action}");
         let subject = self.own_words(&self.subject, question);

@@ -944,7 +944,6 @@ export default function App() {
                               )}
                             </div>
                             {!isUser && (thinking || !!m.steps?.length) && <MessageActivity
-                              model={modelLabel}
                               thinking={thinking ? thinkingSteps(thinking) : []}
                               thinkingTokens={m.metrics?.thinkingTokens ?? undefined}
                               steps={m.steps} live={isRunning} onResolve={native ? resolveApproval : undefined}
