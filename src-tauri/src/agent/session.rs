@@ -358,6 +358,10 @@ pub(crate) async fn run_turn(
                 turn.content.push_str(&note);
                 turn.emit(json!({"type":"text_delta","delta":note}));
             }
+            if let Some(note) = crate::agent::denied_note(&turn.steps) {
+                turn.content.push_str(&note);
+                turn.emit(json!({"type":"text_delta","delta":note}));
+            }
             if let Some(m) = metrics.as_mut() {
                 m.output_tokens = Some(total_output);
             }
@@ -549,6 +553,20 @@ mod tests {
         assert_eq!(crate::agent::relative_display(root, "Mã thoát: 0"), "Mã thoát: 0");
         assert_eq!(crate::agent::relative_display(root, r"Xem thư mục: \\?\C:\work\dự án"), "Xem thư mục: .");
         assert_eq!(crate::agent::relative_display(root, r"C:\work\dự án2\x"), r"C:\work\dự án2\x");
+    }
+
+    /// qwen3.5:4b on 10/12 answered "Đã sửa lỗi … tất cả test đều qua" after the user denied the
+    /// edit: the answer gets a note naming what was denied, so it is not taken as done.
+    #[test]
+    fn denied_steps_are_noted_under_the_answer() {
+        let steps = vec![
+            json!({"tool": "read_file", "status": "done", "title": "Đọc tệp: calc.py"}),
+            json!({"tool": "edit", "status": "denied", "title": "Sửa tệp: calc.py"}),
+            json!({"tool": "run_command", "status": "denied", "title": "Chạy lệnh: python -m unittest"}),
+        ];
+        let note = crate::agent::denied_note(&steps).expect("note");
+        assert!(note.contains("Sửa tệp: calc.py") && note.contains("Chạy lệnh: python -m unittest") && note.contains("từ chối"), "{note}");
+        assert!(crate::agent::denied_note(&steps[..1]).is_none());
     }
 
     /// Ollama ends the stream when a model's tool call does not parse (qwen3.5:4b on 10/12:

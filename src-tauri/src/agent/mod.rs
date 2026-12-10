@@ -22,6 +22,13 @@ pub const MAX_STEPS: usize = 10;
 /// Sent once when the model ended an agent turn without doing or saying anything.
 pub const CODE_REMINDER: &str = "(Nhắc từ Lim Harness) Bạn chưa dùng công cụ nào nên chưa có gì được làm hay kiểm tra. Hãy làm thật bằng công cụ: read_file để đọc, edit hoặc write_file để sửa/tạo tệp, run_command để chạy lệnh, grep hoặc glob để tìm. Đừng mô tả việc chưa làm. Nếu câu hỏi không cần công cụ thì trả lời ngắn gọn.";
 
+/// A note under the answer naming the steps the user denied, so a model's "đã sửa" is not taken
+/// as done (qwen3.5:4b on 10/12 claimed a denied edit had been made and tested).
+pub fn denied_note(steps: &[serde_json::Value]) -> Option<String> {
+    let denied: Vec<&str> = steps.iter().filter(|s| s["status"] == "denied").filter_map(|s| s["title"].as_str()).collect();
+    (!denied.is_empty()).then(|| format!("\n\n> ⚠️ Chưa thực hiện vì bạn đã từ chối: {}.", denied.join("; ")))
+}
+
 pub const FORMAT_REMINDER: &str = "(Nhắc từ Lim Harness) Lời gọi công cụ vừa rồi sai định dạng nên không chạy được. Gọi lại công cụ đó, với tham số là JSON hợp lệ.";
 
 /// Ollama ended the stream because the model's tool call did not parse: the round can be asked
