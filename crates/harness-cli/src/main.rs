@@ -1,4 +1,5 @@
 mod engine;
+mod plugins;
 mod store;
 mod tasks;
 mod tui;
@@ -418,7 +419,26 @@ async fn app() -> Result<u8, String> {
     let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
     if matches!(cmd.first(), Some(&"--help" | &"-h" | &"help")) {
         print!("{HELP}");
+        print!("{}", plugins::HELP);
         return Ok(0);
+    }
+    if let ["plugins", rest @ ..] = cmd.as_slice() {
+        if matches!(rest, ["--help" | "-h" | "help"]) {
+            print!("{}", plugins::HELP);
+            return Ok(0);
+        }
+        let root = root(args.workspace.as_deref())?;
+        let model = match args.model {
+            Some(model) => Some(model),
+            None => Store::open(&root).ok().and_then(|store| store.model().ok().flatten()),
+        };
+        let rest: Vec<String> = rest.iter().map(|arg| arg.to_string()).collect();
+        return tokio::task::spawn_blocking(move || {
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            plugins::command(&rest, &root, model.as_deref())
+        })
+            .await
+            .map_err(|error| error.to_string())?;
     }
     if matches!(cmd.first(), Some(&"--version" | &"-V")) {
         println!("open-harness {}", env!("CARGO_PKG_VERSION"));

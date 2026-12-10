@@ -2,7 +2,8 @@
    mono for technical labels. Visual direction referenced from canirun.ai;
    no code or assets copied. Existing interactions, logo and Lucide icons kept. */
 body { font-size: 14px; letter-spacing: -0.005em; }
-.app-shell { grid-template-columns: 232px minmax(0, 1fr); }
+/* One sidebar width for the sidebar column and the title bar above it. */
+.app-frame { --sidebar-width: 232px; --sidebar-inset: 19px; }
 
 /* Sidebar */
 .sidebar { padding: 0 10px 10px; background: var(--sidebar); border-right: 1px solid var(--border); }

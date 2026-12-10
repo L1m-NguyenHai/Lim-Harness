@@ -25,6 +25,10 @@ Gửi stdin dưới dạng UTF-8. PowerShell 7 dùng UTF-8 mặc định. Trong 
 
 Tác vụ dùng đường dẫn tuyệt đối tới **.exe**, chạy ở workspace đã chọn và hết hạn sau 120 giây. Model chỉ chọn tên trong danh sách cậu đã đăng ký. Lệnh build/test chạy với quyền Windows của cậu sau khi duyệt, vì vậy hãy kiểm tra thư mục và đối số khi app xin phép.
 
+## Plugin
+
+CLI dùng chung plugin với Desktop: `open-harness plugins list|install|remove|restore|enable|disable|config|action|call|audit`. Trong Build, model thấy tool của plugin đang bật và tool gửi ra ngoài đi qua màn duyệt Y/N; Plan và **run** chỉ có tool đọc. Xem [Plugin API](plugins.md).
+
 ## Build ZIP
 
 Từ thư mục repo, chạy **powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-cli.ps1**. Cần Rust MSVC và Microsoft C++ Build Tools để build. ZIP được tạo trong **artifacts/open-harness-cli/**.

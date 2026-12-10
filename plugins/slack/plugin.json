@@ -1,0 +1,79 @@
+{
+  "id": "slack",
+  "name": "Slack",
+  "version": "1.1.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Đọc và gửi tin trong kênh Slack công khai bằng tài khoản của cậu.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "permissions": {
+    "http": [
+      "https://slack.com"
+    ],
+    "secrets": true,
+    "oauth": true
+  },
+  "settings": [
+    {
+      "key": "clientId",
+      "label": "OAuth client ID",
+      "type": "text",
+      "required": true,
+      "help": "Tạo Slack app, bật PKCE, thêm redirect http://localhost:48172/oauth/slack/callback và user scope channels:read, channels:history, chat:write."
+    }
+  ],
+  "actions": [
+    {
+      "id": "connect",
+      "label": "Đăng nhập Slack",
+      "help": "Mở trình duyệt để cấp quyền."
+    },
+    {
+      "id": "disconnect",
+      "label": "Ngắt kết nối"
+    }
+  ],
+  "tools": [
+    {
+      "name": "slack_read",
+      "description": "Đọc 15 tin nhắn gần nhất của một kênh Slack công khai mà tài khoản đã tham gia.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "ID kênh Slack, ví dụ C0123456789"
+          }
+        },
+        "required": [
+          "channel"
+        ]
+      },
+      "title": "Đọc kênh Slack {channel}"
+    },
+    {
+      "name": "slack_send",
+      "description": "Gửi tin nhắn văn bản tới kênh Slack công khai, không chứa mention. Người dùng sẽ duyệt trước khi gửi.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "ID kênh Slack"
+          },
+          "text": {
+            "type": "string",
+            "description": "Nội dung tin"
+          }
+        },
+        "required": [
+          "channel",
+          "text"
+        ]
+      },
+      "approval": true,
+      "title": "Gửi tin Slack tới kênh {channel}"
+    }
+  ]
+}

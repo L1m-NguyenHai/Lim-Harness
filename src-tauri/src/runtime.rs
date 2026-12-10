@@ -773,7 +773,10 @@ async fn generate(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = crate::agent::turn_tools(settings.agent_mode, settings.web_search, !settings.agent_workspace.is_empty());
+        let mut tools = crate::agent::turn_tools(settings.agent_mode, settings.web_search, !settings.agent_workspace.is_empty());
+        if settings.agent_mode {
+            crate::plugins::extend_tools(&mut tools);
+        }
         return agent_loop(runtime, session, run, model, history, options, tools, question_without_attachment(text), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics).await;
     }
     let question = question_without_attachment(text);
@@ -1286,7 +1289,15 @@ async fn agent_loop(
             } else if browser_approval {
                 blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
             }
-            let approval = blocked.is_none() && (browser_approval || crate::agent::needs_approval(&tool));
+            let plugin = crate::plugins::is_plugin_tool(&tool);
+            if plugin && blocked.is_none() {
+                // The plugin's own checks run before the person is asked.
+                if let Err(error) = crate::plugins::validate(&tool, &args, session, workspace.as_deref()).await {
+                    blocked = Some(error);
+                }
+            }
+            let approval = blocked.is_none()
+                && (browser_approval || crate::agent::needs_approval(&tool) || (plugin && crate::plugins::needs_approval(&tool)));
             let mut entry = json!({"id":id,"tool":tool,"title":crate::agent::title(&tool, &args),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
             steps.push(entry.clone());
             let index = steps.len() - 1;
@@ -1309,6 +1320,9 @@ async fn agent_loop(
                 refused += usize::from(matches!(tool.as_str(), "browser_open" | "fetch_url"));
                 ("error", format!("Lỗi: {error}"))
             } else if !allowed {
+                if plugin {
+                    crate::plugins::record_denied(&tool, &args, session);
+                }
                 force_answer = true;
                 ("denied", "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.".to_string())
             } else {
@@ -1316,6 +1330,10 @@ async fn agent_loop(
                 let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":entry}));
                 let ran = if browser_target.as_ref().is_some_and(|approved| crate::browser::active_target().as_ref() != Ok(approved)) {
                     Err("Trang đã thay đổi kể từ lúc xin phép. Hãy đọc lại trang trước khi thao tác.".into())
+                } else if plugin {
+                    crate::plugins::call(&tool, &args, session, workspace.as_deref())
+                        .await
+                        .map(|text| crate::agent::truncate(&text, cap))
                 } else {
                     crate::agent::run(&client, &tool, &args, cap, workspace.as_deref()).await
                 };

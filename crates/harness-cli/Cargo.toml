@@ -6,6 +6,8 @@ description = "Open Harness local coding agent"
 
 [dependencies]
 harness-core = { path = "../harness-core" }
+harness-plugins = { path = "../harness-plugins" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 ratatui = "0.29"
 crossterm = { version = "0.28", features = ["event-stream"] }
 serde = { version = "1", features = ["derive"] }

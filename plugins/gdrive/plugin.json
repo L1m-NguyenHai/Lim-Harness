@@ -1,0 +1,101 @@
+{
+  "id": "gdrive",
+  "name": "Google Drive",
+  "version": "1.1.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Đọc Google Docs hoặc tệp .md/.txt cậu đã chọn, và tạo tệp Markdown mới trên My Drive.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "permissions": {
+    "http": [
+      "https://www.googleapis.com",
+      "https://accounts.google.com",
+      "https://oauth2.googleapis.com"
+    ],
+    "secrets": true,
+    "oauth": true
+  },
+  "settings": [
+    {
+      "key": "clientId",
+      "label": "OAuth client ID",
+      "type": "text",
+      "required": true,
+      "help": "Tạo OAuth client loại Desktop trong Google Cloud và bật Google Drive API. Plugin chỉ xin quyền drive.file."
+    },
+    {
+      "key": "clientSecret",
+      "label": "OAuth client secret",
+      "type": "secret",
+      "required": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "connect",
+      "label": "Đăng nhập Google",
+      "help": "Mở trình duyệt để cấp quyền drive.file."
+    },
+    {
+      "id": "pick",
+      "label": "Chọn tệp…",
+      "help": "Mở Google Picker để cho phép plugin đọc thêm một tệp."
+    },
+    {
+      "id": "disconnect",
+      "label": "Ngắt kết nối"
+    }
+  ],
+  "tools": [
+    {
+      "name": "gdrive_list",
+      "description": "Liệt kê các tệp Google Docs, .md hoặc .txt mà người dùng đã cho phép plugin truy cập.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "title": "Liệt kê tệp Google Drive"
+    },
+    {
+      "name": "gdrive_read",
+      "description": "Đọc nội dung văn bản của một tệp Google Drive đã được cho phép, tối đa khoảng 24 KB.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string",
+            "description": "ID tệp lấy từ gdrive_list"
+          }
+        },
+        "required": [
+          "fileId"
+        ]
+      },
+      "title": "Đọc tệp Google Drive {fileId}"
+    },
+    {
+      "name": "gdrive_create",
+      "description": "Tạo một tệp Markdown mới trên My Drive. Người dùng sẽ duyệt trước khi tạo.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Tên tệp kết thúc bằng .md"
+          },
+          "content": {
+            "type": "string",
+            "description": "Nội dung Markdown"
+          }
+        },
+        "required": [
+          "filename",
+          "content"
+        ]
+      },
+      "approval": true,
+      "title": "Tạo tệp {filename} trên My Drive"
+    }
+  ]
+}

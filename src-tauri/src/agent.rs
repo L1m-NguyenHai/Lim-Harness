@@ -145,7 +145,7 @@ pub fn title(tool: &str, args: &Value) -> String {
         "browser_back" => "Quay lại trang trước".to_string(),
         "browser_tabs" => format!("Tab: {}", arg(args, "action")),
         "recent_context" => "Xem lại trình duyệt và link đã tra ở lượt trước".to_string(),
-        other => format!("Công cụ không rõ: {other}"),
+        other => crate::plugins::title(other, args).unwrap_or_else(|| format!("Công cụ không rõ: {other}")),
     }
 }
 

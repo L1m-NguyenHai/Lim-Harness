@@ -1,0 +1,119 @@
+# Plugin API v1
+
+Mọi tích hợp ngoài của Open Harness là plugin: Discord, Slack, Google Drive và Jira đi kèm app nhưng gỡ, tắt và import lại được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
+
+## Dùng plugin
+
+**Desktop:** mở cửa sổ **Plugin**. Danh sách có ô tìm kiếm, bộ lọc **Tất cả / Đang bật / Chưa cài** và nút **Thêm** (import tệp .zip hoặc thư mục). Bấm một plugin để mở trang của nó: công tắc bật/tắt, form cài đặt và nút hành động sinh từ manifest, danh sách tool cho Agent, lịch sử thao tác và nút **Gỡ plugin**. Plugin dựng sẵn đã gỡ nằm trong **Có sẵn, chưa cài** và cài lại được. Báo cáo từ ghi chú vẫn là tính năng tích hợp sẵn, ở cuối cửa sổ.
+
+**CLI:**
+
+~~~powershell
+open-harness plugins list
+open-harness plugins install .\artifacts\plugins\slack.zip
+open-harness plugins remove slack
+open-harness plugins restore slack
+open-harness plugins disable discord
+open-harness plugins config discord set token
+open-harness plugins action discord connect
+open-harness plugins call discord_read --args '{"channel":"123456789012345678"}'
+open-harness plugins audit discord
+~~~
+
+- Bỏ VALUE ở `config … set KEY` để nhập ẩn (dùng cho token và secret).
+- `plugins call` hỏi **Y/N** trước tool cần duyệt và từ chối chạy khi không có người trả lời trong terminal. Không có tuỳ chọn tự duyệt.
+- Windows PowerShell 5.1 làm rơi dấu `"` khi truyền JSON cho exe; dùng PowerShell 7, hoặc escape thành `'{\"channel\":\"…\"}'`.
+
+**Agent:** khi bật Agent (Desktop) hoặc Build (CLI), model thấy tool của các plugin đang bật. Tool có `"approval": true` luôn đi qua thẻ Cho phép/Từ chối của Desktop hoặc màn Y/N của CLI. Lệnh `open-harness run` và chế độ Plan chỉ nhận tool không cần duyệt.
+
+**Lưu trữ:**
+
+| Gì | Ở đâu |
+| --- | --- |
+| Mã plugin | `%APPDATA%\OpenHarness\plugins\<id>\` |
+| Cài đặt thường, trạng thái | `%APPDATA%\OpenHarness\plugin-data\<id>\config.json` |
+| Lịch sử thao tác cần duyệt | `%APPDATA%\OpenHarness\plugin-data\<id>\audit.jsonl` (200 mục gần nhất) |
+| Bật/tắt, đã gỡ | `%APPDATA%\OpenHarness\plugins\state.json` |
+| Token, secret | Windows Credential Manager, `OpenHarness/Plugins/<id>/<key>` |
+
+Biến `OPEN_HARNESS_HOME` đổi thư mục gốc (dùng cho thử nghiệm). Secret vẫn nằm trong Credential Manager. Gỡ plugin xoá mã, cài đặt, lịch sử và mọi secret của plugin đó.
+
+**Nâng cấp từ bản có "Kết nối":** token cũ lưu theo khoá khác, nên cần kết nối lại Discord, Slack, Google Drive và Jira một lần trong cửa sổ Plugin. Hệ bản nháp/duyệt riêng của kết nối được thay bằng thẻ duyệt chung của Agent.
+
+## Viết plugin
+
+Một plugin là một thư mục (hoặc `.zip` chứa thư mục đó) có `plugin.json` và tệp JS ES module. Mã chạy trong sandbox QuickJS nhúng trong app: không có Node, không có hệ thống tệp hay tiến trình, chỉ có `host` bên dưới.
+
+### `plugin.json`
+
+~~~json
+{
+  "id": "echo",
+  "name": "Echo",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Ví dụ tối thiểu.",
+  "author": "Tên của cậu",
+  "icon": "icon.svg",
+  "permissions": { "http": ["https://api.example.com"], "secrets": true, "oauth": false, "llm": false },
+  "settings": [
+    { "key": "apiKey", "label": "API key", "type": "secret", "required": true, "help": "Lấy trong trang tài khoản." }
+  ],
+  "actions": [ { "id": "connect", "label": "Kiểm tra kết nối" } ],
+  "tools": [
+    {
+      "name": "echo_say",
+      "description": "Gửi một câu tới Example.",
+      "parameters": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+      "approval": true,
+      "title": "Gửi \"{text}\" tới Example"
+    }
+  ]
+}
+~~~
+
+- `id`: bắt đầu bằng chữ thường, chỉ gồm chữ thường và số, tối đa 32 ký tự. Tên tool phải bắt đầu bằng `<id>_`.
+- `author` và `icon` (tuỳ chọn) hiện trong danh sách plugin. `icon` là đường dẫn tương đối tới tệp `.svg`, `.png`, `.jpg` hoặc `.webp` trong gói, tối đa 256 KB; thiếu hoặc lỗi thì app dùng icon mặc định.
+- `api`: host hiện hỗ trợ `1`. Trường lạ trong manifest bị từ chối.
+- `permissions.http`: danh sách origin **https** được gọi. Mọi URL khác bị chặn; host không tự theo chuyển hướng.
+- `settings[].type`: `text`, `secret` (cần quyền `secrets`, lưu vào Credential Manager), `url` (chỉ nhận https), `select` (kèm `options`).
+- `tools[].approval`: `true` cho mọi thao tác ghi hoặc gửi ra ngoài. `title` là tiêu đề thẻ duyệt; `{tên_tham_số}` được thay bằng giá trị.
+
+### Các hàm export
+
+~~~js
+export function status() { return { connected: true, account: "bot#1234" }; } // tuỳ chọn
+export function action(id, ctx) { return "Đã kết nối."; }                    // nút trong UI, `plugins action`
+export function validate(name, args, ctx) { /* throw new Error("...") */ }   // tuỳ chọn, chạy trước khi xin duyệt
+export function tool(name, args, ctx) { return { text: "Đã gửi.", url: "https://..." }; }
+~~~
+
+- `ctx` có `session`, `workspace` và `surface` (`"desktop"` hoặc `"cli"`).
+- `tool` trả chuỗi, hoặc `{ text, url }`. Lỗi ném ra (`throw new Error(...)`) được báo nguyên văn cho người dùng và model, nên viết lỗi dễ hiểu.
+- Hàm có thể là `async`.
+
+### `host`
+
+| Hàm | Quyền | Ghi chú |
+| --- | --- | --- |
+| `host.http.fetch(url, {method, headers, body})` | `http` | Trả `{status, ok, headers, body}`. Phản hồi tối đa 512 KB, request 256 KB. |
+| `host.http.json(url, options)` | `http` | Như trên nhưng báo lỗi khi status không 2xx và trả JSON đã parse. |
+| `host.secrets.get/set/delete(key)` | `secrets` | Chỉ trong phạm vi plugin. |
+| `host.config.get/set/all()` | luôn có | Giá trị JSON, lưu trong `config.json`. |
+| `host.oauth.pkce({authorizeUrl, tokenUrl, clientId, clientSecret, params, redirectHost, port, path})` | `oauth` | Mở trình duyệt, chờ callback loopback tối đa 180 giây, trả `{status, tokens, extras}`. |
+| `host.oauth.relayLogin({setting, callbackPath})` / `relayPost({setting, path, body})` | `oauth` | Đăng nhập qua relay OAuth mà người dùng đã nhập ở setting kiểu `url`. |
+| `host.llm.draft({system, prompt})` | `llm` | Soạn bằng model Ollama cục bộ đang chọn. |
+| `host.openUrl(url)` | luôn có | Desktop mở trình duyệt hệ thống; CLI in URL và thử mở. |
+| `host.log(msg)`, `host.uuid()`, `host.form(obj)` | luôn có | `form` mã hoá `application/x-www-form-urlencoded`. |
+
+Giới hạn: mỗi lần gọi chạy tối đa 60 giây (mỗi lần gọi host gia hạn 15 giây; bước OAuth không tính), bộ nhớ 64 MB, gói cài tối đa 200 tệp và 5 MB, không nhận symlink hay đường dẫn `..`.
+
+### Đóng gói và cài thử
+
+~~~powershell
+powershell -NoProfile -File .\scripts\pack-plugins.ps1   # plugins\* -> artifacts\plugins\*.zip
+open-harness plugins install .\artifacts\plugins\echo.zip
+~~~
+
+Plugin dựng sẵn nằm trong `plugins/` của repo và được nhúng vào app; lần chạy đầu app cài chúng, và cập nhật khi phiên bản trong app đổi. Plugin đã gỡ không tự cài lại.

@@ -68,6 +68,7 @@ fn specs(build: bool, tasks: &[Task]) -> Vec<Value> {
                 json!({"name":{"type":"string","enum":tasks.iter().map(|task| task.name.as_str()).collect::<Vec<_>>()}}), &["name"]));
         }
     }
+    tools.extend(crate::plugins::specs(build));
     tools
 }
 
@@ -149,8 +150,42 @@ async fn execute(
             harness_core::workspace::workspace_path(turn.root, "list_dir", "")?;
             tasks::run(task, turn.root).await
         }
+        name if crate::plugins::is_tool(name) => plugin_tool(turn, name, args, events).await,
         _ => Err("Công cụ không khả dụng trong chế độ hiện tại.".into()),
     }
+}
+
+/// Plugin tools: the plugin's own checks first, then the same Y/N approval as edits.
+async fn plugin_tool(
+    turn: &Turn<'_>,
+    name: &str,
+    args: &Value,
+    events: &mpsc::Sender<Event>,
+) -> Result<String, String> {
+    let host = crate::plugins::host(Some(turn.model));
+    let ctx = crate::plugins::context(turn.root);
+    let approval_needed = host.needs_approval(name).unwrap_or(true);
+    if approval_needed && !turn.build {
+        return Err("Công cụ này chỉ dùng được trong chế độ Build.".into());
+    }
+    let (owned, owned_args) = (name.to_string(), args.clone());
+    let checked = {
+        let (host, ctx) = (host.clone(), ctx.clone());
+        let (name, args) = (owned.clone(), owned_args.clone());
+        tokio::task::spawn_blocking(move || host.validate(&name, &args, &ctx))
+    };
+    checked.await.map_err(|error| error.to_string())??;
+    if approval_needed {
+        let title = host.title(name, args).unwrap_or_else(|| name.to_string());
+        let detail = serde_json::to_string_pretty(args).unwrap_or_default();
+        if !approval(events, title, detail).await {
+            host.record_denied(name, args, &ctx);
+            return Err("Người dùng từ chối thao tác. Không yêu cầu lại cùng thao tác.".into());
+        }
+    }
+    tokio::task::spawn_blocking(move || host.call_tool(&owned, &owned_args, &ctx, approval_needed))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 fn limit(text: &str, max: usize) -> &str {
@@ -330,6 +365,7 @@ pub async fn generate(
                     }
                     "propose_edit" if turn.build => "Chuẩn bị diff".into(),
                     "request_check" if turn.build => "Chuẩn bị tác vụ kiểm tra".into(),
+                    name if crate::plugins::is_tool(name) => format!("Plugin: {}", limit(name, 60)),
                     _ => "Kiểm tra yêu cầu công cụ".into(),
                 };
                 let _ = events.send(Event::Activity(label)).await;

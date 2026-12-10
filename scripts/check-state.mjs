@@ -9,6 +9,9 @@ const saved = initialState();
 saved.notes.push({ id: 'note-1', title: 'Quyết định', content: 'Chọn Tauri', updated: new Date().toISOString() });
 raw = JSON.stringify(saved);
 assert.deepEqual(readState().state, saved, 'Valid saved state survives reload');
+raw = JSON.stringify({ ...saved, preferences: { ...saved.preferences, modules: ['text'] } });
+assert.deepEqual(readState(), { state: saved, error: '' }, 'Saves from before plugins load without the old modules list');
+raw = JSON.stringify(saved);
 for (const field of ['session', 'note', 'activity']) {
   const damaged = structuredClone(saved);
   if (field === 'session') damaged.sessions[0].created = 'not-a-date';
