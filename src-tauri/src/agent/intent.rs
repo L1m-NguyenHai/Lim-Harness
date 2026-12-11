@@ -324,6 +324,45 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, model: &str, think
     None
 }
 
+/// The web search of a Chat follow-up: the chat model reads the earlier turns and decides whether
+/// the message needs their subject ("chủ đề trong ảnh" → the cat it described) or is searched in
+/// the user's own words. The search itself still runs first, by the app.
+pub fn query_system() -> &'static str {
+    "Bạn viết từ khoá tìm web cho tin nhắn mới nhất của người dùng. Chỉ trả JSON.\n\
+     - Nếu tin nhắn nhắc tới thứ ở lượt trước mà không gọi tên (\"nó\", \"cái đó\", \"ở trên\", \"trong ảnh\", \"chủ đề này\", \"còn … thì sao\"), thay bằng tên hoặc chủ đề cụ thể lấy từ lượt trước.\n\
+     - Nếu tin nhắn đã tự nêu đủ thứ cần tìm, hoặc chuyển sang chủ đề khác, dùng đúng từ của người dùng, không thêm gì từ lượt trước.\n\
+     - Giữ ngôn ngữ của người dùng, bỏ lời thừa như \"giúp tôi\", tối đa khoảng 12 từ.\n\
+     Ví dụ (tên bịa, không được chép vào kết quả):\n\
+     Lượt trước: máy ảnh Zorvex K7. \"pin của nó dùng được bao lâu\" → \"pin máy ảnh Zorvex K7 dùng được bao lâu\"\n\
+     Lượt trước: trong ảnh có một con chim sẻ đồng. \"tìm thông tin về con vật trong ảnh\" → \"chim sẻ đồng\"\n\
+     Lượt trước: máy ảnh Zorvex K7. \"giá xăng hôm nay\" → \"giá xăng hôm nay\""
+}
+
+pub fn query_schema() -> Value {
+    json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]})
+}
+
+/// The model's query, or the user's own words when it gave none.
+pub fn follow_up_query(question: &str, reply: Option<&Value>) -> String {
+    reply
+        .and_then(|r| r["query"].as_str())
+        .map(plain_query)
+        .filter(|q| !q.is_empty())
+        .unwrap_or_else(|| plain_query(question))
+}
+
+/// The query of a Chat turn's first search. Without earlier turns, or for an online model (the
+/// call is not masked), it is the user's words.
+pub(crate) async fn search_query(runtime: &crate::runtime::Runtime, model: &str, thinks: bool, context_size: usize, question: &str, history: &[(String, String)]) -> String {
+    if history.is_empty() || crate::privacy::online(model) {
+        return plain_query(question);
+    }
+    // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.
+    let options = json!({"temperature": 0, "num_ctx": context_size, "num_predict": 100});
+    let reply = structured(runtime, model, thinks, options, query_system(), query_schema(), &decision_user(question, history)).await;
+    follow_up_query(question, reply.as_ref())
+}
+
 /// One decision call whose answer must match `schema` (Ollama `format`); the parsed JSON, or None.
 async fn structured(runtime: &crate::runtime::Runtime, model: &str, thinks: bool, options: Value, system: &str, schema: Value, user: &str) -> Option<Value> {
     let mut body = json!({
@@ -336,4 +375,48 @@ async fn structured(runtime: &crate::runtime::Runtime, model: &str, thinks: bool
     }
     let reply: Value = runtime.client.post(format!("{}/api/chat", harness_core::ollama::BASE)).timeout(Duration::from_secs(90)).json(&body).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
     serde_json::from_str(reply["message"]["content"].as_str()?).ok()
+}
+
+#[cfg(test)]
+mod search_query_tests {
+    use super::*;
+
+    #[test]
+    fn the_models_query_is_used_and_the_users_words_otherwise() {
+        assert_eq!(follow_up_query("tìm thông tin về chủ đề trong ảnh", Some(&json!({"query": "Mèo tabby: đặc điểm"}))), "mèo tabby đặc điểm");
+        assert_eq!(follow_up_query("giá vàng hôm nay?", Some(&json!({"query": "  "}))), "giá vàng hôm nay");
+        assert_eq!(follow_up_query("giá vàng hôm nay?", None), "giá vàng hôm nay");
+    }
+}
+
+#[cfg(test)]
+mod search_query_live {
+    use super::*;
+
+    fn query(question: &str, earlier: (&str, &str)) -> String {
+        let dir = std::env::temp_dir().join(format!("lim-query-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = crate::runtime::Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
+        let history = vec![(earlier.0.to_string(), earlier.1.to_string())];
+        let found = tauri::async_runtime::block_on(search_query(&runtime, "qwen3.5:4b", true, 8192, question, &history));
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("{question:?} -> {found:?}");
+        found
+    }
+
+    const CAT: (&str, &str) = ("bức ảnh này chứa gì", "Bức ảnh này chứa một chú mèo có lông màu nâu đen sọc (gọi là tabby). Mèo đang nhìn thẳng về phía ống kính.");
+
+    #[test]
+    #[ignore = "Requires local Ollama with qwen3.5:4b"]
+    fn a_follow_up_gets_the_subject_of_the_earlier_turn() {
+        assert!(query("tìm thông tin liên quan về chủ đề trong ảnh", CAT).contains("mèo"));
+    }
+
+    #[test]
+    #[ignore = "Requires local Ollama with qwen3.5:4b"]
+    fn a_new_subject_keeps_the_users_words() {
+        let found = query("giá vàng sjc hôm nay", CAT);
+        assert!(found.contains("giá vàng") && !found.contains("mèo"), "{found}");
+    }
 }
