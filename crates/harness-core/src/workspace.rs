@@ -123,7 +123,7 @@ pub fn workspace_path(root: &Path, tool: &str, value: &str) -> Result<PathBuf, S
                         metadata.is_file()
                     } => {}
             Err(error)
-                if last && tool == "write_file" && error.kind() == io::ErrorKind::NotFound => {}
+                if last && matches!(tool, "write_file" | "edit") && error.kind() == io::ErrorKind::NotFound => {}
             _ => return Err("Tệp hoặc thư mục không khả dụng trong thư mục làm việc.".into()),
         }
     }
@@ -147,6 +147,7 @@ mod tests {
             root.join("Cargo.toml")
         );
         assert!(workspace_path(&root, "write_file", "new.txt").is_ok());
+        assert!(workspace_path(&root, "edit", "new.txt").is_ok());
         assert!(workspace_path(&root, "read_file", "new.txt").is_err());
         assert!(workspace_path(&root, "write_file", "src/../../outside.txt").is_err());
         assert!(workspace_path(&root, "write_file", "src/invalid:stream").is_err());

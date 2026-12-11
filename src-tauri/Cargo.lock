@@ -2080,6 +2080,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "glob",
  "harness-core",
  "harness-memory",
  "harness-plugins",
@@ -2098,6 +2099,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "uuid",
+ "walkdir",
  "windows-sys 0.61.2",
 ]
 

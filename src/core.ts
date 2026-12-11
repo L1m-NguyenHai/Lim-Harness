@@ -28,11 +28,11 @@ export type VaultSearchResult = {
   skippedFiles: number;
   truncated: boolean;
 };
-export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; webSearch: boolean; agentWorkspace: string };
+export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; codeMode: boolean; webSearch: boolean; agentWorkspace: string };
 export type RunUsage = { thinkingTokens: number; answerTokens: number; budget: number };
 export const defaultInference: InferenceSettings = {
   systemPrompt: "You are a helpful assistant.",
-  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, webSearch: false, agentWorkspace: "",
+  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, codeMode: false, webSearch: false, agentWorkspace: "",
 
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
@@ -126,7 +126,7 @@ export const browser = {
 };
 
 export type SearxngStatus = { installed: boolean; running: boolean; installing: boolean; git: boolean; python: boolean };
-export type AgentSetupStatus = { decisionModel: string; decisionInstalled: boolean | null; ollama: boolean; ollamaInstaller: boolean; searxng: SearxngStatus };
+export type AgentSetupStatus = { decisionModel: string; decisionInstalled: boolean | null; embedModel: string; embedInstalled: boolean | null; ollama: boolean; ollamaInstaller: boolean; searxng: SearxngStatus };
 export type SearxngEvent = { type: "log" | "done" | "failed"; line?: string; error?: string; start?: string };
 /** What Agent mode needs besides the chat model: the decision model and the local SearXNG. */
 export const agentSetup = {

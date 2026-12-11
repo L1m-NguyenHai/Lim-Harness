@@ -339,3 +339,11 @@ details[open] > summary > .activity-caret { transform: rotate(180deg); }
 .web-sources a { color: var(--accent); text-underline-offset: 2px; }
 .web-sources li small { padding-left: 6px; }
 .approval-page { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.approval-warning { display: flex; align-items: center; gap: 6px; color: var(--ochre); font-weight: 600; }
+.approval-diff span { display: block; }
+.approval-diff .diff-add { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+.approval-diff .diff-del { color: var(--ochre); background: color-mix(in srgb, var(--ochre) 10%, transparent); }
+.approval-diff .diff-at { color: var(--muted); }
+.code-workspace { max-width: 760px; margin: 6px auto 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.code-workspace span { overflow: hidden; text-overflow: ellipsis; }
+.link-button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }

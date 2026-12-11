@@ -4,6 +4,7 @@ mod browser;
 mod catalog;
 mod chatgpt;
 mod cookbook;
+mod embed;
 mod memory;
 mod memory_runtime;
 mod ner;
@@ -52,7 +53,7 @@ pub fn run() {
             memory_runtime::start_worker(Arc::clone(&runtime));
             #[cfg(debug_assertions)]
             if let Some(path) = std::env::var_os("LIM_AGENT_SMOKE") {
-                runtime::agent_smoke(Arc::clone(&runtime), path.into());
+                agent::smoke::agent_smoke(Arc::clone(&runtime), path.into());
             }
             plugins::init(Arc::clone(&runtime));
             app.manage(runtime);

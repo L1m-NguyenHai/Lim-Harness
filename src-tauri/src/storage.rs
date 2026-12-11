@@ -50,6 +50,8 @@ pub struct InferenceSettings {
     pub auto_compact: bool,
     /// Agent can use the in-app browser and the explicitly selected folder.
     pub agent_mode: bool,
+    /// Code mode: files and commands in the workspace (the "code" agent); wins over agent_mode.
+    pub code_mode: bool,
     pub web_search: bool,
     pub agent_workspace: String,
 }
@@ -66,6 +68,7 @@ impl Default for InferenceSettings {
             seed: None,
             auto_compact: true,
             agent_mode: false,
+            code_mode: false,
             web_search: false,
             agent_workspace: String::new(),
         }

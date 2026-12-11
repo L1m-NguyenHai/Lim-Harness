@@ -89,37 +89,60 @@ impl Ollama {
         path: &str,
         body: &Value,
     ) -> Result<impl Stream<Item = Result<Value, String>> + Send, String> {
+        self.stream_idle(path, body, Duration::from_secs(120)).await
+    }
+
+    /// `stream` allowing Ollama to stay silent for `idle` (it sends nothing while a model writes
+    /// a tool call, so a long file needs longer than the 2 minutes of `stream`).
+    pub async fn stream_idle(
+        &self,
+        path: &str,
+        body: &Value,
+        idle: Duration,
+    ) -> Result<impl Stream<Item = Result<Value, String>> + Send, String> {
         if !matches!(path, "/api/chat" | "/api/generate") {
             return Err("Endpoint stream Ollama không hợp lệ.".into());
         }
         let response = tokio::time::timeout(
-            Duration::from_secs(120),
+            idle,
             self.client.post(format!("{}{path}", self.base)).json(body).send(),
         )
         .await
-        .map_err(|_| "Ollama không gửi dữ liệu trong 2 phút; lượt đã dừng.")?
+        .map_err(|_| format!("Ollama không gửi dữ liệu trong {}; lượt đã dừng.", silence(idle)))?
         .map_err(|_| "Không kết nối được Ollama. Kiểm tra Ollama đang mở và model đã tải.")?;
         if !response.status().is_success() {
-            return Err(format!(
-                "Ollama trả HTTP {}. Kiểm tra model đã tải và đang khả dụng.",
-                response.status()
-            ));
+            let status = response.status().to_string();
+            return Err(http_error(&status, &response.text().await.unwrap_or_default()));
         }
-        Ok(frames(StreamReader::new(
-            response.bytes_stream().map_err(io::Error::other),
-        )))
+        Ok(frames(
+            StreamReader::new(response.bytes_stream().map_err(io::Error::other)),
+            idle,
+        ))
     }
 }
 
-fn frames<R: AsyncBufRead + Unpin>(reader: R) -> impl Stream<Item = Result<Value, String>> {
-    stream::unfold(Some((reader, Vec::new())), |state| async move {
+/// An HTTP error with Ollama's own reason when it sent one ("Ollama: XML syntax error …"), so a
+/// broken tool call is recognised and retried like one reported inside the stream.
+fn http_error(status: &str, body: &str) -> String {
+    match serde_json::from_str::<Value>(body).ok().and_then(|v| v["error"].as_str().map(str::to_string)) {
+        Some(error) => format!("Ollama: {}", error.chars().take(300).collect::<String>()),
+        None => format!("Ollama trả HTTP {status}. Kiểm tra model đã tải và đang khả dụng."),
+    }
+}
+
+/// "2 phút", "90 giây": how long Ollama stayed silent, for the error.
+fn silence(idle: Duration) -> String {
+    let seconds = idle.as_secs();
+    if seconds >= 60 && seconds % 60 == 0 { format!("{} phút", seconds / 60) } else { format!("{seconds} giây") }
+}
+
+/// Frames of a stream; an error when Ollama sends nothing for `idle`.
+fn frames<R: AsyncBufRead + Unpin>(reader: R, idle: Duration) -> impl Stream<Item = Result<Value, String>> {
+    stream::unfold(Some((reader, Vec::new())), move |state| async move {
         let (mut reader, mut frame) = state?;
-        let value = tokio::time::timeout(
-            Duration::from_secs(120),
-            next_frame(&mut reader, &mut frame),
-        )
-        .await
-        .unwrap_or_else(|_| Err("Ollama không gửi dữ liệu trong 2 phút; lượt đã dừng.".into()));
+        let value = tokio::time::timeout(idle, next_frame(&mut reader, &mut frame))
+            .await
+            .unwrap_or_else(|_| Err(format!("Ollama không gửi dữ liệu trong {}; lượt đã dừng.", silence(idle))));
         let done = value.as_ref().map_or(true, |frame| frame["done"] == true);
         let state = if done { None } else { Some((reader, frame)) };
         Some((value, state))
@@ -175,6 +198,7 @@ mod tests {
             let stream = frames(
                 "\n{\"message\":{\"content\":\"Đã xong\"},\"done\":false}\r\n{\"done\":true}"
                     .as_bytes(),
+                Duration::from_secs(120),
             );
             pin_mut!(stream);
             assert_eq!(
@@ -189,7 +213,7 @@ mod tests {
                 ("not-json\n", "JSON không hợp lệ"),
                 ("{\"error\":\"model unavailable\"}\n", "model unavailable"),
             ] {
-                let output: Vec<_> = frames(input.as_bytes()).collect().await;
+                let output: Vec<_> = frames(input.as_bytes(), Duration::from_secs(120)).collect().await;
                 assert!(output
                     .last()
                     .unwrap()
@@ -197,6 +221,35 @@ mod tests {
                     .unwrap_err()
                     .contains(reason));
             }
+        });
+    }
+
+    /// Ollama sends nothing while a model writes a tool call (a 1500-token write_file: one frame
+    /// after 48 s, 10/12), so the silence allowed is set by the caller.
+    #[test]
+    fn http_errors_keep_ollamas_reason() {
+        let body = r#"{"error":"XML syntax error on line 3: element <function> closed by </parameter>"}"#;
+        assert_eq!(http_error("500 Internal Server Error", body), "Ollama: XML syntax error on line 3: element <function> closed by </parameter>");
+        assert_eq!(http_error("500 Internal Server Error", "oops"), "Ollama trả HTTP 500 Internal Server Error. Kiểm tra model đã tải và đang khả dụng.");
+    }
+
+    #[test]
+    fn silence_limit_is_the_callers() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let (mut writer, reader) = tokio::io::duplex(1024);
+            use tokio::io::AsyncWriteExt;
+            writer.write_all(b"{\"done\":false}
+").await.unwrap();
+            let stream = frames(tokio::io::BufReader::new(reader), Duration::from_millis(200));
+            pin_mut!(stream);
+            assert!(stream.next().await.unwrap().is_ok());
+            let started = std::time::Instant::now();
+            let error = stream.next().await.unwrap().unwrap_err();
+            assert!(started.elapsed() < Duration::from_secs(2) && error.contains("không gửi dữ liệu"), "{error}");
+            assert_eq!(silence(Duration::from_secs(600)), "10 phút");
+            assert_eq!(silence(Duration::from_secs(90)), "90 giây");
+            drop(writer);
         });
     }
 }
