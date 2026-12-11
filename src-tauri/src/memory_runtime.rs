@@ -591,7 +591,7 @@ fn forget_request(text: &str) -> bool {
 fn worth_remembering(quote: &str) -> bool {
     let t = memory::normalize(quote);
     let words = t.split_whitespace().count();
-    if words < 3 || t.trim_end().ends_with('?') {
+    if words < 3 || t.trim_end().ends_with('?') || question(quote) {
         return false;
     }
     let starts = |list: &[&str]| list.iter().any(|p| t == *p || t.starts_with(&format!("{p} ")));
@@ -615,6 +615,38 @@ fn worth_remembering(quote: &str) -> bool {
     ];
     !(starts(TASK) && !has(LASTING))
 }
+/// A Vietnamese question typed without "?" ("bức ảnh này chứa gì", "mai có mưa không"): it ends
+/// with a question word or holds one that only questions use. Read with diacritics: without them
+/// "đầu", "chua" and "Nhi" ("tôi hay bị đau đầu", "tôi thích ăn chua") look like "đâu", "chưa", "nhỉ".
+fn question(quote: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let text: String = quote.nfc().flat_map(char::to_lowercase).collect();
+    let tokens: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    const LAST: &[&str] = &["gì", "nào", "sao", "đâu", "ai", "không", "chưa", "nhỉ", "hả", "à"];
+    let ends = tokens.last().is_some_and(|w| LAST.contains(w));
+    let joined = format!(" {} ", tokens.join(" "));
+    const ANYWHERE: &[&str] = &[" bao nhiêu ", " tại sao ", " vì sao ", " thế nào ", " có phải "];
+    ends || ANYWHERE.iter().any(|p| joined.contains(p))
+}
+/// Whether an update's evidence is about the memory it would replace: they share a word that is
+/// not a function word. qwen3.5:4b wrote "bức ảnh này chứa gì" over a note titled "Trước Trump là
+/// ai", which had already taken in "bài này có nội dùng gì" the same way.
+fn same_subject(quote: &str, target: &memory::MemoryRecord) -> bool {
+    const COMMON: &[&str] = &[
+        "toi", "minh", "ban", "la", "co", "khong", "cua", "va", "voi", "cho", "nay", "do", "kia", "mot",
+        "nhung", "cac", "thi", "ma", "da", "dang", "se", "rat", "duoc", "o", "ve", "tu", "den", "khi",
+        "i", "my", "me", "the", "a", "an", "is", "am", "are", "to", "of", "and", "in", "on", "for", "it", "this", "that",
+    ];
+    let words = |text: &str| -> std::collections::HashSet<String> {
+        memory::normalize(text)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 2 && !COMMON.contains(w))
+            .map(str::to_string)
+            .collect()
+    };
+    let known = words(&format!("{} {}", target.title, target.content));
+    words(quote).iter().any(|w| known.contains(w))
+}
 fn validate_extraction(
     job: &MemoryJob,
     mut extraction: Extraction,
@@ -626,6 +658,11 @@ fn validate_extraction(
     }
     // Noise is dropped, not an error: the rest of the extraction can still be valid.
     extraction.operations.retain(|op| op.op == "retract" || worth_remembering(&op.quote));
+    // An update over a note about something else is dropped too; an unknown ID still fails below.
+    extraction.operations.retain(|op| {
+        op.op != "update"
+            || op.id.as_deref().and_then(|id| provided.iter().find(|r| r.id == id)).is_none_or(|target| same_subject(&op.quote, target))
+    });
     let mut ids = std::collections::HashSet::new();
     for op in &mut extraction.operations {
         if !["create", "update", "retract"].contains(&op.op.as_str())
@@ -1521,6 +1558,15 @@ mod tests {
             "Dùng discord_send gửi tin \"xin chào từ Open Harness\" tới kênh Discord 123456789012345678.",
             "Mở trang fcbayern.com giúp mình",
             "Please send this file to Jira",
+            // Questions typed without "?" (saved as "personal" facts on 9–11/12).
+            "bức ảnh này chứa gì",
+            "đây là ảnh gì",
+            "bài này có nội dùng gì",
+            "trước ông donald trump thì là ai",
+            "Giá vàng SJC hôm nay bao nhiêu",
+            "Vì sao trời mưa",
+            "Mai Hà Nội có mưa không",
+            "Sửa xong chưa",
         ] {
             assert!(!worth_remembering(noise), "{noise}");
         }
@@ -1533,6 +1579,12 @@ mod tests {
             "I prefer short answers",
             "Tại công ty tôi viết Rust",
             "Làm việc ở nhóm hạ tầng",
+            "Tôi không ăn cay",
+            "Tôi không biết gì về Rust",
+            "Tôi tên là Huy",
+            "Tôi tên là Nhi",
+            "Tôi hay bị đau đầu",
+            "Tôi thích ăn chua",
         ] {
             assert!(worth_remembering(lasting), "{lasting}");
         }
@@ -1544,6 +1596,30 @@ mod tests {
         op.category = "work".into();
         let kept = validate_extraction(&job, Extraction { operations: vec![op] }, &[], &[]).unwrap();
         assert!(kept.operations.is_empty(), "A one-off request is dropped without failing the job");
+    }
+    #[test]
+    fn an_update_must_be_about_the_memory_it_changes() {
+        let f = Fixture::new();
+        let runtime = f.runtime();
+        let path = runtime.store.setting("vault").unwrap();
+        let drink = memory::create(&path, "Đồ uống yêu thích", "preference", "Tôi thích trà xanh", &[], "initial").unwrap().record;
+        let unrelated = memory::create(&path, "Trước Trump là ai", "personal", "đây là ảnh gì", &[], "initial").unwrap().record;
+        let provided = vec![drink.clone(), unrelated.clone()];
+        let update = |job: &MemoryJob, target: &memory::MemoryRecord| {
+            let mut op = operation(job);
+            op.op = "update".into();
+            op.id = Some(target.id.clone());
+            op
+        };
+        // A new fact written over an unrelated note is dropped, the job does not fail.
+        let job = enqueue(&runtime, "Tôi là sinh viên năm cuối ngành CNTT", "ok");
+        let kept = validate_extraction(&job, Extraction { operations: vec![update(&job, &unrelated)] }, &provided, &provided).unwrap();
+        assert!(kept.operations.is_empty(), "the update over an unrelated note was kept");
+        // The same fact, changed, still updates its memory.
+        let job = enqueue(&runtime, "Tôi thích cà phê sữa", "ok");
+        let kept = validate_extraction(&job, Extraction { operations: vec![update(&job, &drink)] }, &provided, &provided).unwrap();
+        assert_eq!(kept.operations.len(), 1);
+        assert_eq!(kept.operations[0].id.as_deref(), Some(drink.id.as_str()));
     }
     fn job_assert_latest_user(job: &MemoryJob) {
         assert!(job.messages.iter().filter(|m| m.role == "user").count() <= 3);
