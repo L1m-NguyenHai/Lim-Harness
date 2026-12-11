@@ -106,6 +106,7 @@ pub fn run() {
             runtime::set_model,
             runtime::set_inference_settings,
             runtime::set_context_size,
+            runtime::message_limit,
             runtime::set_vault,
             vault_setup::initialize_memory_vault,
             vault_setup::open_memory_obsidian,

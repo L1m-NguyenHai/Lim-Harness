@@ -80,6 +80,12 @@ pub fn set_inference_settings(
     state.store.set_inference_config(&settings, context_size)
 }
 
+/// Largest message the composer may send with these settings (runtime::message_limit_bytes).
+#[tauri::command]
+pub fn message_limit(settings: InferenceSettings, context_size: usize) -> usize {
+    message_limit_bytes(context_size, &settings)
+}
+
 #[tauri::command]
 pub fn set_context_size(state: State<'_, Arc<Runtime>>, context_size: usize) -> Result<(), String> {
     if !crate::storage::CONTEXT_SIZES.contains(&context_size) {

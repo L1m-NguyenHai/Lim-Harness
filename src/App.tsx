@@ -239,7 +239,12 @@ export default function App() {
   // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
   const codeTurns = effective.codeMode && !cloudModel;
   const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
-  const messageLimit = maxMessageBytes(effective.contextSize, outputReserve, effective.systemPrompt);
+  const effectiveKey = JSON.stringify(effective);
+  // The runtime knows the tool instructions Agent/Code add; until it answers, estimate without them.
+  const [nativeLimit, setNativeLimit] = useState<{ key: string; bytes: number } | null>(null);
+  const messageLimit = nativeLimit?.key === effectiveKey
+    ? nativeLimit.bytes
+    : maxMessageBytes(effective.contextSize, outputReserve, effective.systemPrompt);
   const activeCloudModel = cloudModels.find(({ slug }) => slug === cloudModel);
   const effortOptions = activeCloudModel?.reasoning_efforts ?? [];
   const savedEffort = effortByModel[cloudModel];
@@ -252,9 +257,15 @@ export default function App() {
   const payloadBytes = utf8Bytes(payload);
   const messageLimitLabel = messageLimit.toLocaleString("vi-VN");
   const payloadTooLarge = payloadBytes > (cloudModel ? 8000 : messageLimit);
-  const effectiveKey = JSON.stringify(effective);
   // Keyed by value so a refreshed snapshot with identical settings does not reset the panel draft.
   const panelSettings = useMemo<InferenceSettings>(() => { const { contextSize: _context, ...settings } = JSON.parse(effectiveKey) as SessionConfig; return settings; }, [effectiveKey]);
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
+    const { contextSize: size } = JSON.parse(effectiveKey) as SessionConfig;
+    core.messageLimit(panelSettings, size).then((bytes) => { if (live) setNativeLimit({ key: effectiveKey, bytes }); }).catch(() => {});
+    return () => { live = false; };
+  }, [effectiveKey, panelSettings]);
   function applySessionConfig(id: string, config: SessionConfig) {
     setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id === id ? { ...s, config } : s) }));
   }

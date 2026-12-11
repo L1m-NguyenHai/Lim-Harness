@@ -40,15 +40,13 @@ pub async fn start_turn(
     let memory_target = if cloud.is_none() { crate::memory_runtime::capture_target(&state)? } else { None };
     // Message size in bytes: what the window can hold (~3 bytes/token), capped at 8.000.
 
-    let maximum = if cloud.is_some() { 8000 } else { input_budget(context_size, &settings)
-        .saturating_sub(16)
-        .saturating_mul(3)
-        .min(8000) };
+    let maximum = if cloud.is_some() { 8000 } else { message_limit_bytes(context_size, &settings) };
     if maximum == 0 {
         return Err(format!("Context {context_size} không còn chỗ cho tin nhắn sau khi dành {} token output và system prompt. Giảm output/system prompt hoặc tăng context.",settings.output_reserve()));
     }
     if text.is_empty() || text.len() > maximum {
-        return Err(format!("Tin nhắn cần từ 1 đến {maximum} byte UTF-8 với context {context_size}. Rút gọn nội dung, giảm system prompt/output hoặc tăng context trong cài đặt."));
+        let tools = if settings.code_mode || settings.agent_mode { " (Agent/Code dành thêm chỗ cho hướng dẫn công cụ)" } else { "" };
+        return Err(format!("Tin nhắn dài {} byte, vượt giới hạn {maximum} byte UTF-8 với context {context_size}{tools}. Rút gọn nội dung, đặt tài liệu dài vào thư mục làm việc để Agent/Code đọc, hoặc tăng context trong Cài đặt.", text.len()));
     }
     let run_id = Uuid::new_v4().to_string();
     let (cancel, receiver) = watch::channel(false);
@@ -458,11 +456,7 @@ async fn generate_with(
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
     let agent = crate::agent::agents::select(settings);
-    let tool_instructions = if let Some(instructions) = agent.instructions(settings.web_search, &settings.agent_workspace) {
-        instructions
-    } else if settings.web_search {
-        "Dùng kết quả tra cứu để trả lời và dẫn nguồn URL cụ thể. Nếu tra cứu thất bại, nói rõ và không tự tạo nguồn.".into()
-    } else { String::new() };
+    let tool_instructions = tool_instructions(settings);
     if !tool_instructions.is_empty() {
         system = format!("{system}\n\n{tool_instructions}").trim().to_string();
     }
@@ -470,9 +464,8 @@ async fn generate_with(
     if !system.is_empty() {
         history.push(json!({"role":"system","content":system}));
     }
-    let mut history_budget = input_budget(context_size, settings)
-        .saturating_sub(summary.as_deref().map_or(0, |s| estimate_tokens(&summary_block(s))))
-        .saturating_sub(if tool_instructions.is_empty() { 0 } else { estimate_tokens(&tool_instructions) + 600 });
+    let mut history_budget = message_room(context_size, settings)
+        .saturating_sub(summary.as_deref().map_or(0, |s| estimate_tokens(&summary_block(s))));
     let mut retrieved_context = None;
     // Notes get at most 4.500 bytes and never the room the new message needs.
     let memory_budget = history_budget.saturating_sub(estimate_tokens(text) + 16).saturating_mul(3).min(4_500);
@@ -561,7 +554,7 @@ async fn generate_with(
         .last()
         .is_some_and(|m| m["role"] == "user" && m["content"] == text)
     {
-        return Err("Không thể giữ nguyên tin nhắn mới nhất trong context; lượt đã dừng.".into());
+        return Err(format!("Tin nhắn mới không vừa context {context_size} token sau system prompt, phần dành cho câu trả lời và hướng dẫn công cụ; lượt đã dừng. Tăng context trong Cài đặt hoặc rút ngắn tin nhắn/tệp đính kèm."));
     }
     history.extend(transcript);
     if let Some(context) = retrieved_context {
@@ -831,6 +824,46 @@ pub(crate) fn completed(content: &str) -> Result<(), String> {
         Err("Model không trả nội dung văn bản.".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    fn agent(code: bool) -> InferenceSettings {
+        InferenceSettings { agent_mode: true, code_mode: code, agent_workspace: "D:/du-an".into(), ..InferenceSettings::default() }
+    }
+
+    #[test]
+    fn agent_messages_leave_room_for_tool_instructions() {
+        let settings = agent(false);
+        let instructions = tool_instructions(&settings);
+        assert!(!instructions.is_empty());
+        assert_eq!(message_room(8192, &settings), input_budget(8192, &settings) - estimate_tokens(&instructions) - 600);
+        assert_eq!(message_room(8192, &InferenceSettings::default()), input_budget(8192, &InferenceSettings::default()));
+    }
+
+    #[test]
+    fn code_messages_leave_half_the_window_for_writing() {
+        let settings = agent(true);
+        let (_, fitted) = crate::agent::agents::select(&settings).fit(16384, settings.clone());
+        assert_eq!(message_room(16384, &settings), input_budget(16384, &fitted) - estimate_tokens(&tool_instructions(&settings)) - 600);
+    }
+
+    #[test]
+    fn a_long_attachment_in_agent_mode_at_4k_is_refused_up_front() {
+        // 3.913 bytes: the coffee-menu.docx message that stopped a 4K Agent turn (11/12).
+        assert!(message_limit_bytes(4096, &agent(false)) < 3913);
+        assert_eq!(message_limit_bytes(32768, &agent(false)), 8000);
+    }
+
+    #[test]
+    fn a_message_at_the_limit_still_fits() {
+        for (context, settings) in [(4096, agent(false)), (8192, agent(true)), (4096, InferenceSettings::default())] {
+            let limit = message_limit_bytes(context, &settings);
+            assert!(estimate_tokens(&"a".repeat(limit)) <= message_room(context, &settings));
+        }
     }
 }
 

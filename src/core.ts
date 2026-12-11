@@ -79,6 +79,8 @@ export const core = {
   setModel: (model: string) => invoke<void>("set_model", { model }),
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),
+  /** Largest message (UTF-8 bytes) a turn with these settings can keep, tool instructions included. */
+  messageLimit: (settings: InferenceSettings, contextSize: number) => invoke<number>("message_limit", { settings, contextSize }),
   setVault: (path: string) => invoke<string>("set_vault", { path }),
   initializeMemoryVault: () => invoke<string>("initialize_memory_vault"),
   openMemoryObsidian: () => invoke<string>("open_memory_obsidian"),
