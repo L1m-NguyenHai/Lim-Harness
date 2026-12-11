@@ -627,6 +627,17 @@ async fn generate_with(
     crate::agent::session::outcome(step, content)
 }
 
+/// A new session's title: the question, or the attached file's name when there is no question.
+pub(crate) fn session_title(text: &str) -> String {
+    let question = question_without_attachment(text);
+    let title = if !question.is_empty() {
+        question
+    } else {
+        text.split_once("Tệp: ").and_then(|(_, rest)| rest.lines().next()).unwrap_or(text).trim()
+    };
+    title.chars().take(48).collect()
+}
+
 pub(crate) fn question_without_attachment(text: &str) -> &str {
     if text.starts_with("Tệp: ") { return ""; }
     text.split("\n\nTệp: ").next().unwrap_or_default().trim()
@@ -824,6 +835,19 @@ pub(crate) fn completed(content: &str) -> Result<(), String> {
         Err("Model không trả nội dung văn bản.".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn titles_leave_the_attached_file_out() {
+        assert_eq!(session_title("nội dung trong này có gì\n\nTệp: coffee-menu.docx\nTHỰC ĐƠN"), "nội dung trong này có gì");
+        assert_eq!(session_title("Tệp: coffee-menu.docx\nTHỰC ĐƠN"), "coffee-menu.docx");
+        assert_eq!(session_title("chào"), "chào");
+        assert_eq!(session_title(&"a".repeat(60)).chars().count(), 48);
     }
 }
 

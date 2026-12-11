@@ -21,6 +21,8 @@ import { NerSettings } from "./NerSettings";
 import { BrowserPanel } from "./BrowserPanel";
 import { thinkingSteps } from "./thinking-steps";
 import { contextUsage, maxMessageBytes, utf8Bytes } from "./context-usage";
+import { messageText, splitAttachment } from "./attachment";
+import type { Attachment } from "./attachment";
 import type { VaultHit, MemoryRecord, MemorySettings, MemorySnapshot } from "./core";
 import {
   ArrowUp,
@@ -67,7 +69,6 @@ const moduleIcons: Record<string, LucideIcon> = {
   audio: AudioLines,
 };
 type ToolPage = Exclude<Page, "chat">;
-type Attachment = { name: string; text: string };
 type ComposerDraft = { text: string; attachment: Attachment | null };
 type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string };
 const MarkdownReply = lazy(() => import("./MarkdownReply"));
@@ -77,9 +78,6 @@ const effortLabel: Record<string, string> = {
 };
 const emptyComposer: ComposerDraft = { text: "", attachment: null };
 const inferencePanelPreference = "lim-inference-open-v2";
-function messageText(draft: string, attachment: Attachment | null) {
-  return [draft.trim(), attachment ? `Tệp: ${attachment.name}\n${attachment.text}` : ""].filter(Boolean).join("\n\n").trim();
-}
 const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: "Bộ nhớ", modules: "Module", settings: "Cài đặt" };
 const formatDate = (value: string) =>
   !Number.isFinite(new Date(value).getTime()) ? "Ngày không hợp lệ" : new Intl.DateTimeFormat("vi-VN", {
@@ -991,7 +989,8 @@ export default function App() {
                           : m.model || "Model chưa xác định";
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
-                        const answer = isUser ? m.text : (parsed?.answer ?? m.text);
+                        const sent = isUser ? splitAttachment(m.text) : null;
+                        const answer = sent ? sent.question : (parsed?.answer ?? m.text);
                         const isRunning = m.status === "running";
                         const meta = streamMeta[session.id];
                         const liveSpeed = isRunning && !isUser && meta ? liveUsage(meta) : "";
@@ -1017,9 +1016,10 @@ export default function App() {
                             {/* App-side warning, independent of what the model writes: the turn tried the web but got no usable source. */}
                             {!isUser && m.status !== "running" && m.steps?.some((s) => s.tool === "web_search" || s.tool === "fetch_url") && !m.steps.some((s) => (s.tool === "web_search" && s.status === "done") || (s.tool === "fetch_url" && s.status === "done" && !/\(HTTP [45]\d\d\)/.test(s.output ?? ""))) && <p className="agent-unverified" role="note">Chưa lấy được nguồn web nào trong lượt này. Câu trả lời dựa trên kiến thức có sẵn của model, có thể đã cũ hoặc sai.</p>}
                             <div className="message-bubble">
+                              {sent?.fileName && <div className="attachment-chip message-attachment" title="Nội dung tệp đã gửi kèm cho model"><FileText size={14} />{sent.fileName}</div>}
                               {!isUser && answer
                                 ? <Suspense fallback={<p>{answer}</p>}><MarkdownReply text={answer} onError={setRuntimeError} /></Suspense>
-                                : <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>}
+                                : (answer || !sent?.fileName) && <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>}
                             </div>
                             {!isUser && m.steps?.length ? <WebSources steps={m.steps} onOpen={native
                               ? (url) => void browser.open(url, true).catch((error) => setRuntimeError(String(error)))

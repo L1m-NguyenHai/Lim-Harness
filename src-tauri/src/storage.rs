@@ -782,7 +782,7 @@ impl Store {
             ],
         )
         .map_err(|e| e.to_string())?;
-        tx.execute("UPDATE sessions SET title=CASE WHEN ?2=0 THEN ?3 ELSE title END,updated=?4 WHERE id=?1",params![session,position,text.chars().take(48).collect::<String>(),timestamp]).map_err(|e|e.to_string())?;
+        tx.execute("UPDATE sessions SET title=CASE WHEN ?2=0 THEN ?3 ELSE title END,updated=?4 WHERE id=?1",params![session,position,crate::runtime::session_title(text),timestamp]).map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok((user, assistant))
     }

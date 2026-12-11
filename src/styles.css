@@ -622,6 +622,14 @@ kbd {
   background: var(--hover);
   border-radius: 5px;
 }
+.message-attachment {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 6px;
+}
+.message-attachment:last-child {
+  margin-bottom: 0;
+}
 .attachment-chip .icon-button {
   width: 24px;
   height: 24px;
