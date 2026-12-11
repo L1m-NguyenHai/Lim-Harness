@@ -1,4 +1,4 @@
-export type Page = "chat" | "memory" | "modules" | "cookbook" | "settings";
+export type Page = "chat" | "memory" | "plugins" | "cookbook" | "settings";
 export type ChatMetrics = {
   outputTokens?: number;
   promptTokens?: number;
@@ -63,7 +63,6 @@ export type Preferences = {
   theme: "light" | "dark";
   provider: string;
   model: string;
-  modules: string[];
 };
 export type State = {
   sessions: Session[];
@@ -86,7 +85,7 @@ export function initialState(): State {
     active: session.id,
     notes: [],
     activities: [],
-    preferences: { theme: "dark", provider: "", model: "", modules: ["text"] },
+    preferences: { theme: "dark", provider: "", model: "" },
   };
 }
 export function readState(): { state: State; error: string } {
@@ -134,12 +133,12 @@ export function readState(): { state: State; error: string } {
       !data.preferences ||
       !["light", "dark"].includes(data.preferences.theme) ||
       !validString(data.preferences.provider) ||
-      !validString(data.preferences.model) ||
-      !Array.isArray(data.preferences.modules) ||
-      !data.preferences.modules.every(validString)
+      !validString(data.preferences.model)
     )
       throw new Error("invalid state");
-    return { state: data, error: "" };
+    // Older saves carry the removed sample "modules" list; drop it instead of rejecting the save.
+    const { theme, provider, model } = data.preferences;
+    return { state: { ...data, preferences: { theme, provider, model } }, error: "" };
   } catch {
     return {
       state: initialState(),
@@ -148,33 +147,3 @@ export function readState(): { state: State; error: string } {
     };
   }
 }
-export const moduleCatalog = [
-  {
-    id: "text",
-    name: "Xử lý văn bản",
-    tag: "TEXT",
-    description: "Tiền xử lý văn bản và chuẩn hóa đầu vào cho workflow.",
-    icon: "text",
-  },
-  {
-    id: "sentiment",
-    name: "Phân tích sentiment",
-    tag: "NLP",
-    description: "Nhận diện sắc thái cảm xúc trong nội dung văn bản.",
-    icon: "sentiment",
-  },
-  {
-    id: "privacy",
-    name: "Che thông tin",
-    tag: "PRIVACY",
-    description: "Phát hiện và che thông tin nhạy cảm trước khi xử lý.",
-    icon: "privacy",
-  },
-  {
-    id: "audio",
-    name: "Nhận diện hợp âm",
-    tag: "AUDIO",
-    description: "Một ví dụ tích hợp model audio qua module contract.",
-    icon: "audio",
-  },
-] as const;

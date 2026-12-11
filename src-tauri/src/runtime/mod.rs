@@ -19,7 +19,7 @@ use crate::{
     vault,
 };
 use futures_util::{pin_mut, StreamExt};
-use harness_core::ollama::{Ollama, BASE as OLLAMA};
+use harness_core::ollama::Ollama;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -152,6 +152,8 @@ pub struct Runtime {
     pub(crate) memory_cancel: watch::Sender<u64>,
     pub(crate) memory_running: AtomicBool,
     pub(crate) foreground_waiting: AtomicUsize,
+    /// Masks everything sent to online models and restores their answers.
+    pub privacy: crate::privacy::Privacy,
 }
 
 impl Runtime {
@@ -175,6 +177,7 @@ impl Runtime {
             memory_cancel: watch::channel(0).0,
             memory_running: AtomicBool::new(false),
             foreground_waiting: AtomicUsize::new(0),
+            privacy: crate::privacy::Privacy::new(),
         })
     }
 }

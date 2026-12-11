@@ -589,7 +589,7 @@ pub async fn chatgpt_preview(
     ner: State<'_, crate::ner::Ner>, session: String, model: String, effort: Option<String>, text: String,
 ) -> Result<crate::ner::CloudReview, String> {
     main_view(&view)?;
-    ner.preview(&runtime.store, session, model, effort, &text).await
+    ner.preview(&runtime, session, model, effort, &text).await
 }
 
 #[derive(Serialize)]

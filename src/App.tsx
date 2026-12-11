@@ -5,6 +5,7 @@ import { ObsidianSetup } from "./ObsidianSetup";
 import { AgentSetup } from "./AgentSetup";
 import { useAirllm } from "./Airllm";
 import Logo from "./Logo";
+import { TitleBar } from "./TitleBar";
 import { ModelAvatar } from "./ModelAvatar";
 import Cookbook from "./Cookbook";
 import type { CookbookTab } from "./Cookbook";
@@ -15,7 +16,7 @@ import type { ChatGptModel, InferenceSettings, RunEvent, RunUsage } from "./core
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
 import { MessageActivity, WebSources } from "./AgentSteps";
-import { AgentConnections, ConnectionSettings } from "./Connections";
+import { PluginManager } from "./Plugins";
 import { ReportPanel } from "./ReportPanel";
 import { NerSettings } from "./NerSettings";
 import { BrowserPanel } from "./BrowserPanel";
@@ -27,12 +28,10 @@ import { MessageImages } from "./MessageImages";
 import type { VaultHit, MemoryRecord, MemorySettings, MemorySnapshot } from "./core";
 import {
   ArrowUp,
-  AudioLines,
   BookOpen,
   Check,
   Cpu,
   FileText,
-  Layers3,
   MessageSquare,
   Moon,
   PanelLeftClose,
@@ -41,8 +40,6 @@ import {
   Plus,
   Search,
   Settings2,
-  ShieldCheck,
-  Smile,
   Sun,
   X,
   Copy,
@@ -51,27 +48,24 @@ import {
   Play,
   Globe,
   MoreHorizontal,
+  Puzzle,
   FolderOpen,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { moduleCatalog, newSession, readState, STORAGE_KEY } from "./state";
+import { newSession, readState, STORAGE_KEY } from "./state";
 import type { Note, Page, SessionConfig, State } from "./state";
 
 const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "chat", label: "Hội thoại", icon: MessageSquare },
   { id: "memory", label: "Bộ nhớ", icon: BookOpen },
   { id: "cookbook", label: "Cookbook", icon: Cpu },
-  { id: "modules", label: "Module", icon: Layers3 },
+  { id: "plugins", label: "Plugin", icon: Puzzle },
 ];
-const moduleIcons: Record<string, LucideIcon> = {
-  text: FileText,
-  sentiment: Smile,
-  privacy: ShieldCheck,
-  audio: AudioLines,
-};
 type ToolPage = Exclude<Page, "chat">;
 type ComposerDraft = { text: string; attachment: Attachment | null; images: ImageDraft[] };
-type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string };
+type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string; masked: Record<string, number> };
+/** Ollama cloud models run off this machine; the native side masks what they receive. */
+const ollamaCloud = (model: string) => /[-:]cloud$/i.test(model.trim());
 const MarkdownReply = lazy(() => import("./MarkdownReply"));
 const chatGptPrefix = "chatgpt:";
 const effortLabel: Record<string, string> = {
@@ -79,7 +73,7 @@ const effortLabel: Record<string, string> = {
 };
 const emptyComposer: ComposerDraft = { text: "", attachment: null, images: [] };
 const inferencePanelPreference = "lim-inference-open-v2";
-const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: "Bộ nhớ", modules: "Module", settings: "Cài đặt" };
+const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: "Bộ nhớ", plugins: "Plugin", settings: "Cài đặt" };
 const formatDate = (value: string) =>
   !Number.isFinite(new Date(value).getTime()) ? "Ngày không hợp lệ" : new Intl.DateTimeFormat("vi-VN", {
     day: "2-digit",
@@ -143,7 +137,7 @@ function metricsDetail(m: import("./state").ChatMetrics | undefined, limit: numb
 }
 
 export default function App() {
-  const [connectionVersion, setConnectionVersion] = useState(0);
+  const [pluginCount, setPluginCount] = useState(0);
   const [loaded] = useState(() => {
     const loaded = readState();
     try { if (!localStorage.getItem("lim-minimal-style-v1")) loaded.state.preferences.theme = "light"; } catch { /* Keep app usable without browser storage. */ }
@@ -151,8 +145,8 @@ export default function App() {
   });
   const [state, setState] = useState<State>(loaded.state);
   const [page, setFocusedPage] = useState<Page>("chat");
-  const [windows, setWindows] = useState<Record<ToolPage, WindowMode>>({ cookbook: "closed", memory: "closed", modules: "closed", settings: "closed" });
-  const [windowOrder, setWindowOrder] = useState<ToolPage[]>(["memory", "modules", "settings", "cookbook"]);
+  const [windows, setWindows] = useState<Record<ToolPage, WindowMode>>({ cookbook: "closed", memory: "closed", plugins: "closed", settings: "closed" });
+  const [windowOrder, setWindowOrder] = useState<ToolPage[]>(["memory", "plugins", "settings", "cookbook"]);
   const [cookbookTab, setCookbookTab] = useState<CookbookTab>("download");
   const airllm = useAirllm(windows.settings === "open" || (windows.cookbook === "open" && cookbookTab === "airllm"));
   const [collapsed, setCollapsed] = useState(false);
@@ -226,7 +220,6 @@ export default function App() {
       return next;
     });
   }
-  const selectedModules = state.preferences.modules.length;
   // Run settings of the open session; everything in the panel follows the selected session.
   // Merged over full values so configs saved by older versions (only some fields) stay complete.
   // Configs from the build with separate thinking/answer limits fold thinkPredict into numPredict
@@ -275,8 +268,8 @@ export default function App() {
   const [savingTools, setSavingTools] = useState(false);
   const busy = !!running[session.id];
   const composerTools = <>
-    <button type="button" className="module-button" onClick={() => setPage("modules")}
-      aria-label={`Cấu hình module: ${selectedModules} đã chọn`}><Layers3 size={15} /><span>{selectedModules} module</span></button>
+    <button type="button" className="module-button" onClick={() => setPage("plugins")}
+      aria-label={`Quản lý plugin: ${pluginCount} đang bật`}><Puzzle size={15} /><span>{pluginCount} plugin</span></button>
   </>;
   function focusWindow(id: ToolPage) {
     setFocusedPage(id);
@@ -704,17 +697,6 @@ export default function App() {
     try { await core.cancel(session.id, runId); }
     catch (error) { setRuntimeError(String(error)); }
   }
-  function toggleModule(id: string) {
-    setState((c) => ({
-      ...c,
-      preferences: {
-        ...c.preferences,
-        modules: c.preferences.modules.includes(id)
-          ? c.preferences.modules.filter((m) => m !== id)
-          : [...c.preferences.modules, id],
-      },
-    }));
-  }
   function openNote(note?: Note) {
     setEditor(note ?? null);
     setNoteTitle(note?.title ?? "");
@@ -802,34 +784,10 @@ export default function App() {
       <a className="skip-link" href="#main">
         Đến nội dung chính
       </a>
+      <div className={`app-frame ${collapsed ? "sidebar-collapsed" : ""}`}>
+      <TitleBar collapsed={collapsed} onToggleSidebar={() => setCollapsed(!collapsed)} onHome={() => setPage("chat")} />
       <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
         <aside id="sidebar" className="sidebar" aria-label="Điều hướng">
-          <div className="sidebar-header">
-            <button
-              className="brand"
-              aria-label="Open Harness — mở hội thoại"
-              onClick={() => setPage("chat")}
-            >
-              <span className="brand-mark">
-                <Logo />
-              </span>
-              <span className="brand-name">Open Harness</span>
-            </button>
-            <button
-              className="icon-button"
-              aria-label={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-              aria-expanded={!collapsed}
-              aria-controls="sidebar"
-              title={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-              onClick={() => setCollapsed(!collapsed)}
-            >
-              {collapsed ? (
-                <PanelLeftOpen size={18} />
-              ) : (
-                <PanelLeftClose size={18} />
-              )}
-            </button>
-          </div>
           <div className="sidebar-actions">
             <button
               className="sidebar-action"
@@ -1035,7 +993,6 @@ export default function App() {
                               )}
                             </div>
                             {!isUser && (thinking || !!m.steps?.length) && <MessageActivity
-                              model={modelLabel}
                               thinking={thinking ? thinkingSteps(thinking) : []}
                               thinkingTokens={m.metrics?.thinkingTokens ?? undefined}
                               steps={m.steps} live={isRunning} onResolve={native ? resolveApproval : undefined}
@@ -1244,7 +1201,7 @@ export default function App() {
                     {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">Nội dung dùng {payloadBytes.toLocaleString("vi-VN")} / {cloudModel ? "8.000" : messageLimitLabel} byte UTF-8. Hãy rút gọn trước khi gửi.</p>}
                     {review && <section className="cloud-review" aria-labelledby="cloud-review-title">
                       <strong id="cloud-review-title">Tin sẽ gửi tới {modelLabel}{review.effort && ` · Effort ${effortLabel[review.effort]}`}</strong>
-                      <p>Đã lọc các mẫu nhạy cảm nhận diện được. Hãy kiểm tra tên riêng và chi tiết cần giữ kín.</p>
+                      <p>Đã che {Object.entries(review.masked ?? {}).map(([kind, n]) => `${n} ${kind}`).join(", ") || "không mục nào"}. Câu trả lời sẽ được đổi lại giá trị thật trên máy. Hãy kiểm tra chi tiết cần giữ kín mà bộ lọc chưa nhận ra.</p>
                       <pre>{review.text}</pre>
                       <div className="vault-controls">
                         <button type="button" className="primary-button" onClick={() => void send(review)}>Gửi tới ChatGPT</button>
@@ -1252,8 +1209,6 @@ export default function App() {
                       </div>
                     </section>}
                   </form>
-                  {native && ready && effective.agentMode && !cloudModel && <AgentConnections key={`connections:${session.id}`} session={session.id}
-                    version={connectionVersion} openLink={(url) => { showBrowser(); void browser.open(url, true).catch((error: unknown) => setNotice(String(error))); }} />}
                   {native && ready && effective.codeMode && !cloudModel && <div className="code-workspace">
                     <FolderOpen size={13} aria-hidden="true" />
                     {effective.agentWorkspace
@@ -1261,7 +1216,7 @@ export default function App() {
                       : <span>Chưa chọn thư mục dự án — <button type="button" className="link-button" onClick={() => setPage("settings")}>chọn trong Cài đặt</button></span>}
                   </div>}
                   <div className="composer-hint">
-                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
+                    <span>{cloudModel ? "Gói ChatGPT · chỉ gửi tin đã duyệt" : inferenceDirty ? "Chưa áp dụng tham số · gửi dùng cấu hình đã lưu" : !native ? "Bản xem trước · mở desktop để chạy model" : !ready ? "Đang mở dữ liệu…" : busy ? "Ollama đang chạy" : ollamaCloud(selectedModel) ? "Ollama cloud · che dữ liệu nhạy cảm trước khi gửi" : storeKind === "obsidian" ? "Ollama · Memory từ Obsidian" : storeKind === "database" ? "Ollama · Memory từ DB của app" : "Ollama local"}</span>
                     <span>
                       <kbd>Enter</kbd> gửi · <kbd>Shift Enter</kbd> xuống dòng
                     </span>
@@ -1307,48 +1262,18 @@ export default function App() {
                 )}</details>
               </>
             </FloatingWindow>
-            <FloatingWindow {...windowProps("modules")} width={720} height={560} offset={40}>
+            <FloatingWindow {...windowProps("plugins")} width={860} height={640} offset={40}>
               <>
                 <PageHeading
-                  title="Module"
-                  description="Chạy báo cáo từ ghi chú của cậu."
+                  title="Plugin"
+                  description="Cài, gỡ và cấu hình plugin. Agent dùng tool của plugin đang bật."
                 />
-                <ReportPanel key={`report:${session.id}:${vaultPath}:${effective.agentWorkspace}`} session={session.id} available={native && ready}
-                  visible={windows.modules === "open"} vault={vaultPath} workspace={effective.agentWorkspace}
-                  model={state.preferences.model} openSettings={() => setPage("settings")} />
-                <details>
-                  <summary>Danh mục thử nghiệm</summary>
-                <div className="section-toolbar">
-                  <span>Danh mục mẫu · Chưa có executor</span>
-                  <span>{selectedModules} đã chọn</span>
-                </div>
-                <div className="module-list">
-                  {moduleCatalog.map((m) => {
-                    const Icon = moduleIcons[m.icon];
-                    const enabled = state.preferences.modules.includes(m.id);
-                    return (
-                      <div className="module-row" key={m.id}>
-                        <span className="module-icon">
-                          <Icon size={21} strokeWidth={1.6} />
-                        </span>
-                        <div className="module-details">
-                          <h2>{m.name}</h2>
-                          <p>{m.description}</p>
-                        </div>
-                        <span className="module-tag">{m.tag}</span>
-                        <button
-                          className="toggle"
-                          role="switch"
-                          aria-label={`Chọn ${m.name}`}
-                          aria-checked={enabled}
-                          onClick={() => toggleModule(m.id)}
-                        >
-                          <span />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                <PluginManager available={native && ready} visible={windows.plugins === "open"} session={session.id} onCount={setPluginCount} />
+                <details className="builtin-features">
+                  <summary>Tích hợp sẵn · Báo cáo từ ghi chú</summary>
+                  <ReportPanel key={`report:${session.id}:${vaultPath}:${effective.agentWorkspace}`} session={session.id} available={native && ready}
+                    visible={windows.plugins === "open"} vault={vaultPath} workspace={effective.agentWorkspace}
+                    model={state.preferences.model} openSettings={() => setPage("settings")} />
                 </details>
               </>
             </FloatingWindow>
@@ -1359,8 +1284,6 @@ export default function App() {
                   description="Cấu hình cho Open Harness."
                 />
                 <div className="settings-form">
-                  <ConnectionSettings key={`connection-settings:${session.id}`} session={session.id} enabled={native && ready} visible={windows.settings === "open"}
-                    version={connectionVersion} onChanged={() => setConnectionVersion((value) => value + 1)} />
                   <AgentSetup lab={airllm} available={native && ready} visible={windows.settings === "open"} notify={setNotice} onModelsChanged={() => void refreshModels()} />
                   <NerSettings available={native && ready} visible={windows.settings === "open"} onChanged={() => setCloudReview(null)} />
                   <AgentWorkspace key={`workspace:${session.id}:${effective.agentWorkspace}`} value={effective.agentWorkspace}
@@ -1399,6 +1322,7 @@ export default function App() {
           <InferencePanel key={`inference:${session.id}`} sessionTitle={session.title} modelMax={modelMax} open={!cloudModel && inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />
           </div>
         </div>
+      </div>
       </div>
       <div
         className={`toast ${notice ? "visible" : ""}`}

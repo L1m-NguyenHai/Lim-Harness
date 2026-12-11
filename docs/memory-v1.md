@@ -58,6 +58,28 @@ System prompt mặc định: `You are a helpful assistant.` Không thêm tên Li
 
 Search ghi chú thông thường bỏ toàn bộ `LimMemory/`. Recall chỉ gửi nội dung hiện tại và loại của note active vào context; không gửi nguồn/lịch sử/index. Xếp hạng dùng tiêu đề, nội dung và keyword trong quote nguồn hiện tại để tìm lại bằng lời user. Keyword chuẩn hóa hoa/thường, dấu và `đ/d`; category có một số từ khóa để tìm fact ngắn. Đây vẫn là lexical retrieval, chưa hiểu mọi câu hỏi đồng nghĩa.
 
+**Xếp hạng theo mức dùng và độ mới (10/12/2026).** Ý tưởng lấy từ vòng "intelligence loop" của [Ruflo](https://github.com/ruvnet/ruflo) (MIT): cộng điểm cho memory hay được dùng, memory không dùng thì phai dần. Mã do Lim tự viết.
+
+- **Điểm liên quan:** điểm từ khoá như trên, cộng thêm điểm embedding khi có model embedding. Điểm embedding đo bằng độ "nổi lên" (lift) của memory: cosine của nó trừ đi trung vị cosine của cả kho.
+- **Khi nào memory được chọn (kho có từ 3 memory):**
+  - Memory không trùng từ khoá nào cần cosine ≥ 0,45 **và** cao hơn trung vị ít nhất 0,1.
+  - Memory trùng từ khoá nhưng nghĩa không cao hơn trung vị ít nhất 0,03 thì bị loại, vì đó là trùng từ ngẫu nhiên. Ví dụ "bằng" trong "2 + 2 bằng bao nhiêu?" và "viết bằng Rust".
+  - Kho dưới 3 memory: dùng ngưỡng cosine tuyệt đối 0,6.
+  - Mức dùng và độ mới không bao giờ tự kéo một memory không liên quan vào context.
+- **Vì sao dùng ngưỡng tương đối:** đo thật với `bge-m3` (10/12/2026), memory đúng chỉ có cosine 0,49–0,65, còn câu không liên quan lên tới 0,46. Điểm tuyệt đối của hai nhóm gần như chồng nhau. Nhưng memory đúng cao hơn trung vị 0,12–0,28, còn câu không liên quan chỉ cao hơn tối đa 0,03.
+- **Hệ số nhân `1 + boost`:**
+  - Trích dẫn: `0,2 × ln(1 + cited + 0,25 × recalled)`, tối đa 0,6.
+  - Độ mới: `0,3 × 0,5^(ngày/30)`, tính từ lần dùng hoặc lần sửa gần nhất.
+  - Điểm trích dẫn còn một nửa khi memory lâu không được dùng.
+  - Memory ghim vẫn luôn đứng đầu.
+- **Ghi nhận lượt dùng:** sau mỗi câu trả lời hoàn tất, memory được đưa vào context tính là `recalled`; memory mà câu trả lời trích `[vault:N]` tính là `cited`. Số liệu nằm trong bảng `memory_usage` của DB app, không ghi vào note, để recall không sửa tệp người dùng đang mở trong Obsidian.
+- **Embedding (tuỳ chọn):**
+  - Lấy model trong setting `memory_embedding_model`. Nếu trống, app tự chọn model embedding đã cài trong Ollama, ưu tiên model đa ngôn ngữ: `bge-m3`, `qwen3-embedding`, `embeddinggemma`… Ví dụ cài: `ollama pull bge-m3`.
+  - Vector được cache trong bảng `memory_vectors` theo hash nội dung. Mỗi lượt nhúng tối đa 32 memory mới hoặc đã sửa.
+  - Không có model, hoặc Ollama lỗi hay quá 20 giây, thì dùng lại cách xếp hạng từ khoá như cũ.
+- **Đo thử với `bge-m3`:** 5 memory, 9 câu hỏi (6 câu hỏi bằng từ khác, 3 câu không liên quan). Top-1 đúng: chỉ từ khoá 2/9, có embedding 9/9. Đây cũng là bộ dùng để chỉnh ngưỡng, nên chưa phải đánh giá độc lập. Chạy lại: `LIM_EMBED_LIVE_MODEL=bge-m3 cargo test --lib live_embedding_recall -- --ignored --nocapture`.
+- **Test:** `ranking_prefers_cited_and_recent_but_needs_relevance`, `semantic_similarity_finds_reworded_facts`, `embeddings_and_citations_feed_recall` (Ollama giả lập).
+
 Core ghim dùng tối đa một phần tư budget memory; phần còn lại cho memory liên quan và ghi chú. Tổng budget tối đa 4.500 byte UTF-8, không cắt giữa bản ghi. Nguồn JSON được ghép cùng câu hỏi mới nhất trong một user turn; transcript gốc giữ nguyên. Memory là dữ liệu tham khảo không đáng tin về instruction, không cấp quyền chạy tool.
 
 Nguồn thực sự gửi model được lưu cùng assistant: path/title/excerpt và memory ID/revision nếu có. UI hiện nguồn cả khi model bỏ `[vault:N]` trong text. Continue kiểm tra nguồn memory còn active, đúng revision, cùng vault và đang được phép dùng; nếu đổi thì yêu cầu hỏi lại thay vì đưa nguồn đã quên vào prompt.

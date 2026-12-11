@@ -1,4 +1,4 @@
-use crate::{agent, connectors::local_draft, runtime::Runtime, storage::Store, vault};
+use crate::{agent, plugins::local_draft, runtime::Runtime, storage::Store, vault};
 use reqwest::Url;
 use serde::Serialize;
 use serde_json::{json, Value};

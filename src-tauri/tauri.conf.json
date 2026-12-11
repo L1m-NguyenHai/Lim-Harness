@@ -19,7 +19,8 @@
         "minWidth": 1000,
         "minHeight": 700,
         "resizable": true,
-        "decorations": true
+        "decorations": false,
+        "shadow": true
       }
     ],
     "security": {

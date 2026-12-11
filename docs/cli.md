@@ -25,6 +25,55 @@ Gửi stdin dưới dạng UTF-8. PowerShell 7 dùng UTF-8 mặc định. Trong 
 
 Tác vụ dùng đường dẫn tuyệt đối tới **.exe**, chạy ở workspace đã chọn và hết hạn sau 120 giây. Model chỉ chọn tên trong danh sách cậu đã đăng ký. Lệnh build/test chạy với quyền Windows của cậu sau khi duyệt, vì vậy hãy kiểm tra thư mục và đối số khi app xin phép.
 
+## Cookbook model
+
+Cookbook có sẵn trong CLI, không cần plugin, và dùng chung phần lõi với cửa sổ Cookbook của Desktop (`harness-core/src/cookbook.rs`).
+
+~~~powershell
+open-harness cookbook                      # máy, Ollama, model đã tải và model đang nạp
+open-harness cookbook list                 # gợi ý model vừa máy; --all để xem cả model không vừa và model embedding
+open-harness cookbook load qwen3:4b        # tải nếu thiếu, nạp ở context 8192 và chọn cho workspace
+open-harness cookbook pull bge-m3          # chỉ tải
+open-harness cookbook unload qwen3:4b      # giải phóng bộ nhớ, giữ tệp
+open-harness cookbook remove qwen3:4b      # hỏi y/N; dùng --yes trong script
+~~~
+
+- **Trong chat:** bấm **Ctrl+P**, chọn **Cookbook** (hoặc gõ `/cookbook`). Menu liệt kê model vừa máy kèm dung lượng tải và bộ nhớ cần. Enter để tải nếu chưa có, nạp và chuyển phiên chat sang model đó. Tiến độ hiện trong khung chat; **Ctrl+C** dừng, phần đã tải được Ollama giữ lại.
+- **Đánh giá vừa máy:** dùng cùng công thức với Desktop, tính ở context 8192 là context CLI dùng khi chat. VRAM và RAM được xét riêng, có chừa dự phòng.
+- **Bộ nhớ của model đang nạp** được tính là dùng lại được, vì Ollama giải phóng model đó khi cần chỗ cho model khác. Dòng cuối của `list` ghi rõ đã cộng bao nhiêu.
+- **Thứ tự trong `list`:** model có `tools` xếp trước, vì chế độ Build cần gọi công cụ. Model embedding và bản `-text` (model gốc, không chat được) chỉ hiện khi dùng `--all`.
+- **Danh mục** là bản đi kèm app (`src/data/model-catalog.json`). CLI chưa tự cập nhật danh mục online như Desktop.
+- **Tiến độ tải** tính theo từng layer, như Ollama báo. Ctrl+C dừng CLI; phần đã tải được Ollama giữ lại để tải tiếp.
+
+## Bộ nhớ
+
+CLI dùng chung kho memory với app desktop: vault Obsidian hoặc DB của app, theo lựa chọn trong app. Mỗi lượt chat (TUI và `run`) tìm các ghi nhớ liên quan, theo từ khoá, mức dùng và nghĩa (khi có model embedding như `bge-m3`). Các ghi nhớ này được đặt trước câu hỏi dưới dạng dữ liệu tham khảo, và model trích dẫn bằng `[vault:N]`. Lượt chat ghi lại ghi nhớ nào đã được dùng và được trích dẫn vào DB riêng của CLI. Ghi chú trong vault không bị sửa.
+
+```powershell
+open-harness memory status
+open-harness memory search "câu hỏi"
+open-harness memory list
+open-harness memory show ID
+open-harness memory forget ID
+open-harness memory use D:\Vault
+open-harness memory use desktop
+open-harness memory use off
+```
+
+- `forget` thu hồi ghi nhớ và giữ lại lịch sử của nó.
+- `use D:\Vault` chọn một vault riêng cho CLI; `use desktop` quay về theo app; `use off` tắt memory trong CLI.
+- CLI chưa tự ghi ghi nhớ mới; việc đó vẫn do app desktop làm. Với model online, khối memory cũng đi qua bộ lọc riêng tư.
+- `memory proposals`, `memory accept ID` và `memory reject ID` dùng để duyệt các ghi nhớ mà agent khác đề xuất qua MCP.
+- Agent khác (Claude Code, OpenCode…) dùng bộ nhớ này qua `open-harness mcp`; xem [mcp.md](mcp.md).
+
+## Model online và bộ lọc riêng tư
+
+Model Ollama cloud (tag `-cloud`) chạy ngoài máy. Với model này, mỗi request được che dữ liệu nhạy cảm trước khi gửi, còn câu trả lời được đổi lại trên máy. Dòng trạng thái của TUI ghi `online · lọc riêng tư`. Lệnh `open-harness privacy` xem trạng thái, thử bộ lọc, cài và bật NER, và xem nhật ký. Chi tiết ở [privacy.md](privacy.md).
+
+## Plugin
+
+CLI dùng chung plugin với Desktop: `open-harness plugins list|install|remove|restore|enable|disable|config|action|call|audit`. Trong Build, model thấy tool của plugin đang bật và tool gửi ra ngoài đi qua màn duyệt Y/N; Plan và **run** chỉ có tool đọc. Xem [Plugin API](plugins.md).
+
 ## Build ZIP
 
 Từ thư mục repo, chạy **powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-cli.ps1**. Cần Rust MSVC và Microsoft C++ Build Tools để build. ZIP được tạo trong **artifacts/open-harness-cli/**.

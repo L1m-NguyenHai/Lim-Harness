@@ -1,0 +1,88 @@
+{
+  "id": "jira",
+  "name": "Jira Cloud",
+  "version": "1.1.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Đọc issue và thêm bình luận trên Jira Cloud qua relay OAuth do cậu quản lý.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "permissions": {
+    "http": [
+      "https://api.atlassian.com"
+    ],
+    "secrets": true,
+    "oauth": true
+  },
+  "settings": [
+    {
+      "key": "relay",
+      "label": "Địa chỉ relay OAuth",
+      "type": "url",
+      "required": true,
+      "placeholder": "https://jira-relay.example.com/",
+      "help": "Relay giữ client secret của Atlassian ngoài máy. Xem tools/jira-oauth-relay."
+    }
+  ],
+  "actions": [
+    {
+      "id": "connect",
+      "label": "Đăng nhập Jira",
+      "help": "Mở trình duyệt qua relay để cấp quyền."
+    },
+    {
+      "id": "disconnect",
+      "label": "Ngắt kết nối"
+    }
+  ],
+  "tools": [
+    {
+      "name": "jira_read",
+      "description": "Đọc tiêu đề, trạng thái và mô tả của một issue Jira Cloud.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "string",
+            "description": "Mã issue, ví dụ DEMO-123"
+          },
+          "site": {
+            "type": "string",
+            "description": "Tên hoặc ID Jira site, bỏ trống nếu chỉ có một site"
+          }
+        },
+        "required": [
+          "issue"
+        ]
+      },
+      "title": "Đọc issue Jira {issue}"
+    },
+    {
+      "name": "jira_comment",
+      "description": "Thêm bình luận văn bản vào một issue Jira Cloud. Người dùng sẽ duyệt trước khi gửi.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "string",
+            "description": "Mã issue, ví dụ DEMO-123"
+          },
+          "body": {
+            "type": "string",
+            "description": "Nội dung bình luận"
+          },
+          "site": {
+            "type": "string",
+            "description": "Tên hoặc ID Jira site, bỏ trống nếu chỉ có một site"
+          }
+        },
+        "required": [
+          "issue",
+          "body"
+        ]
+      },
+      "approval": true,
+      "title": "Bình luận vào issue Jira {issue}"
+    }
+  ]
+}

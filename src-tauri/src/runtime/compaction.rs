@@ -54,7 +54,7 @@ pub(crate) async fn compact(runtime: &Runtime, session: &str, model: &str, conte
         cut -= 1;
     }
     // The summarizer must fit too: drop whole turns from the end of the chunk until it does.
-    let transcript = |end: usize| messages[..end].iter().map(|m| format!("{}: {}", if m.role == "user" { "Người dùng" } else { "Lim" }, m.text.trim())).collect::<Vec<_>>().join("\n\n");
+    let transcript = |end: usize| messages[..end].iter().map(|m| format!("{}: {}", if m.role == "user" { "Người dùng" } else { "Trợ lý" }, m.text.trim())).collect::<Vec<_>>().join("\n\n");
     let room = context_size.saturating_sub(512 + 400 + summary.as_deref().map_or(0, estimate_tokens));
     while cut >= 2 && estimate_tokens(&transcript(cut)) > room {
         cut -= 1;
@@ -70,7 +70,7 @@ pub(crate) async fn compact(runtime: &Runtime, session: &str, model: &str, conte
         "model": model,
         "stream": false,
         "messages": [
-            {"role":"system","content":"Bạn tóm tắt hội thoại cho trợ lý Lim để dùng làm ngữ cảnh. Viết bằng tiếng Việt, tối đa khoảng 200 từ, dạng gạch đầu dòng ngắn. Giữ: mục tiêu và yêu cầu của người dùng, thông tin và quyết định quan trọng, tên riêng, số liệu, việc còn dang dở. Gộp với tóm tắt trước đó nếu có. Không thêm thông tin mới, không chào hỏi."},
+            {"role":"system","content":"Bạn tóm tắt hội thoại cho trợ lý để dùng làm ngữ cảnh. Viết bằng tiếng Việt, tối đa khoảng 200 từ, dạng gạch đầu dòng ngắn. Giữ: mục tiêu và yêu cầu của người dùng, thông tin và quyết định quan trọng, tên riêng, số liệu, việc còn dang dở. Gộp với tóm tắt trước đó nếu có. Không thêm thông tin mới, không chào hỏi."},
             {"role":"user","content":format!("{previous}Phần hội thoại cần gộp vào tóm tắt:\n{}", transcript(cut))}
         ],
         "options": {"num_ctx": context_size, "num_predict": 512, "temperature": 0.3}
@@ -79,11 +79,7 @@ pub(crate) async fn compact(runtime: &Runtime, session: &str, model: &str, conte
     if info.is_some_and(|info| info["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking"))) {
         request["think"] = json!(false);
     }
-    let response = runtime.client.post(format!("{OLLAMA}/api/chat")).json(&request).timeout(Duration::from_secs(180)).send().await.map_err(|_| "không kết nối được Ollama")?;
-    if !response.status().is_success() {
-        return Err(format!("Ollama trả HTTP {}", response.status()));
-    }
-    let body: Value = response.json().await.map_err(|_| "phản hồi không hợp lệ")?;
+    let body = crate::privacy::post_chat(runtime, session, request, Duration::from_secs(180)).await?;
     let text = body["message"]["content"].as_str().unwrap_or_default().trim().to_string();
     if text.is_empty() {
         return Err("model không trả bản tóm tắt".into());

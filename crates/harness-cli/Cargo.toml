@@ -6,16 +6,21 @@ description = "Open Harness local coding agent"
 
 [dependencies]
 harness-core = { path = "../harness-core" }
+harness-plugins = { path = "../harness-plugins" }
+harness-privacy = { path = "../harness-privacy" }
+harness-memory = { path = "../harness-memory" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 ratatui = "0.29"
 crossterm = { version = "0.28", features = ["event-stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.38", features = ["bundled"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-util", "process", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-util", "io-std", "process", "sync", "time"] }
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
 unicode-width = "0.2"
 sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 similar = "2.7"
 fs2 = "0.4"
 

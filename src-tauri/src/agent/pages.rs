@@ -77,7 +77,7 @@ pub fn asks_for_info(question: &str) -> bool {
     ["thống kê", "tóm tắt", "liệt kê", "summarize"].iter().any(|w| q.contains(w))
 }
 
-pub const ANSWER_FROM_PAGE: &str = "(Nhắc từ Lim Harness) Trang đã mở. Trả lời người dùng ngay bằng nội dung trang ở trên (số liệu, thống kê, tóm tắt theo yêu cầu) và ghi nguồn là trang đó. Không mở hay tìm trang khác.";
+pub const ANSWER_FROM_PAGE: &str = "(Nhắc từ hệ thống) Trang đã mở. Trả lời người dùng ngay bằng nội dung trang ở trên (số liệu, thống kê, tóm tắt theo yêu cầu) và ghi nguồn là trang đó. Không mở hay tìm trang khác.";
 
 pub fn opened_new_page(steps: &[Value], site_label: &str, open_before: &[String]) -> Option<(String, String)> {
     let fresh: Vec<Value> = steps.iter().filter(|s| !open_before.contains(&page_fields(s).1)).cloned().collect();

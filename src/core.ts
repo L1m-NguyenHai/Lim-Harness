@@ -75,7 +75,7 @@ export const core = {
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
   chatGptPreview: (session: string, model: string, text: string, effort?: string) =>
-    invoke<{ approvalId: string; text: string }>("chatgpt_preview", { session, model, text, effort }),
+    invoke<{ approvalId: string; text: string; masked: Record<string, number> }>("chatgpt_preview", { session, model, text, effort }),
   setModel: (model: string) => invoke<void>("set_model", { model }),
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),

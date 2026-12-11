@@ -1,0 +1,77 @@
+{
+  "id": "discord",
+  "name": "Discord",
+  "version": "1.1.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Đọc và gửi tin trong kênh văn bản Discord qua bot của cậu.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "permissions": {
+    "http": [
+      "https://discord.com"
+    ],
+    "secrets": true
+  },
+  "settings": [
+    {
+      "key": "token",
+      "label": "Bot token",
+      "type": "secret",
+      "required": true,
+      "help": "Tạo bot trong Discord Developer Portal, mời bot vào máy chủ. Bật Message Content Intent nếu muốn đọc tin."
+    }
+  ],
+  "actions": [
+    {
+      "id": "connect",
+      "label": "Kiểm tra kết nối"
+    },
+    {
+      "id": "disconnect",
+      "label": "Ngắt kết nối"
+    }
+  ],
+  "tools": [
+    {
+      "name": "discord_read",
+      "description": "Đọc 15 tin nhắn gần nhất của một kênh văn bản Discord mà bot đã được mời vào.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "ID kênh Discord, 15–22 chữ số"
+          }
+        },
+        "required": [
+          "channel"
+        ]
+      },
+      "title": "Đọc kênh Discord {channel}"
+    },
+    {
+      "name": "discord_send",
+      "description": "Gửi một tin nhắn văn bản tới kênh Discord. Người dùng sẽ duyệt nội dung trước khi gửi.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "ID kênh Discord, 15–22 chữ số"
+          },
+          "content": {
+            "type": "string",
+            "description": "Nội dung tin, tối đa 2.000 ký tự"
+          }
+        },
+        "required": [
+          "channel",
+          "content"
+        ]
+      },
+      "approval": true,
+      "title": "Gửi tin Discord tới kênh {channel}"
+    }
+  ]
+}

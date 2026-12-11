@@ -111,12 +111,19 @@ pub(crate) async fn stream_from(
     context_size: usize,
     counts: &mut Counts,
 ) -> Result<Step, String> {
-    let frames = runtime.ollama.stream_idle(path, request, counts.silence).await?;
+    // Online models get a masked copy of the whole request; answers are restored frame by frame.
+    let mut masked = request.clone();
+    let online = crate::privacy::guard(runtime, session, model, &mut masked).await?;
+    let mut restore = online.then(|| runtime.privacy.shield.restorer(session));
+    let frames = runtime.ollama.stream_idle(path, if online { &masked } else { request }, counts.silence).await?;
     pin_mut!(frames);
     while let Some(frame) = frames.next().await {
         let mut frame = frame?;
         if let Some(split) = split.as_deref_mut() {
             raw_frame(&mut frame, split);
+        }
+        if let Some(restore) = restore.as_mut() {
+            restore.frame(&mut frame);
         }
         match consume(
             &frame,

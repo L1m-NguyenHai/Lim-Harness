@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-harness.local/plugin.schema.json",
+  "title": "Open Harness plugin.json (Plugin API v1)",
+  "description": "Mirrors crates/harness-plugins/src/manifest.rs. Run `open-harness plugins validate DIR` for the full check.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "version", "api"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]{0,31}$", "description": "Lowercase letters and digits, starts with a letter, ≤ 32. Used in paths, credential names and tool prefixes." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "version": { "type": "string", "minLength": 1, "maxLength": 32 },
+    "api": { "const": 1 },
+    "entry": { "type": "string", "pattern": "^[^/\\\\]+\\.js$", "default": "main.js" },
+    "description": { "type": "string" },
+    "author": { "type": "string", "maxLength": 80 },
+    "icon": { "type": "string", "pattern": "\\.(svg|png|jpe?g|webp)$", "maxLength": 100 },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "http": { "type": "array", "items": { "type": "string", "pattern": "^https://[^/?#@]+/?$" }, "description": "HTTPS origins only, e.g. https://discord.com" },
+        "secrets": { "type": "boolean" },
+        "oauth": { "type": "boolean" },
+        "llm": { "type": "boolean" }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "label", "type"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$" },
+          "label": { "type": "string" },
+          "type": { "enum": ["text", "secret", "url", "select"], "description": "secret needs permissions.secrets; select needs options" },
+          "required": { "type": "boolean" },
+          "help": { "type": "string" },
+          "placeholder": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$" },
+          "label": { "type": "string" },
+          "help": { "type": "string" }
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "parameters"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "Must start with <id>_" },
+          "description": { "type": "string", "minLength": 1 },
+          "parameters": { "type": "object", "required": ["type"], "properties": { "type": { "const": "object" } } },
+          "approval": { "type": "boolean", "description": "Writes and other outward actions: the user approves each call." },
+          "title": { "type": "string", "description": "Step title; {arg} is filled from the call arguments." }
+        }
+      }
+    }
+  }
+}

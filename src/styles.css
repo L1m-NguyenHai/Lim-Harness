@@ -180,11 +180,118 @@ kbd {
 .skip-link:focus {
   top: 12px;
 }
-.app-shell {
+.app-frame {
+  --sidebar-width: 204px;
+  --sidebar-inset: 12px;
   height: 100dvh;
+  display: grid;
+  grid-template-rows: 40px minmax(0, 1fr);
+  overflow: hidden;
+}
+/* App-drawn title bar: the system frame is off (tauri.conf.json). */
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+.titlebar-start {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: var(--sidebar-width);
+  padding: 0 8px 0 var(--sidebar-inset);
+  border-right: 1px solid var(--border);
+}
+/* Lines up with the 52px collapsed sidebar: only the toggle stays. */
+.titlebar.collapsed .titlebar-start {
+  justify-content: center;
+  width: 52px;
+  padding: 0;
+}
+.titlebar.collapsed .titlebar-brand {
+  display: none;
+}
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.titlebar-brand .brand-mark {
+  width: 20px;
+  height: 20px;
+}
+.titlebar-brand .brand-name {
+  font-size: 13px;
+}
+.titlebar-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.titlebar-icon:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.titlebar-drag {
+  flex: 1;
+  min-width: 0;
+}
+.window-controls {
+  display: flex;
+  flex-shrink: 0;
+}
+.window-controls button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: default;
+}
+.window-controls svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.window-controls button:hover {
+  background: var(--hover);
+}
+.window-controls button.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.window-controls button.close:hover svg {
+  shape-rendering: geometricPrecision;
+}
+.app-shell {
+  height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-columns: 204px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 204px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }

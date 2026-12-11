@@ -12,6 +12,8 @@
 
 Native chỉ cho một thao tác setup và chặn setup/unload khi chat đang chạy. Tải trực tiếp nhận tag Ollama hợp lệ ngoài catalog; model đã có trong Ollama có thể nạp và chọn. Không tự cài/chạy dịch vụ Ollama, tự tải khi mở trang hoặc ghi vault.
 
+CLI có cùng chức năng qua lệnh `open-harness cookbook` (xem [CLI](cli.md#cookbook-model)). Phần đọc phần cứng, tải, nạp, giải phóng và xoá model nằm chung trong `crates/harness-core/src/cookbook.rs`. Công thức đánh giá vừa máy hiện có hai bản: TypeScript cho giao diện Desktop và Rust cho CLI; khi sửa công thức phải sửa cả hai.
+
 Nguồn tệp: `src/Cookbook.tsx`, `src/cookbook-api.ts`, `src/cookbook.css`, `src/model-catalog.ts`, `src-tauri/src/cookbook.rs`. Hardware dùng CIM Windows và NVIDIA `nvidia-smi` với giới hạn thời gian; thiếu dữ liệu được giữ là chưa xác định. Thư mục model lấy theo `OLLAMA_MODELS` của app hoặc mặc định người dùng; service dùng cấu hình khác có thể lưu nơi khác. Dung lượng trống hiển thị là thông tin tham khảo, lỗi ổ đĩa thực tế do Ollama xác nhận khi tải.
 
 ## AirLLM thử nghiệm

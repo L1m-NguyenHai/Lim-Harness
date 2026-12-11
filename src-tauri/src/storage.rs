@@ -247,6 +247,10 @@ impl Store {
           CREATE TABLE IF NOT EXISTS message_images(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,position INTEGER NOT NULL,mime TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(message_id,position));").map_err(|e| e.to_string())?;
         // The default memory store when no Obsidian vault is used (see memory.rs).
         connection.execute_batch(crate::memory::MEMORY_TABLE).map_err(|e| e.to_string())?;
+        // Ranking signals stay outside the notes so recall never rewrites a file the user may be editing.
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS memory_usage(target TEXT NOT NULL,id TEXT NOT NULL,recalled INTEGER NOT NULL DEFAULT 0,cited INTEGER NOT NULL DEFAULT 0,last_used TEXT,PRIMARY KEY(target,id));
+          CREATE TABLE IF NOT EXISTS memory_vectors(target TEXT NOT NULL,id TEXT NOT NULL,model TEXT NOT NULL,hash TEXT NOT NULL,vector TEXT NOT NULL,PRIMARY KEY(target,id,model));
+          CREATE TABLE IF NOT EXISTS privacy_log(id INTEGER PRIMARY KEY,at TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,counts TEXT NOT NULL,ner INTEGER NOT NULL,approved INTEGER NOT NULL);").map_err(|e| e.to_string())?;
         connection
             .execute(
                 "UPDATE memory_jobs SET status='pending',error=NULL WHERE status='running'",
@@ -343,6 +347,36 @@ impl Store {
             .optional()
             .map(|v| v.unwrap_or_default())
             .map_err(|e| e.to_string())
+    }
+    /// One line per request to an online model: kinds and counts masked, never the values.
+    pub fn log_privacy(&self, provider: &str, model: &str, report: &crate::privacy::Report, approved: bool) -> Result<(), String> {
+        let counts = serde_json::to_string(&report.counts).map_err(|e| e.to_string())?;
+        let db = self.db()?;
+        db.execute(
+            "INSERT INTO privacy_log(at,provider,model,counts,ner,approved) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![chrono::Utc::now().to_rfc3339(), provider, model, counts, report.ner, approved],
+        )
+        .map_err(|e| e.to_string())?;
+        db.execute("DELETE FROM privacy_log WHERE id <= (SELECT MAX(id) FROM privacy_log) - 2000", []).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    /// Newest first: (at, provider, model, counts JSON, ner, approved).
+    pub fn privacy_log(&self, limit: usize) -> Result<Vec<serde_json::Value>, String> {
+        let db = self.db()?;
+        let mut statement = db
+            .prepare("SELECT at,provider,model,counts,ner,approved FROM privacy_log ORDER BY id DESC LIMIT ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([limit as i64], |r| {
+                let counts: String = r.get(3)?;
+                Ok(serde_json::json!({
+                    "at": r.get::<_, String>(0)?, "provider": r.get::<_, String>(1)?, "model": r.get::<_, String>(2)?,
+                    "counts": serde_json::from_str::<serde_json::Value>(&counts).unwrap_or_default(),
+                    "ner": r.get::<_, bool>(4)?, "approved": r.get::<_, bool>(5)?
+                }))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
         self.db()?.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).map(|_|()).map_err(|e|e.to_string())
@@ -847,6 +881,71 @@ impl Store {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    /// Counts memories given to the model in one answer and those the answer cited.
+    pub fn record_memory_usage(&self, target: &str, recalled: &[String], cited: &[String]) -> Result<(), String> {
+        let mut db = self.db()?;
+        let transaction = db.transaction().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        for id in recalled {
+            let cited = i64::from(cited.contains(id));
+            transaction
+                .execute(
+                    "INSERT INTO memory_usage(target,id,recalled,cited,last_used) VALUES(?1,?2,1,?3,?4)
+                     ON CONFLICT(target,id) DO UPDATE SET recalled=recalled+1,cited=cited+excluded.cited,last_used=excluded.last_used",
+                    params![target, id, cited, now],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        transaction.commit().map_err(|e| e.to_string())
+    }
+    pub fn memory_usage(&self, target: &str) -> Result<std::collections::HashMap<String, crate::memory::Usage>, String> {
+        let db = self.db()?;
+        let mut statement = db
+            .prepare("SELECT id,recalled,cited,last_used FROM memory_usage WHERE target=?1")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([target], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    crate::memory::Usage {
+                        recalled: row.get::<_, i64>(1)?.max(0) as u32,
+                        cited: row.get::<_, i64>(2)?.max(0) as u32,
+                        last_used: row.get(3)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+    /// Cached embeddings for one store and model: id -> (content hash, vector).
+    pub fn memory_vectors(&self, target: &str, model: &str) -> Result<std::collections::HashMap<String, (String, Vec<f32>)>, String> {
+        let db = self.db()?;
+        let mut statement = db
+            .prepare("SELECT id,hash,vector FROM memory_vectors WHERE target=?1 AND model=?2")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([target, model], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))
+            .map_err(|e| e.to_string())?;
+        let mut vectors = std::collections::HashMap::new();
+        for row in rows {
+            let (id, hash, raw) = row.map_err(|e| e.to_string())?;
+            if let Ok(vector) = serde_json::from_str::<Vec<f32>>(&raw) {
+                vectors.insert(id, (hash, vector));
+            }
+        }
+        Ok(vectors)
+    }
+    pub fn save_memory_vector(&self, target: &str, id: &str, model: &str, hash: &str, vector: &[f32]) -> Result<(), String> {
+        let raw = serde_json::to_string(vector).map_err(|e| e.to_string())?;
+        self.db()?
+            .execute(
+                "INSERT INTO memory_vectors(target,id,model,hash,vector) VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(target,id,model) DO UPDATE SET hash=excluded.hash,vector=excluded.vector",
+                params![target, id, model, hash, raw],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
     pub fn save_sources(&self, id: &str, sources: &[crate::vault::VaultHit]) -> Result<(), String> {
         let raw = serde_json::to_string(sources).map_err(|e| e.to_string())?;
         self.db()?
@@ -1219,5 +1318,21 @@ mod session_config_tests {
             .all(|s| s.config.is_some()));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Usage counts and embedding vectors for recall, kept in the app DB (see harness-memory).
+impl harness_memory::recall::Index for Store {
+    fn usage(&self, target: &str) -> std::collections::HashMap<String, crate::memory::Usage> {
+        self.memory_usage(target).unwrap_or_default()
+    }
+    fn vectors(&self, target: &str, model: &str) -> std::collections::HashMap<String, (String, Vec<f32>)> {
+        self.memory_vectors(target, model).unwrap_or_default()
+    }
+    fn save_vector(&self, target: &str, id: &str, model: &str, hash: &str, vector: &[f32]) {
+        let _ = self.save_memory_vector(target, id, model, hash, vector);
+    }
+    fn record_usage(&self, target: &str, recalled: &[String], cited: &[String]) {
+        let _ = self.record_memory_usage(target, recalled, cited);
     }
 }
