@@ -39,6 +39,11 @@ pub(crate) fn input_budget(context_size: usize, settings: &InferenceSettings) ->
     context_size.saturating_sub(settings.output_reserve() + estimate_tokens(&settings.system_prompt) + 256)
 }
 
+/// Context a stored message takes: its text, plus its images.
+pub(crate) fn message_tokens(message: &Message) -> usize {
+    estimate_tokens(&message.text) + message.images.unwrap_or(0) * crate::images::IMAGE_TOKENS
+}
+
 /// Instructions for the tools of this turn, added to the system prompt (Agent/Code, or Tìm web).
 pub(crate) fn tool_instructions(settings: &InferenceSettings) -> String {
     if let Some(instructions) = crate::agent::agents::select(settings).instructions(settings.web_search, &settings.agent_workspace) {

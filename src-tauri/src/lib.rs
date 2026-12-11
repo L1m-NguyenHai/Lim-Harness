@@ -8,6 +8,7 @@ mod connectors;
 mod cookbook;
 mod documents;
 mod embed;
+mod images;
 mod memory;
 mod memory_runtime;
 mod ner;
@@ -97,6 +98,7 @@ pub fn run() {
             ner::ner_set_enabled,
             ner::ner_benchmark,
             documents::extract_document,
+            images::message_image,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,

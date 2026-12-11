@@ -12,9 +12,11 @@ pub async fn start_turn(
     model: String,
     cloud_approval_id: Option<String>,
     reasoning_effort: Option<String>,
+    images: Option<Vec<String>>,
     on_event: Channel<Value>,
 ) -> Result<String, String> {
     let text = text.trim().to_string();
+    let images = crate::images::from_data_urls(&images.unwrap_or_default())?;
     let model = model.trim().to_string();
     if model.is_empty() || model.len() > 200 || model.contains(['\r', '\n']) {
         return Err("Chọn model hợp lệ trước khi gửi".into());
@@ -48,6 +50,20 @@ pub async fn start_turn(
         let tools = if settings.code_mode || settings.agent_mode { " (Agent/Code dành thêm chỗ cho hướng dẫn công cụ)" } else { "" };
         return Err(format!("Tin nhắn dài {} byte, vượt giới hạn {maximum} byte UTF-8 với context {context_size}{tools}. Rút gọn nội dung, đặt tài liệu dài vào thư mục làm việc để Agent/Code đọc, hoặc tăng context trong Cài đặt.", text.len()));
     }
+    if !images.is_empty() {
+        if cloud.is_some() {
+            return Err("ChatGPT chưa nhận ảnh trong Lim. Gỡ ảnh, hoặc chọn một model Ollama đọc được ảnh.".into());
+        }
+        if !crate::images::reads_images(model_show(&state, &model).await.as_ref()) {
+            let models = models_with(&state, "vision").await;
+            return Err(if models.is_empty() {
+                format!("Model {model} không đọc được ảnh và máy chưa có model nào đọc được ảnh. Hãy cài một model có vision, ví dụ qwen3.5:4b, rồi chọn model đó.")
+            } else {
+                format!("Model {model} không đọc được ảnh. Hãy đổi sang model có vision: {}.", models.join(", "))
+            });
+        }
+        new_message_fits(&text, images.len(), context_size, &settings)?;
+    }
     let run_id = Uuid::new_v4().to_string();
     let (cancel, receiver) = watch::channel(false);
     let (user, assistant) = {
@@ -55,12 +71,13 @@ pub async fn start_turn(
         if active.contains_key(&session_id) {
             return Err("Phiên này đang có một lượt chạy".into());
         }
-        let messages = state.store.begin_with_memory_target(
+        let messages = state.store.begin_turn(
             &session_id,
             &run_id,
             &model,
             &text,
             memory_target.as_ref(),
+            &images,
         )?;
         active.insert(
             session_id.clone(),
@@ -355,12 +372,16 @@ pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Valu
     let mut selected = Vec::new();
     let mut remaining = budget;
     for message in conversation(messages).into_iter().rev() {
-        let cost = estimate_tokens(&message.text);
+        let cost = message_tokens(&message);
         if cost > remaining {
             break;
         }
         remaining -= cost;
-        selected.push(json!({"role":message.role,"content":message.text}));
+        let mut value = json!({"role":message.role,"content":message.text});
+        if message.images.unwrap_or(0) > 0 {
+            value["image_message"] = json!(message.id);
+        }
+        selected.push(value);
     }
     selected.reverse();
     while selected.first().is_some_and(|m| m["role"] == "assistant") {
@@ -371,10 +392,15 @@ pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Valu
 
 /// Installed models whose `/api/show` capabilities include "tools".
 pub(crate) async fn tool_models(runtime: &Runtime) -> Vec<String> {
+    models_with(runtime, "tools").await
+}
+
+/// Installed models whose `/api/show` capabilities include `capability` ("tools", "vision").
+pub(crate) async fn models_with(runtime: &Runtime, capability: &str) -> Vec<String> {
     let mut found = Vec::new();
     for name in runtime.ollama.model_names().await.unwrap_or_default() {
         let info = model_show(runtime, &name).await;
-        if info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools"))) {
+        if info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == capability))) {
             found.push(name);
         }
     }
@@ -549,13 +575,14 @@ async fn generate_with(
             json!({"type":"memory_sources","sources":assistant.sources.clone().unwrap_or_default(),"truncated":context_truncated,"skippedFiles":result.skipped_files,"scannedFiles":result.scanned_files,"diagnostics":memory_diagnostics}),
         )?;
     }
-    let transcript = bounded_history(after_summary(runtime.store.messages(session)?, until.as_deref()), history_budget);
+    let mut transcript = bounded_history(after_summary(runtime.store.messages(session)?, until.as_deref()), history_budget);
     if !transcript
         .last()
         .is_some_and(|m| m["role"] == "user" && m["content"] == text)
     {
         return Err(format!("Tin nhắn mới không vừa context {context_size} token sau system prompt, phần dành cho câu trả lời và hướng dẫn công cụ; lượt đã dừng. Tăng context trong Cài đặt hoặc rút ngắn tin nhắn/tệp đính kèm."));
     }
+    attach_images(&mut transcript, crate::images::reads_images(info.as_ref()), |id| runtime.store.message_images(id))?;
     history.extend(transcript);
     if let Some(context) = retrieved_context {
         if let Some(last) = history.last_mut() {
@@ -625,6 +652,33 @@ async fn generate_with(
     .await?;
     let _ = emit(channel, run, session, sequence, counts.usage());
     crate::agent::session::outcome(step, content)
+}
+
+/// Fills in the images of user messages picked by `bounded_history` (marked `image_message`).
+/// A model without vision gets a note in the text instead, so it knows an image was there.
+pub(crate) fn attach_images(history: &mut [Value], vision: bool, load: impl Fn(&str) -> Result<Vec<crate::images::Image>, String>) -> Result<(), String> {
+    for message in history.iter_mut() {
+        let Some(id) = message.as_object_mut().and_then(|m| m.remove("image_message")) else { continue };
+        let id = id.as_str().unwrap_or_default();
+        if vision {
+            message["images"] = json!(load(id)?.iter().map(|image| image.base64()).collect::<Vec<_>>());
+        } else {
+            let text = message["content"].as_str().unwrap_or_default();
+            message["content"] = json!(format!("{text}\n\n[Tin này có kèm ảnh, nhưng model hiện tại không đọc được ảnh nên ảnh không được gửi.]"));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a new message (text plus images) that the turn could not keep whole.
+pub(crate) fn new_message_fits(text: &str, images: usize, context_size: usize, settings: &InferenceSettings) -> Result<(), String> {
+    let needed = estimate_tokens(text) + images * crate::images::IMAGE_TOKENS + 16;
+    let room = message_room(context_size, settings);
+    if needed <= room {
+        return Ok(());
+    }
+    let tools = if settings.code_mode || settings.agent_mode { " (Agent/Code dành thêm chỗ cho hướng dẫn công cụ)" } else { "" };
+    Err(format!("Tin nhắn kèm {images} ảnh cần khoảng {needed} token, nhưng context {context_size} chỉ còn {room} token cho tin nhắn{tools}. Tăng context trong Cài đặt (nên từ 8K) hoặc bớt ảnh."))
 }
 
 /// A new session's title: the question, or the attached file's name when there is no question.
@@ -724,11 +778,15 @@ pub(crate) async fn continue_generate(
     }
     // Keep room for a useful amount of output, then give the continuation whatever is left.
     let wanted_output = settings.num_predict.min(512);
-    let transcript = bounded_history(prior, capacity.saturating_sub(carried + wanted_output));
+    let mut transcript = bounded_history(prior, capacity.saturating_sub(carried + wanted_output));
     if !transcript.last().is_some_and(|m| m["role"] == "user") {
         return Err("Không đủ context để tiếp tục câu trả lời này. Tăng Context window (ví dụ 8K) rồi bấm Tiếp tục.".into());
     }
-    let transcript_tokens: usize = transcript.iter().map(|m| estimate_tokens(m["content"].as_str().unwrap_or_default())).sum();
+    // The raw prompt used to resume thinking has no place for images.
+    attach_images(&mut transcript, crate::images::reads_images(info.as_ref()) && !resume_thinking, |id| runtime.store.message_images(id))?;
+    let transcript_tokens: usize = transcript.iter()
+        .map(|m| estimate_tokens(m["content"].as_str().unwrap_or_default()) + m["images"].as_array().map_or(0, Vec::len) * crate::images::IMAGE_TOKENS)
+        .sum();
     let room = capacity.saturating_sub(carried + transcript_tokens);
 
     let num_predict = settings.num_predict.min(room);
@@ -835,6 +893,56 @@ pub(crate) fn completed(content: &str) -> Result<(), String> {
         Err("Model không trả nội dung văn bản.".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::images::{Image, IMAGE_TOKENS};
+
+    fn user(text: &str, images: Option<usize>) -> Message {
+        serde_json::from_value(json!({"id": format!("u-{text}"), "role": "user", "text": text, "source": "user", "status": "completed", "images": images})).unwrap()
+    }
+    fn answer(text: &str) -> Message {
+        serde_json::from_value(json!({"id": format!("a-{text}"), "role": "assistant", "text": text, "source": "model", "status": "completed"})).unwrap()
+    }
+
+    #[test]
+    fn history_counts_images_and_marks_their_message() {
+        let messages = vec![user("Ảnh này là gì?", Some(1)), answer("Một con mèo."), user("Màu gì?", None)];
+        let full = bounded_history(messages.clone(), 2000);
+        assert_eq!(full[0], json!({"role":"user","content":"Ảnh này là gì?","image_message":"u-Ảnh này là gì?"}));
+        assert_eq!(full[2], json!({"role":"user","content":"Màu gì?"}));
+        // Not enough room for the image: the turn that carried it is left out.
+        assert_eq!(bounded_history(messages, IMAGE_TOKENS / 2).len(), 1);
+    }
+
+    #[test]
+    fn vision_models_get_the_images() {
+        let photo = Image { mime: "image/jpeg".into(), data: crate::images::tests::jpeg() };
+        let mut history = vec![json!({"role":"user","content":"Ảnh có gì?","image_message":"u1"})];
+        attach_images(&mut history, true, |id| { assert_eq!(id, "u1"); Ok(vec![photo.clone()]) }).unwrap();
+        assert_eq!(history[0], json!({"role":"user","content":"Ảnh có gì?","images":[photo.base64()]}));
+    }
+
+    #[test]
+    fn other_models_are_told_an_image_was_left_out() {
+        let mut history = vec![json!({"role":"user","content":"Ảnh có gì?","image_message":"u1"})];
+        attach_images(&mut history, false, |_| panic!("not loaded")).unwrap();
+        assert!(history[0].get("images").is_none() && history[0].get("image_message").is_none());
+        assert!(history[0]["content"].as_str().unwrap().contains("không đọc được ảnh"));
+    }
+
+    #[test]
+    fn a_new_message_with_images_must_fit_the_context() {
+        let chat = InferenceSettings::default();
+        let agent = InferenceSettings { agent_mode: true, agent_workspace: "D:/du-an".into(), ..InferenceSettings::default() };
+        assert!(new_message_fits("Ảnh có gì?", 1, 4096, &chat).is_ok());
+        let error = new_message_fits("Ảnh có gì?", 1, 4096, &agent).unwrap_err();
+        assert!(error.contains("1 ảnh") && error.contains("context"), "{error}");
+        assert!(new_message_fits("Ảnh có gì?", 4, 4096, &chat).is_err());
+        assert!(new_message_fits("Ảnh có gì?", 4, 16384, &agent).is_ok());
     }
 }
 
@@ -1096,6 +1204,7 @@ mod history_tests {
             metrics: None,
             error: None,
             steps: None,
+            images: None,
         }
     }
     #[test]

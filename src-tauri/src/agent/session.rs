@@ -127,7 +127,7 @@ pub(crate) fn retry_calls(tool_calls: Vec<Value>, text: &str) -> Vec<Value> {
 /// Output tokens a round may use: the context left after the request. Estimated from bytes, which
 /// over-counts, so Ollama stops before the window is full instead of dropping earlier tokens.
 pub(crate) fn output_room(context_size: usize, request: &Value) -> usize {
-    let input = crate::storage::estimate_tokens(&request["messages"].to_string()) + crate::storage::estimate_tokens(&request["tools"].to_string());
+    let input = crate::images::messages_tokens(&request["messages"]) + crate::storage::estimate_tokens(&request["tools"].to_string());
     context_size.saturating_sub(input + 256).max(512)
 }
 

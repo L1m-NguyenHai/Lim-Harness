@@ -80,10 +80,11 @@ pub fn set_inference_settings(
     state.store.set_inference_config(&settings, context_size)
 }
 
-/// Largest message the composer may send with these settings (runtime::message_limit_bytes).
+/// What the composer may send with these settings: text bytes (runtime::message_limit_bytes) and
+/// the tokens a message with images may take (runtime::message_room).
 #[tauri::command]
-pub fn message_limit(settings: InferenceSettings, context_size: usize) -> usize {
-    message_limit_bytes(context_size, &settings)
+pub fn message_limit(settings: InferenceSettings, context_size: usize) -> Value {
+    json!({"bytes": message_limit_bytes(context_size, &settings), "room": message_room(context_size, &settings)})
 }
 
 #[tauri::command]

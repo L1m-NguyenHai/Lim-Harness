@@ -170,6 +170,9 @@ pub struct Message {
     /// Agent mode: tool steps taken while producing this answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<Vec<serde_json::Value>>,
+    /// Images sent with a user message (message_images); fetched one by one for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<usize>,
 }
 /// Every run setting of one session: its context window plus all inference parameters.
 #[derive(Clone, Serialize, Deserialize)]
@@ -240,7 +243,8 @@ impl Store {
           CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),run_id TEXT REFERENCES runs(id),role TEXT NOT NULL,text TEXT NOT NULL,source TEXT NOT NULL,status TEXT,created TEXT NOT NULL,position INTEGER NOT NULL,sources TEXT,model TEXT,thinking TEXT NOT NULL DEFAULT '',metrics TEXT);
           CREATE INDEX IF NOT EXISTS ordered_messages ON messages(session_id,position);
           CREATE TABLE IF NOT EXISTS memory_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL,error TEXT,changed_count INTEGER NOT NULL DEFAULT 0);
-          CREATE TABLE IF NOT EXISTS memory_turn_targets(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,target TEXT NOT NULL);").map_err(|e| e.to_string())?;
+          CREATE TABLE IF NOT EXISTS memory_turn_targets(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,target TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS message_images(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,position INTEGER NOT NULL,mime TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(message_id,position));").map_err(|e| e.to_string())?;
         // The default memory store when no Obsidian vault is used (see memory.rs).
         connection.execute_batch(crate::memory::MEMORY_TABLE).map_err(|e| e.to_string())?;
         connection
@@ -460,7 +464,7 @@ impl Store {
     }
     pub fn messages(&self, session: &str) -> Result<Vec<Message>, String> {
         let db = self.db()?;
-        let mut stmt=db.prepare("SELECT m.id,m.role,m.text,m.source,m.run_id,m.status,m.sources,m.model,m.thinking,m.metrics,CASE WHEN m.role='assistant' AND m.status='failed' THEN r.error END,m.steps FROM messages m LEFT JOIN runs r ON r.id=m.run_id WHERE m.session_id=?1 ORDER BY m.position,m.rowid").map_err(|e|e.to_string())?;
+        let mut stmt=db.prepare("SELECT m.id,m.role,m.text,m.source,m.run_id,m.status,m.sources,m.model,m.thinking,m.metrics,CASE WHEN m.role='assistant' AND m.status='failed' THEN r.error END,m.steps,(SELECT COUNT(*) FROM message_images i WHERE i.message_id=m.id) FROM messages m LEFT JOIN runs r ON r.id=m.run_id WHERE m.session_id=?1 ORDER BY m.position,m.rowid").map_err(|e|e.to_string())?;
         let rows = stmt
             .query_map([session], |r| {
                 let raw: Option<String> = r.get(6)?;
@@ -480,6 +484,7 @@ impl Store {
                     metrics: metrics_raw.and_then(|s| serde_json::from_str(&s).ok()),
                     error: r.get(10).unwrap_or(None),
                     steps: r.get::<_, Option<String>>(11).unwrap_or(None).and_then(|s| serde_json::from_str(&s).ok()),
+                    images: r.get::<_, i64>(12).ok().filter(|n| *n > 0).map(|n| n as usize),
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -605,6 +610,7 @@ impl Store {
         for sql in [
             "DELETE FROM memory_turn_targets",
             "DELETE FROM memory_jobs",
+            "DELETE FROM message_images",
             "DELETE FROM messages",
             "DELETE FROM runs",
             "DELETE FROM sessions",
@@ -632,6 +638,7 @@ impl Store {
         }
         for sql in [
             "DELETE FROM memory_jobs WHERE json_extract(payload,'$.sessionId')=?1",
+            "DELETE FROM message_images WHERE message_id IN (SELECT id FROM messages WHERE session_id=?1)",
             "DELETE FROM messages WHERE session_id=?1",
             "DELETE FROM runs WHERE session_id=?1",
             "DELETE FROM sessions WHERE id=?1",
@@ -718,6 +725,18 @@ impl Store {
         text: &str,
         target: Option<&(String, String)>,
     ) -> Result<(Message, Message), String> {
+        self.begin_turn(session, run, model, text, target, &[])
+    }
+    /// Saves the user's message (with its images) and an empty answer for a new run.
+    pub fn begin_turn(
+        &self,
+        session: &str,
+        run: &str,
+        model: &str,
+        text: &str,
+        target: Option<&(String, String)>,
+        images: &[crate::images::Image],
+    ) -> Result<(Message, Message), String> {
         let mut db = self.db()?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
         let exists: bool = tx
@@ -756,6 +775,7 @@ impl Store {
             metrics: None,
             error: None,
             steps: None,
+            images: (!images.is_empty()).then_some(images.len()),
         };
         let assistant = Message {
             id: Uuid::new_v4().to_string(),
@@ -770,9 +790,13 @@ impl Store {
             metrics: None,
             error: None,
             steps: None,
+            images: None,
         };
         for (offset, message) in [&user, &assistant].iter().enumerate() {
             tx.execute("INSERT INTO messages(id,session_id,run_id,role,text,source,status,created,position,model,thinking) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'')",params![message.id,session,run,message.role,message.text,message.source,message.status,timestamp,position+offset as i64,message.model]).map_err(|e|e.to_string())?;
+        }
+        for (index, image) in images.iter().enumerate() {
+            tx.execute("INSERT INTO message_images(message_id,position,mime,data) VALUES(?1,?2,?3,?4)", params![user.id, index as i64, image.mime, image.data]).map_err(|e| e.to_string())?;
         }
         tx.execute(
             "INSERT INTO memory_turn_targets(message_id,target) VALUES(?1,?2)",
@@ -785,6 +809,20 @@ impl Store {
         tx.execute("UPDATE sessions SET title=CASE WHEN ?2=0 THEN ?3 ELSE title END,updated=?4 WHERE id=?1",params![session,position,crate::runtime::session_title(text),timestamp]).map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok((user, assistant))
+    }
+    /// The images of a message, in the order they were sent.
+    pub fn message_images(&self, message_id: &str) -> Result<Vec<crate::images::Image>, String> {
+        let db = self.db()?;
+        let mut stmt = db.prepare("SELECT mime,data FROM message_images WHERE message_id=?1 ORDER BY position").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([message_id], |r| Ok(crate::images::Image { mime: r.get(0)?, data: r.get(1)? })).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+    /// One image of a message as a data URL, for display.
+    pub fn message_image(&self, message_id: &str, index: usize) -> Result<String, String> {
+        self.db()?
+            .query_row("SELECT mime,data FROM message_images WHERE message_id=?1 AND position=?2", params![message_id, index as i64], |r| Ok(crate::images::Image { mime: r.get(0)?, data: r.get(1)? }))
+            .map(|image| image.data_url())
+            .map_err(|_| "Không tìm thấy ảnh.".to_string())
     }
     pub fn memory_turn_target(&self, message_id: &str) -> Result<Option<(String, String)>, String> {
         let raw: Option<String> = self

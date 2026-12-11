@@ -80,7 +80,7 @@ export const core = {
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),
   /** Largest message (UTF-8 bytes) a turn with these settings can keep, tool instructions included. */
-  messageLimit: (settings: InferenceSettings, contextSize: number) => invoke<number>("message_limit", { settings, contextSize }),
+  messageLimit: (settings: InferenceSettings, contextSize: number) => invoke<{ bytes: number; room: number }>("message_limit", { settings, contextSize }),
   setVault: (path: string) => invoke<string>("set_vault", { path }),
   initializeMemoryVault: () => invoke<string>("initialize_memory_vault"),
   openMemoryObsidian: () => invoke<string>("open_memory_obsidian"),
@@ -99,11 +99,14 @@ export const core = {
   createMemory: (input: Pick<MemoryRecord, "title" | "category" | "content">) => invoke<MemoryRecord>("create_memory", { input }),
   updateMemory: (input: Pick<MemoryRecord, "id" | "revision" | "title" | "category" | "content" | "pinned" | "status">) => invoke<MemoryRecord>("update_memory", { input }),
   retryMemoryJob: (id: string) => invoke<void>("retry_memory_job", { id }),
-  start: (sessionId: string, text: string, model: string, receive: (event: RunEvent) => void, cloud?: CloudSend) => {
+  /** `images`: data URLs of images sent with the message (vision models only). */
+  start: (sessionId: string, text: string, model: string, receive: (event: RunEvent) => void, cloud?: CloudSend, images?: string[]) => {
     const onEvent = new Channel<RunEvent>();
     onEvent.onmessage = receive;
-    return invoke<string>("start_turn", { sessionId, text, model, onEvent, ...cloud });
+    return invoke<string>("start_turn", { sessionId, text, model, onEvent, images, ...cloud });
   },
+  /** One image of a sent message, as a data URL. */
+  messageImage: (messageId: string, index: number) => invoke<string>("message_image", { messageId, index }),
   /** Continues an answer that stopped at the output limit, in a new run with a fresh budget. */
   /** Answer an agent step that waits for Allow/Deny. */
   resolveApproval: (approvalId: string, allow: boolean) => invoke<boolean>("resolve_approval", { approvalId, allow }),

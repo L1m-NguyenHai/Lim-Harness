@@ -27,7 +27,7 @@ pub(crate) fn needs_compaction(runtime: &Runtime, session: &str, context_size: u
     if messages.len() < 4 {
         return Ok(false);
     }
-    let used = summary.as_deref().map_or(0, |s| estimate_tokens(&summary_block(s))) + messages.iter().map(|m| estimate_tokens(&m.text)).sum::<usize>();
+    let used = summary.as_deref().map_or(0, |s| estimate_tokens(&summary_block(s))) + messages.iter().map(message_tokens).sum::<usize>();
     Ok(force || used * 100 > input_budget(context_size, settings) * COMPACT_AT_PERCENT)
 }
 
@@ -41,7 +41,7 @@ pub(crate) async fn compact(runtime: &Runtime, session: &str, model: &str, conte
     let mut cut = messages.len();
     let mut kept = 0;
     while cut > 0 {
-        let cost = estimate_tokens(&messages[cut - 1].text);
+        let cost = message_tokens(&messages[cut - 1]);
         if messages.len() - cut >= 2 && (kept + cost) * 100 > budget * KEEP_RECENT_PERCENT {
             break;
         }
