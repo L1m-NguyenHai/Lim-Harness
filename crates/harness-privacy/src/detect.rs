@@ -15,12 +15,17 @@ pub enum Kind {
     Bank,
     Plate,
     Dob,
+    Url,
+    Id,
+    Network,
+    Username,
     Person,
+    Address,
     Location,
     Organization,
 }
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Secret,
         Kind::Password,
         Kind::Email,
@@ -30,7 +35,12 @@ impl Kind {
         Kind::Bank,
         Kind::Plate,
         Kind::Dob,
+        Kind::Url,
+        Kind::Id,
+        Kind::Network,
+        Kind::Username,
         Kind::Person,
+        Kind::Address,
         Kind::Location,
         Kind::Organization,
     ];
@@ -52,7 +62,12 @@ impl Kind {
             Kind::Bank => "BANK",
             Kind::Plate => "PLATE",
             Kind::Dob => "DOB",
+            Kind::Url => "URL",
+            Kind::Id => "ID",
+            Kind::Network => "NETWORK",
+            Kind::Username => "USERNAME",
             Kind::Person => "PERSON",
+            Kind::Address => "ADDRESS",
             Kind::Location => "LOCATION",
             Kind::Organization => "ORGANIZATION",
         }

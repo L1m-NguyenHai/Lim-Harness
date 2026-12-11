@@ -88,6 +88,8 @@ pub fn run() {
             report::report_audit,
             ner::ner_status,
             ner::ner_install,
+            ner::ner_install_onnx,
+            ner::ner_set_engine,
             ner::ner_set_enabled,
             ner::ner_benchmark,
             ner::ner_configure,

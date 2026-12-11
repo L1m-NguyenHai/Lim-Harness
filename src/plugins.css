@@ -450,6 +450,30 @@ button.plugin-row:focus-visible {
   margin-top: 12px;
 }
 
+.ner-model.compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.ner-engine {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.ner-engine legend {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ner-engine label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
 .ner-model label {
   display: grid;
   gap: 4px;

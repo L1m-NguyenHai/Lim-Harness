@@ -1,9 +1,12 @@
-//! Named-entity detection (people, places, organisations) in a local Python worker.
-//! Moved from `src-tauri/src/ner.rs` so the desktop app and the CLI share one install.
+//! Named-entity detection, shared by the desktop app and the CLI (one install, one config).
 //!
-//! The default model, `NlpHUST/ner-vietnamese-electra-base`, is a placeholder: any token-
-//! classification model whose labels are PERSON/LOCATION/ORGANIZATION (or PER/LOC/ORG) can be
-//! set in `config.json` and installed instead, without changing Rust code.
+//! Two engines:
+//! - `onnx` (default): the PII model of the NCKH paper (XLM-R, 10 labels: names, phones, emails,
+//!   addresses, dates of birth, identifiers, usernames, network identifiers, secrets, private
+//!   URLs) run in-process with ONNX Runtime from `<root>/onnx` (see `crate::onnx`).
+//! - `python`: a token classifier from Hugging Face in a local Python worker (PyTorch). The
+//!   default model, `NlpHUST/ner-vietnamese-electra-base` (people, places, organisations), is
+//!   the earlier placeholder; any PERSON/LOCATION/ORGANIZATION model can be set in `config.json`.
 use crate::detect::{Kind, Span};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -37,10 +40,28 @@ pub trait Entities: Send + Sync {
     fn find<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<Vec<Span>, String>>;
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    #[default]
+    Onnx,
+    Python,
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Onnx => "onnx",
+            Engine::Python => "python",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub enabled: bool,
+    pub engine: Engine,
     pub model: String,
     pub revision: String,
     /// Entities below this confidence (0–1) are ignored.
@@ -49,7 +70,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: false, model: DEFAULT_MODEL.into(), revision: DEFAULT_REVISION.into(), threshold: 0.0 }
+        Self { enabled: false, engine: Engine::default(), model: DEFAULT_MODEL.into(), revision: DEFAULT_REVISION.into(), threshold: 0.0 }
     }
 }
 
@@ -65,11 +86,23 @@ pub fn default_root() -> PathBuf {
 pub struct Ner {
     root: PathBuf,
     worker: Mutex<Option<Process>>,
+    #[cfg(feature = "onnx")]
+    onnx: std::sync::Mutex<Option<std::sync::Arc<crate::onnx::Model>>>,
 }
 
 impl Ner {
     pub fn new(root: PathBuf) -> Self {
-        Self { root, worker: Mutex::new(None) }
+        Self {
+            root,
+            worker: Mutex::new(None),
+            #[cfg(feature = "onnx")]
+            onnx: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Where the ONNX engine's files live: model, tokenizer, config and the runtime library.
+    pub fn onnx_dir(&self) -> PathBuf {
+        self.root.join("onnx")
     }
 
     pub fn root(&self) -> &Path {
@@ -100,8 +133,12 @@ impl Ner {
         std::fs::create_dir_all(&self.root).map_err(|_| "Không tạo được thư mục NER.")?;
         let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
         std::fs::write(self.root.join("config.json"), text).map_err(|_| "Không lưu được cấu hình NER.")?;
-        if previous.model != config.model || previous.revision != config.revision || !config.enabled {
+        if previous.model != config.model || previous.revision != config.revision || previous.engine != config.engine || !config.enabled {
             *self.worker.lock().await = None;
+            #[cfg(feature = "onnx")]
+            {
+                *self.onnx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
         }
         Ok(())
     }
@@ -120,6 +157,12 @@ impl Ner {
     }
 
     fn ready_for(&self, config: &Config) -> bool {
+        if config.engine == Engine::Onnx {
+            #[cfg(feature = "onnx")]
+            return crate::onnx::installed(&self.onnx_dir());
+            #[cfg(not(feature = "onnx"))]
+            return false;
+        }
         let marker = std::fs::read_to_string(self.root.join("ready")).unwrap_or_default();
         // Installs made before the model became configurable wrote only the revision.
         let current = marker == format!("{}@{}", config.model, config.revision)
@@ -174,6 +217,9 @@ impl Ner {
         if !self.ready_for(&config) {
             return Err("NER đang bật nhưng chưa cài xong. Cài lại, hoặc tắt NER để chỉ dùng bộ lọc regex.".into());
         }
+        if config.engine == Engine::Onnx {
+            return self.detect_onnx(text, config.threshold).await;
+        }
         let mut worker = self.worker.lock().await;
         let result = timeout(Duration::from_secs(45), async {
             if worker.is_none() {
@@ -200,6 +246,74 @@ impl Ner {
             *worker = None;
         }
         result
+    }
+
+    #[cfg(feature = "onnx")]
+    async fn detect_onnx(&self, text: &str, threshold: f32) -> Result<Vec<Span>, String> {
+        let loaded = self.onnx.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let dir = self.onnx_dir();
+        let text = text.to_string();
+        let job = tokio::task::spawn_blocking(move || {
+            let model = match loaded {
+                Some(model) => model,
+                None => std::sync::Arc::new(crate::onnx::Model::load(&dir)?),
+            };
+            let spans = model.detect(&text, threshold)?;
+            Ok::<_, String>((model, spans))
+        });
+        let (model, spans) = timeout(Duration::from_secs(45), job)
+            .await
+            .map_err(|_| "NER hết thời gian xử lý. Hãy thử lại.".to_string())?
+            .map_err(|_| "NER dừng bất thường.".to_string())??;
+        *self.onnx.lock().unwrap_or_else(|e| e.into_inner()) = Some(model);
+        Ok(spans)
+    }
+
+    #[cfg(not(feature = "onnx"))]
+    async fn detect_onnx(&self, _text: &str, _threshold: f32) -> Result<Vec<Span>, String> {
+        Err("Bản build này không có engine ONNX.".into())
+    }
+
+    /// Installs the ONNX engine from a folder holding the model files and the runtime library
+    /// (`model.int8.onnx`, `tokenizer.json`, `config.json`, `onnxruntime.dll`), then loads it once
+    /// to check that the runtime can run the model.
+    #[cfg(feature = "onnx")]
+    pub async fn install_onnx(&self, from: &Path) -> Result<(), String> {
+        let dir = self.onnx_dir();
+        if from.canonicalize().ok() != dir.canonicalize().ok() {
+            for name in crate::onnx::FILES {
+                if !from.join(name).is_file() {
+                    return Err(format!("Thư mục {} thiếu {name}.", from.display()));
+                }
+            }
+            if crate::onnx::runtime_path(from).is_none() {
+                return Err(format!("Thư mục {} thiếu {}.", from.display(), crate::onnx::RUNTIME_FILE));
+            }
+            *self.onnx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            std::fs::create_dir_all(&dir).map_err(|_| "Không tạo được thư mục model ONNX.")?;
+            let mut names: Vec<String> = crate::onnx::FILES.iter().map(|n| n.to_string()).collect();
+            if from.join(crate::onnx::RUNTIME_FILE).is_file() {
+                names.push(crate::onnx::RUNTIME_FILE.into());
+            }
+            for optional in ["onnxruntime_providers_shared.dll", "SOURCE.md"] {
+                if from.join(optional).is_file() {
+                    names.push(optional.into());
+                }
+            }
+            for name in names {
+                std::fs::copy(from.join(&name), dir.join(&name)).map_err(|e| format!("Không chép được {name}: {e}"))?;
+            }
+        }
+        let check = dir.clone();
+        let model = tokio::task::spawn_blocking(move || {
+            let model = crate::onnx::Model::load(&check)?;
+            model.detect("Nguyễn Văn An gọi 0912 345 678.", 0.0)?;
+            Ok::<_, String>(model)
+        })
+        .await
+        .map_err(|_| "Kiểm tra model ONNX dừng bất thường.".to_string())??;
+        *self.onnx.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(model));
+        Ok(())
     }
 
     /// Creates the venv and downloads the configured model (Windows, Python 3.11 x64).
@@ -239,6 +353,9 @@ impl Ner {
     /// Precision/recall on the worker's built-in Vietnamese sample.
     pub async fn benchmark(&self) -> Result<Value, String> {
         let config = self.config();
+        if config.engine == Engine::Onnx {
+            return Err("Phép đo trên mẫu chỉ có cho engine Python. Model ONNX đã được đo trên test_fresh/test_ood của bài báo.".into());
+        }
         if !self.ready_for(&config) {
             return Err("Cài runtime NER trước khi đo.".into());
         }
@@ -249,6 +366,10 @@ impl Ner {
 
     pub async fn stop(&self) {
         *self.worker.lock().await = None;
+        #[cfg(feature = "onnx")]
+        {
+            *self.onnx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
     }
 }
 

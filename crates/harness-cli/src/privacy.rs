@@ -2,7 +2,7 @@
 //! shared with the desktop app (same NER install and settings).
 use crate::store::Store;
 use harness_privacy::{
-    ner::{default_root, Config, Entities, Ner},
+    ner::{default_root, Config, Engine, Entities, Ner},
     Report, Shield,
 };
 use std::{
@@ -19,9 +19,12 @@ Bộ lọc cho model online (Ollama -cloud, ChatGPT…)
   open-harness privacy status                Trạng thái bộ lọc và model NER
   open-harness privacy test \"văn bản\"        Xem bản đã che, không gửi gì
   open-harness privacy log [N]               Các lượt gửi gần đây (chỉ loại và số lượng)
-  open-harness privacy install [--yes]       Cài NER (Python 3.11, tải PyTorch và model)
+  open-harness privacy engine onnx|python     Chọn engine NER (mặc định onnx)
+  open-harness privacy install --from DIR     Cài model ONNX từ thư mục (model.int8.onnx,
+                                              tokenizer.json, config.json, onnxruntime.dll)
+  open-harness privacy install [--yes]        Engine python: cài Python venv, PyTorch và model
   open-harness privacy enable | disable      Bật/tắt NER (regex luôn bật)
-  open-harness privacy model REPO [REV]      Đổi model NER (cần cài lại)
+  open-harness privacy model REPO [REV]      Engine python: đổi model Hugging Face (cần cài lại)
   open-harness privacy threshold 0..1        Bỏ thực thể có độ tin cậy thấp hơn
 ";
 
@@ -49,8 +52,13 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
                 if config.enabled { "bật" } else { "tắt" },
                 if ner.ready() { "đã cài" } else { "chưa cài" }
             );
-            let placeholder = if config.model == harness_privacy::ner::DEFAULT_MODEL { " (model giữ chỗ)" } else { "" };
-            println!("Model: {}@{}{placeholder}", config.model, short(&config.revision));
+            println!("Engine: {}", config.engine.name());
+            if config.engine == Engine::Onnx {
+                println!("Model: XLM-R PII (bài báo NCKH), ONNX tại {}", ner.onnx_dir().display());
+            } else {
+                let placeholder = if config.model == harness_privacy::ner::DEFAULT_MODEL { " (model giữ chỗ)" } else { "" };
+                println!("Model: {}@{}{placeholder}", config.model, short(&config.revision));
+            }
             println!("Ngưỡng tin cậy: {}", config.threshold);
             println!("Thư mục: {}", ner.root().display());
             Ok(0)
@@ -79,8 +87,36 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
             }
             Ok(0)
         }
+        ["install", "--from", folder] => {
+            let config = ner.config();
+            if config.engine != Engine::Onnx {
+                return Err("Đang dùng engine python. Chọn engine ONNX trước: open-harness privacy engine onnx".into());
+            }
+            let folder = Path::new(folder);
+            println!("Chép model ONNX từ {} vào {} và chạy thử…", folder.display(), ner.onnx_dir().display());
+            ner.install_onnx(folder).await?;
+            println!("Đã cài. Bật bằng: open-harness privacy enable");
+            Ok(0)
+        }
+        ["engine", name] => {
+            let engine = match *name {
+                "onnx" => Engine::Onnx,
+                "python" => Engine::Python,
+                _ => return Err("Engine là onnx hoặc python.".into()),
+            };
+            let current = ner.config();
+            if current.engine != engine {
+                ner.set_config(&Config { engine, enabled: false, ..current }).await?;
+            }
+            let state = if ner.ready() { "đã cài; bật bằng: open-harness privacy enable" } else { "chưa cài; xem: open-harness privacy help" };
+            println!("Engine NER: {name} ({state}).");
+            Ok(0)
+        }
         ["install"] | ["install", "--yes"] => {
             let config = ner.config();
+            if config.engine == Engine::Onnx {
+                return Err("Engine ONNX cài từ thư mục model: open-harness privacy install --from DIR".into());
+            }
             println!("Cài NER {} vào {}.", config.model, ner.root().display());
             println!("Cần Python 3.11 x64. Bộ cài tải PyTorch CPU, transformers và trọng số model (khoảng 1–2 GB).");
             if args.len() == 1 && !confirm("Tiếp tục?")? {

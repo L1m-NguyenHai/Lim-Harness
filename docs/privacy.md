@@ -16,7 +16,7 @@ Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyê
 
 1. **Tìm giá trị nhạy cảm.**
    - **Mẫu regex**, luôn bật: email, số điện thoại Việt Nam, CCCD/CMND, số thẻ (có kiểm tra Luhn), số tài khoản, biển số xe, ngày sinh, khoá API và JWT, mật khẩu sau từ khoá, khoá riêng PEM.
-   - **NER**, bật khi người dùng muốn: tên người, địa danh, tổ chức.
+   - **NER**, bật khi người dùng muốn. Engine ONNX (mặc định): tên người, địa chỉ, ngày sinh, số định danh, URL riêng tư, tên đăng nhập, định danh mạng (IP…), khoá. Engine Python: tên người, địa danh, tổ chức.
 2. **Thay bằng nhãn.** Ví dụ `Lê Văn Tám` thành `[PERSON_1]`, `tam@example.test` thành `[EMAIL_1]`.
    - Trong một phiên, cùng một giá trị luôn nhận cùng một nhãn, kể cả ở lượt sau, nên model vẫn biết ai là ai.
    - Bảng đối chiếu nằm trong bộ nhớ của tiến trình. Nó không được ghi xuống đĩa và không bao giờ được gửi đi.
@@ -42,21 +42,51 @@ Plugin gửi dữ liệu tới chính dịch vụ của nó (Discord, Slack, Jir
 
 ## NER
 
-- **Model mặc định:** [NlpHUST/ner-vietnamese-electra-base](https://huggingface.co/NlpHUST/ner-vietnamese-electra-base/tree/0292941f879af923edf4acf5b082b41f7492b352) ở revision được ghim. Đây là **model giữ chỗ**.
+Có hai engine, chọn trong cài đặt hoặc bằng `open-harness privacy engine onnx|python`. Đổi engine thì NER tắt cho tới khi cài và bật lại.
+
+### Engine ONNX (mặc định)
+
+- **Model:** XLM-R base được tinh chỉnh trong bài báo NCKH (release v1.1, 10 nhãn PII dạng BIO), xuất sang ONNX. Embedding được lượng tử int8; trọng số MatMul được lượng tử 8-bit chỉ trên trọng số (`MatMulNBits`, khối 128). Tệp khoảng 270 MB. Script xuất và kết quả đo nằm trong thư mục làm việc NCKH (`kaggle/onnx_int8_xlmr_v3.py`, `kaggle/RESULTS-v3.md`), chưa đưa vào repo nào.
+- **Nhãn được che:**
+
+  | Nhãn của model | Nhãn che |
+  |---|---|
+  | PERSON_NAME | `PERSON` |
+  | PHONE_NUMBER | `PHONE` |
+  | EMAIL_ADDRESS | `EMAIL` |
+  | POSTAL_ADDRESS | `ADDRESS` |
+  | DATE_OF_BIRTH | `DOB` |
+  | IDENTIFIER | `ID` |
+  | USERNAME | `USERNAME` |
+  | NETWORK_IDENTIFIER | `NETWORK` |
+  | PRIVATE_URL | `URL` |
+  | SECRET | chặn cả tin mới, như khoá bắt bằng regex |
+
+- **Cách chạy:** ONNX Runtime chạy ngay trong tiến trình (crate `ort`, nạp `onnxruntime.dll` lúc chạy, cần bản 1.20 trở lên). Văn bản được tách từ và cắt cửa sổ 510 piece giống cách chấm điểm của bài báo. Model được nạp ở lượt đầu tiên cần dùng.
+- **Kết quả đã kiểm tra:** chạy bằng mã Rust với ONNX Runtime 1.32.0 trên hai tập test độc lập của bài báo, F1 là 0,9245 trên `test_fresh` và 0,8889 trên `test_ood` (bản PyTorch fp32: 0,9245 và 0,8919). Trên CPU máy phát triển, trung bình khoảng 0,23 giây/tài liệu (tài liệu dài tới 512 token); một câu ngắn khoảng 50 ms.
+- **Cài:** cần một thư mục có `model.int8.onnx`, `tokenizer.json`, `config.json` và `onnxruntime.dll`. Lệnh cài chép các tệp này vào `%LOCALAPPDATA%\OpenHarness\privacy-ner\onnx\` rồi chạy thử. Dùng `onnxruntime.dll` trong gói `onnxruntime-win-x64` từ trang phát hành chính thức của ONNX Runtime; bản 1.17 có sẵn trong Windows không chạy được model này. Nếu thư mục không có DLL, có thể chỉ tới DLL bằng biến môi trường `ORT_DYLIB_PATH`.
+- **Giấy phép:** dữ liệu huấn luyện có Meddies (CC-BY-NC-4.0), nên model chỉ dùng phi thương mại.
+
+### Engine Python
+
+- **Model mặc định:** [NlpHUST/ner-vietnamese-electra-base](https://huggingface.co/NlpHUST/ner-vietnamese-electra-base/tree/0292941f879af923edf4acf5b082b41f7492b352) ở revision được ghim.
 - **Đổi model:** dùng model token-classification nào có nhãn `PERSON/LOCATION/ORGANIZATION` hoặc `PER/LOC/ORG` cũng được. Đổi model không cần sửa mã; nhãn khác bị bỏ qua.
 - **Cách chạy:** một tiến trình Python 3.11 (PyTorch CPU, transformers) chạy offline trong Windows Job Object. Văn bản dài được cắt thành đoạn ≤ 10 000 byte.
-- **Ngưỡng tin cậy:** bỏ thực thể có độ tin cậy thấp hơn ngưỡng (0–1).
+
+### Chung cho hai engine
+
+- **Ngưỡng tin cậy:** bỏ thực thể có độ tin cậy thấp hơn ngưỡng (0–1). Với engine ONNX, độ tin cậy của một thực thể là độ tin cậy của từ kém chắc nhất trong nó.
 - **Nơi cài và cấu hình:** `%LOCALAPPDATA%\OpenHarness\privacy-ner\` (gồm `config.json`), dùng chung cho Desktop và CLI.
 - **Kết quả đã xử lý:** được nhớ theo phiên, nên lịch sử không bị chạy NER lại mỗi lượt.
-- **Đề xuất cho đợt sau:** backend ONNX (crate `ort`) để bỏ phụ thuộc Python. Đây chưa phải phần đã làm.
 
 ### Desktop
 
 Vào **Cài đặt → Bộ lọc cho model online**. Ở đây có các thao tác:
-- Cài NER.
+- Chọn engine.
+- Cài NER: engine ONNX cài từ đường dẫn thư mục model; engine Python cài venv và tải model.
 - Bật NER cho mọi model online.
-- Đổi model, revision và ngưỡng tin cậy.
-- Đo trên mẫu tiếng Việt.
+- Đổi ngưỡng tin cậy; với engine Python thì đổi được cả model và revision.
+- Đo trên mẫu tiếng Việt (chỉ engine Python).
 - Xem các lượt gửi gần đây.
 
 Với ChatGPT, màn xem trước cho biết đã che những loại nào trước khi gửi.
@@ -66,8 +96,11 @@ Với ChatGPT, màn xem trước cho biết đã che những loại nào trướ
 ```powershell
 open-harness privacy status
 open-harness privacy test "Anh Lê Văn Tám, mail tam@example.test"
-open-harness privacy install
+open-harness privacy engine onnx
+open-harness privacy install --from C:\path\to\xlmr-pii-onnx
 open-harness privacy enable
+open-harness privacy engine python
+open-harness privacy install
 open-harness privacy model REPO [REVISION]
 open-harness privacy threshold 0.6
 open-harness privacy log
@@ -79,4 +112,5 @@ Trong TUI, model online được ghi `online · lọc riêng tư` ở dòng tr�
 
 - Regex và NER không bắt được mọi thông tin riêng tư (ví dụ mô tả gián tiếp, địa chỉ nhà viết tự do). Hãy đọc lại trước khi gửi nội dung nhạy cảm.
 - Model online có thể không giữ đúng nhãn (viết sai, dịch nhãn). Khi đó nhãn được hiện nguyên văn.
-- NER hiện chỉ có bộ cài cho Windows.
+- Engine ONNX vẫn bỏ sót: F1 theo nhãn trên `test_fresh` thấp nhất ở địa chỉ (khoảng 0,76). Tên đăng nhập và định danh mạng có rất ít mẫu huấn luyện nên ít được bắt. Lỗi khác thường gặp là xác định sai ranh giới thực thể.
+- Bộ cài NER Python chỉ có cho Windows.

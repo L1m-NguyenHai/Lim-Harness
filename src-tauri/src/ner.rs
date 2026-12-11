@@ -102,6 +102,7 @@ fn status(runtime: &Runtime) -> Value {
     let config = ner.config();
     json!({
         "enabled": config.enabled, "installed": ner.ready(), "supported": cfg!(windows),
+        "engine": config.engine.name(), "onnxDir": ner.onnx_dir().display().to_string(),
         "model": config.model, "revision": config.revision, "threshold": config.threshold,
         "defaultModel": harness_privacy::ner::DEFAULT_MODEL, "root": ner.root().display().to_string()
     })
@@ -138,6 +139,40 @@ pub async fn ner_configure(view: Webview, runtime: State<'_, Arc<Runtime>>, mode
         config.enabled = false;
     }
     ner.set_config(&config).await?;
+    Ok(status(&runtime))
+}
+
+/// Chooses the NER engine: `onnx` (the paper's PII model, in-process) or `python` (worker).
+/// Switching turns NER off until the new engine is installed and enabled again.
+#[tauri::command]
+pub async fn ner_set_engine(view: Webview, runtime: State<'_, Arc<Runtime>>, ner: State<'_, Ner>, engine: String) -> Result<Value, String> {
+    chatgpt::main_view(&view)?;
+    let engine = match engine.as_str() {
+        "onnx" => harness_privacy::ner::Engine::Onnx,
+        "python" => harness_privacy::ner::Engine::Python,
+        _ => return Err("Engine NER không hợp lệ.".into()),
+    };
+    let mut config = runtime.privacy.ner.config();
+    if config.engine != engine {
+        config.engine = engine;
+        config.enabled = false;
+        runtime.privacy.ner.set_config(&config).await?;
+        ner.approvals.lock().await.clear();
+    }
+    Ok(status(&runtime))
+}
+
+/// Installs the ONNX engine from a folder with `model.int8.onnx`, `tokenizer.json`,
+/// `config.json` and `onnxruntime.dll`, and checks that it runs.
+#[tauri::command]
+pub async fn ner_install_onnx(view: Webview, runtime: State<'_, Arc<Runtime>>, ner: State<'_, Ner>, folder: String) -> Result<Value, String> {
+    chatgpt::main_view(&view)?;
+    let folder = std::path::PathBuf::from(folder.trim().trim_matches('"'));
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err("Nhập đường dẫn đầy đủ tới thư mục model ONNX.".into());
+    }
+    ner.approvals.lock().await.clear();
+    runtime.privacy.ner.install_onnx(&folder).await?;
     Ok(status(&runtime))
 }
 
