@@ -12,7 +12,7 @@ impl Tool for Files {
     fn spec(&self) -> Value {
         match self.0 {
             "list_dir" => function("list_dir", "Liệt kê tệp và thư mục trong một thư mục trên máy người dùng.", json!({"path":{"type":"string","description":"Đường dẫn tương đối; để trống là thư mục làm việc"}}), &[]),
-            "read_file" => function("read_file", "Đọc tệp văn bản trong thư mục làm việc.", json!({"path":{"type":"string","description":"Đường dẫn tệp"},"offset":{"type":"integer","description":"Dòng bắt đầu (từ 1), để đọc tiếp tệp dài"},"limit":{"type":"integer","description":"Số dòng cần đọc"}}), &["path"]),
+            "read_file" => function("read_file", "Đọc tệp trong thư mục làm việc: tệp chữ, mã nguồn, PDF hoặc Word (.docx).", json!({"path":{"type":"string","description":"Đường dẫn tệp"},"offset":{"type":"integer","description":"Dòng bắt đầu (từ 1), để đọc tiếp tệp dài"},"limit":{"type":"integer","description":"Số dòng cần đọc"}}), &["path"]),
             "write_file" => function("write_file", "Ghi nội dung văn bản vào một tệp trên máy người dùng (cần người dùng cho phép).", json!({"path":{"type":"string"},"content":{"type":"string"}}), &["path", "content"]),
             _ => function("delete_file", "Xoá một tệp trong thư mục làm việc (cần người dùng cho phép).", json!({"path":{"type":"string"}}), &["path"]),
         }
@@ -67,15 +67,24 @@ pub(crate) fn list_dir(dir: &Path) -> Result<String, String> {
     Ok(format!("{} ({} mục):\n{}", dir.display(), entries.len(), entries.join("\n")))
 }
 
+/// A text file, or the text of a PDF/Word file.
 pub(crate) fn read_file(file: &Path) -> Result<String, String> {
+    use harness_core::document::{self, Document};
     use io::Read;
+    let name = file.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let kind = Document::from_name(&name);
+    let limit = if kind.is_some() { document::MAX_DOCUMENT_BYTES } else { 1_000_000 };
     let mut bytes = Vec::new();
-    fs::File::open(file).and_then(|file| file.take(1_000_001).read_to_end(&mut bytes))
+    fs::File::open(file).and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
         .map_err(|e| format!("Không đọc được {}: {e}", file.display()))?;
-    if bytes.len() > 1_000_000 {
-        return Err("Tệp lớn hơn 1 MB".into());
+    if bytes.len() as u64 > limit {
+        return Err(format!("Tệp lớn hơn {} MB", limit / 1_000_000));
     }
-    let text = String::from_utf8(bytes).map_err(|_| "Tệp không phải văn bản UTF-8")?;
+    let text = match kind {
+        Some(kind) => document::extract_text(kind, &bytes)?,
+        None => String::from_utf8(bytes)
+            .map_err(|_| "Tệp không phải văn bản UTF-8. read_file đọc được tệp chữ (.txt, .md, .csv, mã nguồn…), .pdf và .docx.")?,
+    };
     Ok(format!("Nội dung {}:\n{text}", file.display()))
 }
 
@@ -123,4 +132,37 @@ pub(crate) fn write_file(file: &Path, content: &str) -> Result<String, String> {
         return Err(format!("Không ghi được {}: {error}", file.display()));
     }
     Ok(format!("Đã ghi {} byte vào {}", content.len(), file.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lim-files-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn pdf_files_are_read_as_text() {
+        let dir = folder();
+        let file = dir.join("Báo cáo.pdf");
+        fs::write(&file, harness_core::document::sample_pdf("BT /F1 24 Tf 72 700 Td (Hello PDF) Tj ET")).unwrap();
+        let text = read_file(&file).unwrap();
+        assert!(text.starts_with("Nội dung "), "{text}");
+        assert!(text.ends_with(":\nHello PDF"), "{text}");
+        assert_eq!(read_lines(&file, 1, 400, 16_000).unwrap(), format!("{} (dòng 1–1 / 1)\n1│ Hello PDF", file.display()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn other_binary_files_name_what_can_be_read() {
+        let dir = folder();
+        let file = dir.join("anh.bin");
+        fs::write(&file, [0xff, 0xfe, 0x00, 0x81]).unwrap();
+        let error = read_file(&file).unwrap_err();
+        assert!(error.contains(".pdf") && error.contains(".docx"), "{error}");
+        let _ = fs::remove_dir_all(dir);
+    }
 }

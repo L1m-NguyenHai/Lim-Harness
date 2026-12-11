@@ -6,6 +6,7 @@ mod chatgpt;
 mod connector_oauth;
 mod connectors;
 mod cookbook;
+mod documents;
 mod embed;
 mod memory;
 mod memory_runtime;
@@ -95,6 +96,7 @@ pub fn run() {
             ner::ner_install,
             ner::ner_set_enabled,
             ner::ner_benchmark,
+            documents::extract_document,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,

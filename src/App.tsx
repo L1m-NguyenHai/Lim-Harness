@@ -724,24 +724,30 @@ export default function App() {
   async function attach(file?: File) {
     if (!file || busy) return;
     const request = ++attachmentRequest.current;
-    if (!/\.(txt|md)$/i.test(file.name)) {
-      setNotice("Chọn tệp văn bản .txt hoặc .md.");
+    const docKind = /\.(pdf|docx)$/i.exec(file.name)?.[1].toLowerCase() as "pdf" | "docx" | undefined;
+    if (!docKind && !/\.(txt|md)$/i.test(file.name)) {
+      setNotice("Chọn tệp .txt, .md, .pdf hoặc .docx.");
       return;
     }
-    if (file.size > 8000) {
-      setNotice("Tệp vượt giới hạn 8.000 byte. Hãy đính kèm một đoạn ngắn hơn.");
+    if (docKind ? file.size > 20_000_000 : file.size > 8000) {
+      setNotice(docKind ? "Tệp lớn hơn 20 MB." : "Tệp vượt giới hạn 8.000 byte. Hãy đính kèm một đoạn ngắn hơn.");
       return;
     }
     try {
-      const next = { name: file.name, text: await file.text() };
+      const text = docKind
+        ? await core.extractDocument(new Uint8Array(await file.arrayBuffer()), docKind)
+        : await file.text();
+      const next = { name: file.name, text };
       if (request !== attachmentRequest.current || runLock.current.has(session.id)) return;
       if (utf8Bytes(messageText(draft, next)) > messageLimit) {
-        setNotice(`Tin nhắn, tên tệp và nội dung tệp vượt giới hạn ${messageLimitLabel} byte UTF-8 của phiên này.`);
+        setNotice(docKind
+          ? `Chữ trong ${file.name} dài ${utf8Bytes(text).toLocaleString("vi-VN")} byte, vượt giới hạn ${messageLimitLabel} byte của một tin nhắn. Với tài liệu dài, đặt tệp vào thư mục làm việc rồi nhờ Agent hoặc Code đọc.`
+          : `Tin nhắn, tên tệp và nội dung tệp vượt giới hạn ${messageLimitLabel} byte UTF-8 của phiên này.`);
         return;
       }
       updateDraft(session.id, { attachment: next });
-    } catch {
-      setNotice("Không đọc được tệp. Hãy chọn lại.");
+    } catch (error) {
+      setNotice(docKind && typeof error === "string" ? error : "Không đọc được tệp. Hãy chọn lại.");
     }
   }
   async function copy(text: string) {
@@ -1088,13 +1094,13 @@ export default function App() {
                       <div className="composer-options">
                         {!cloudModel && <label
                           className="icon-button attachment-button"
-                          title={`Thêm tệp .txt hoặc .md · tổng giới hạn ${messageLimitLabel} byte UTF-8`}
+                          title={`Thêm tệp .txt, .md, .pdf hoặc .docx · tổng giới hạn ${messageLimitLabel} byte UTF-8`}
                         >
                           <Paperclip size={18} />
                           <span className="sr-only">Thêm tệp văn bản</span>
                           <input
                             type="file"
-                            accept=".txt,.md"
+                            accept=".txt,.md,.pdf,.docx"
                             disabled={busy}
                             onChange={(e) => {
                               void attach(e.target.files?.[0]);

@@ -68,6 +68,9 @@ export const core = {
   /** The model's trained context length from Ollama metadata, if known. */
   modelContext: (model: string) => invoke<number | null>("model_context", { model }),
   setSessionConfig: (sessionId: string, config: import("./state").SessionConfig) => invoke<void>("set_session_config", { sessionId, config }),
+  /** Text of a PDF/DOCX file attached in the composer (src-tauri/src/documents.rs). */
+  extractDocument: (bytes: Uint8Array, kind: "pdf" | "docx") =>
+    invoke<string>("extract_document", bytes, { headers: { "x-document-kind": kind } }),
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
