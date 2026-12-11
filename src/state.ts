@@ -35,6 +35,10 @@ export type Message = {
   metrics?: ChatMetrics;
   error?: string;
   steps?: AgentStep[];
+  /** Images sent with a user message (stored by the runtime; fetched with core.messageImage). */
+  images?: number;
+  /** Local copies of those images while the message was just sent (not saved). */
+  imageUrls?: string[];
 };
 /** All run settings of one session: context window plus every inference parameter. */
 export type SessionConfig = import("./core").InferenceSettings & { contextSize: number };

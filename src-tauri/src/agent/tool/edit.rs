@@ -132,7 +132,13 @@ fn read_text(file: &Path) -> Result<String, String> {
     if bytes.len() > 1_000_000 {
         return Err("Tệp lớn hơn 1 MB".into());
     }
-    String::from_utf8(bytes).map_err(|_| "Tệp không phải văn bản UTF-8".into())
+    String::from_utf8(bytes).map_err(|_| {
+        if harness_core::document::Document::from_name(&file.to_string_lossy()).is_some() {
+            "Không sửa trực tiếp được tệp PDF/Word. Đọc bằng read_file rồi ghi lại toàn bộ bằng write_file (với .docx, viết Markdown).".into()
+        } else {
+            "Tệp không phải văn bản UTF-8".into()
+        }
+    })
 }
 
 /// (current text, text after the edit); a missing file with an empty old_string is created.

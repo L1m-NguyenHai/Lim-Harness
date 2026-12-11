@@ -39,6 +39,36 @@ pub(crate) fn input_budget(context_size: usize, settings: &InferenceSettings) ->
     context_size.saturating_sub(settings.output_reserve() + estimate_tokens(&settings.system_prompt) + 256)
 }
 
+/// Context a stored message takes: its text, plus its images.
+pub(crate) fn message_tokens(message: &Message) -> usize {
+    estimate_tokens(&message.text) + message.images.unwrap_or(0) * crate::images::IMAGE_TOKENS
+}
+
+/// Instructions for the tools of this turn, added to the system prompt (Agent/Code, or Tìm web).
+pub(crate) fn tool_instructions(settings: &InferenceSettings) -> String {
+    if let Some(instructions) = crate::agent::agents::select(settings).instructions(settings.web_search, &settings.agent_workspace) {
+        instructions
+    } else if settings.web_search {
+        "Dùng kết quả tra cứu để trả lời và dẫn nguồn URL cụ thể. Nếu tra cứu thất bại, nói rõ và không tự tạo nguồn.".into()
+    } else {
+        String::new()
+    }
+}
+
+/// Tokens the conversation, new message included, may fill: the input budget after the agent's
+/// output room and its tool instructions, as `generate_with` spends them.
+pub(crate) fn message_room(context_size: usize, settings: &InferenceSettings) -> usize {
+    let (context_size, fitted) = crate::agent::agents::select(settings).fit(context_size, settings.clone());
+    let instructions = tool_instructions(settings);
+    input_budget(context_size, &fitted)
+        .saturating_sub(if instructions.is_empty() { 0 } else { estimate_tokens(&instructions) + 600 })
+}
+
+/// Largest message in UTF-8 bytes (~3 bytes per token), at most 8.000.
+pub(crate) fn message_limit_bytes(context_size: usize, settings: &InferenceSettings) -> usize {
+    message_room(context_size, settings).saturating_sub(16).saturating_mul(3).min(8000)
+}
+
 /// Auto-compaction starts when summary + conversation pass this share of the input budget.
 pub(crate) const COMPACT_AT_PERCENT: usize = 75;
 

@@ -729,6 +729,14 @@ kbd {
   background: var(--hover);
   border-radius: 5px;
 }
+.message-attachment {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 6px;
+}
+.message-attachment:last-child {
+  margin-bottom: 0;
+}
 .attachment-chip .icon-button {
   width: 24px;
   height: 24px;
@@ -1437,3 +1445,76 @@ dialog::backdrop {
 .db-reset-confirm p { margin: 0 0 4px; font-size: 13px; color: var(--text); }
 .secondary-button.danger { color: var(--ochre); border-color: var(--ochre); }
 .primary-button.danger { background: var(--ochre); border-color: var(--ochre); color: var(--on-accent); }
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.composer-image {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--hover);
+}
+.composer-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.composer-image .icon-button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+}
+.message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.message-images:last-child {
+  margin-bottom: 0;
+}
+.message-image {
+  width: 160px;
+  height: 120px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--hover);
+  cursor: zoom-in;
+}
+.message-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.message-image-loading {
+  cursor: default;
+}
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.8);
+  cursor: zoom-out;
+}
+.image-viewer img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}

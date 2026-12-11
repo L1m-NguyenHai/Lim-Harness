@@ -21,7 +21,10 @@ import { ReportPanel } from "./ReportPanel";
 import { NerSettings } from "./NerSettings";
 import { BrowserPanel } from "./BrowserPanel";
 import { thinkingSteps } from "./thinking-steps";
-import { contextUsage, maxMessageBytes, utf8Bytes } from "./context-usage";
+import { contextUsage, estimateTokens, maxMessageBytes, utf8Bytes } from "./context-usage";
+import { imagesFit, MAX_IMAGES, messageText, shrinkImage, splitAttachment } from "./attachment";
+import type { Attachment, ImageDraft } from "./attachment";
+import { MessageImages } from "./MessageImages";
 import type { VaultHit, MemoryRecord, MemorySettings, MemorySnapshot } from "./core";
 import {
   ArrowUp,
@@ -59,8 +62,7 @@ const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "plugins", label: "Plugin", icon: Puzzle },
 ];
 type ToolPage = Exclude<Page, "chat">;
-type Attachment = { name: string; text: string };
-type ComposerDraft = { text: string; attachment: Attachment | null };
+type ComposerDraft = { text: string; attachment: Attachment | null; images: ImageDraft[] };
 type CloudReview = { session: string; model: string; effort: string; raw: string; text: string; approvalId: string; masked: Record<string, number> };
 /** Ollama cloud models run off this machine; the native side masks what they receive. */
 const ollamaCloud = (model: string) => /[-:]cloud$/i.test(model.trim());
@@ -69,11 +71,8 @@ const chatGptPrefix = "chatgpt:";
 const effortLabel: Record<string, string> = {
   none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };
-const emptyComposer: ComposerDraft = { text: "", attachment: null };
+const emptyComposer: ComposerDraft = { text: "", attachment: null, images: [] };
 const inferencePanelPreference = "lim-inference-open-v2";
-function messageText(draft: string, attachment: Attachment | null) {
-  return [draft.trim(), attachment ? `Tệp: ${attachment.name}\n${attachment.text}` : ""].filter(Boolean).join("\n\n").trim();
-}
 const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: "Bộ nhớ", plugins: "Plugin", settings: "Cài đặt" };
 const formatDate = (value: string) =>
   !Number.isFinite(new Date(value).getTime()) ? "Ngày không hợp lệ" : new Intl.DateTimeFormat("vi-VN", {
@@ -210,7 +209,7 @@ export default function App() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const messageEnd = useRef<HTMLDivElement>(null);
   const session = state.sessions.find((s) => s.id === state.active)!;
-  const { text: draft, attachment } = drafts[session.id] ?? emptyComposer;
+  const { text: draft, attachment, images = [] } = drafts[session.id] ?? emptyComposer;
   function updateDraft(id: string, changes: Partial<ComposerDraft>) {
     setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? emptyComposer), ...changes } }));
   }
@@ -232,7 +231,12 @@ export default function App() {
   // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
   const codeTurns = effective.codeMode && !cloudModel;
   const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
-  const messageLimit = maxMessageBytes(effective.contextSize, outputReserve, effective.systemPrompt);
+  const effectiveKey = JSON.stringify(effective);
+  // The runtime knows the tool instructions Agent/Code add; until it answers, estimate without them.
+  const [nativeLimit, setNativeLimit] = useState<{ key: string; bytes: number; room: number } | null>(null);
+  const messageLimit = nativeLimit?.key === effectiveKey
+    ? nativeLimit.bytes
+    : maxMessageBytes(effective.contextSize, outputReserve, effective.systemPrompt);
   const activeCloudModel = cloudModels.find(({ slug }) => slug === cloudModel);
   const effortOptions = activeCloudModel?.reasoning_efforts ?? [];
   const savedEffort = effortByModel[cloudModel];
@@ -245,9 +249,18 @@ export default function App() {
   const payloadBytes = utf8Bytes(payload);
   const messageLimitLabel = messageLimit.toLocaleString("vi-VN");
   const payloadTooLarge = payloadBytes > (cloudModel ? 8000 : messageLimit);
-  const effectiveKey = JSON.stringify(effective);
+  // Context left for a message with images (runtime message_room); estimated until the runtime answers.
+  const roomTokens = nativeLimit?.key === effectiveKey ? nativeLimit.room : Math.floor(messageLimit / 3) + 16;
+  const imagesTooLarge = !cloudModel && !imagesFit(estimateTokens(payload || "Mô tả ảnh này."), images.length, roomTokens);
   // Keyed by value so a refreshed snapshot with identical settings does not reset the panel draft.
   const panelSettings = useMemo<InferenceSettings>(() => { const { contextSize: _context, ...settings } = JSON.parse(effectiveKey) as SessionConfig; return settings; }, [effectiveKey]);
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
+    const { contextSize: size } = JSON.parse(effectiveKey) as SessionConfig;
+    core.messageLimit(panelSettings, size).then(({ bytes, room }) => { if (live) setNativeLimit({ key: effectiveKey, bytes, room }); }).catch(() => {});
+    return () => { live = false; };
+  }, [effectiveKey, panelSettings]);
   function applySessionConfig(id: string, config: SessionConfig) {
     setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id === id ? { ...s, config } : s) }));
   }
@@ -506,13 +519,16 @@ export default function App() {
     setPage("chat");
   }
   async function send(approved?: CloudReview) {
-    const text = payload;
+    // A message with only images still needs words for the model; say what is asked.
+    const text = payload || (images.length ? "Mô tả ảnh này." : "");
     if (!text || !ready || runLock.current.has(session.id)) return;
     if (!native) { setRuntimeError("Mở ứng dụng desktop bằng npm run tauri dev để dùng Ollama và vault."); return; }
     if (needsModel) { setupChat(); return; }
     if (payloadTooLarge) return;
+    if (imagesTooLarge) { setRuntimeError(`Tin nhắn kèm ${images.length} ảnh không vừa context ${effective.contextSize.toLocaleString("vi-VN")} token. Tăng context trong Cài đặt (nên từ 8K) hoặc bớt ảnh.`); return; }
     if (cloudModel) {
       if (attachment) { setRuntimeError("Gỡ tệp đính kèm trước khi gửi tới ChatGPT."); return; }
+      if (images.length) { setRuntimeError("ChatGPT chưa nhận ảnh trong Lim. Gỡ ảnh, hoặc chọn một model Ollama đọc được ảnh."); return; }
       if (!approved) {
         if (reviewingCloud) return;
         setRuntimeError("");
@@ -547,7 +563,7 @@ export default function App() {
                   ),
               messages: [
                 ...s.messages,
-                { id: userId, role: "user", text, source: "user" },
+                { id: userId, role: "user", text, source: "user", ...(images.length ? { images: images.length, imageUrls: images.map((image) => image.url) } : {}) },
                 {
                   id: assistantId,
                   role: "assistant",
@@ -562,7 +578,8 @@ export default function App() {
       ),
     }));
     const cloud = approved ? { cloudApprovalId: approved.approvalId, reasoningEffort: approved.effort || undefined } : undefined;
-    await streamRun(sessionId, assistantId, userId, (receive) => core.start(sessionId, text, selectedModel, receive, cloud));
+    const imageUrls = images.map((image) => image.url);
+    await streamRun(sessionId, assistantId, userId, (receive) => core.start(sessionId, text, selectedModel, receive, cloud, imageUrls.length ? imageUrls : undefined));
   }
   // Shared by send and continue: applies run events to the session's messages and
   // reloads the authoritative transcript when the run ends.
@@ -594,7 +611,8 @@ export default function App() {
         if (event.message) currentAssistantId = event.message.id;
         setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id !== sessionId ? s : {
           ...s, messages: s.messages.map((m) => {
-            if (userId && m.id === userId && event.userMessage) return event.userMessage;
+            // Keep the local copies of the images so they do not have to be fetched back.
+            if (userId && m.id === userId && event.userMessage) return { ...event.userMessage, imageUrls: m.imageUrls };
             if (m.id !== previousId) return m;
             const base = { ...m, runId: event.runId, ...(event.message ?? {}) };
             if (event.type === "text_delta") base.text = m.text + (event.delta ?? "");
@@ -703,27 +721,51 @@ export default function App() {
     noteDialog.current?.close();
     setNotice("Đã lưu ghi chú cục bộ.");
   }
+  async function addImages(files: File[]) {
+    if (busy || !files.length) return;
+    if (cloudModel) { setNotice("ChatGPT chưa nhận ảnh trong Lim. Chọn một model Ollama đọc được ảnh."); return; }
+    const sessionId = session.id;
+    const free = MAX_IMAGES - images.length;
+    if (files.length > free) setNotice(`Mỗi tin nhắn gửi được tối đa ${MAX_IMAGES} ảnh.`);
+    const added: ImageDraft[] = [];
+    for (const file of files.slice(0, Math.max(0, free))) {
+      if (file.size > 30_000_000) { setNotice(`Ảnh ${file.name} lớn hơn 30 MB.`); continue; }
+      try { added.push({ name: file.name || "Ảnh dán", url: await shrinkImage(file) }); }
+      catch { setNotice(`Không đọc được ảnh ${file.name}. Chọn ảnh JPEG, PNG, WebP hoặc GIF.`); }
+    }
+    if (!added.length) return;
+    setDrafts((current) => {
+      const draft = current[sessionId] ?? emptyComposer;
+      return { ...current, [sessionId]: { ...draft, images: [...(draft.images ?? []), ...added].slice(0, MAX_IMAGES) } };
+    });
+  }
   async function attach(file?: File) {
     if (!file || busy) return;
     const request = ++attachmentRequest.current;
-    if (!/\.(txt|md)$/i.test(file.name)) {
-      setNotice("Chọn tệp văn bản .txt hoặc .md.");
+    const docKind = /\.(pdf|docx)$/i.exec(file.name)?.[1].toLowerCase() as "pdf" | "docx" | undefined;
+    if (!docKind && !/\.(txt|md)$/i.test(file.name)) {
+      setNotice("Chọn tệp .txt, .md, .pdf hoặc .docx.");
       return;
     }
-    if (file.size > 8000) {
-      setNotice("Tệp vượt giới hạn 8.000 byte. Hãy đính kèm một đoạn ngắn hơn.");
+    if (docKind ? file.size > 20_000_000 : file.size > 8000) {
+      setNotice(docKind ? "Tệp lớn hơn 20 MB." : "Tệp vượt giới hạn 8.000 byte. Hãy đính kèm một đoạn ngắn hơn.");
       return;
     }
     try {
-      const next = { name: file.name, text: await file.text() };
+      const text = docKind
+        ? await core.extractDocument(new Uint8Array(await file.arrayBuffer()), docKind)
+        : await file.text();
+      const next = { name: file.name, text };
       if (request !== attachmentRequest.current || runLock.current.has(session.id)) return;
       if (utf8Bytes(messageText(draft, next)) > messageLimit) {
-        setNotice(`Tin nhắn, tên tệp và nội dung tệp vượt giới hạn ${messageLimitLabel} byte UTF-8 của phiên này.`);
+        setNotice(docKind
+          ? `Chữ trong ${file.name} dài ${utf8Bytes(text).toLocaleString("vi-VN")} byte, vượt giới hạn ${messageLimitLabel} byte của một tin nhắn. Với tài liệu dài, đặt tệp vào thư mục làm việc rồi nhờ Agent hoặc Code đọc.`
+          : `Tin nhắn, tên tệp và nội dung tệp vượt giới hạn ${messageLimitLabel} byte UTF-8 của phiên này.`);
         return;
       }
       updateDraft(session.id, { attachment: next });
-    } catch {
-      setNotice("Không đọc được tệp. Hãy chọn lại.");
+    } catch (error) {
+      setNotice(docKind && typeof error === "string" ? error : "Không đọc được tệp. Hãy chọn lại.");
     }
   }
   async function copy(text: string) {
@@ -932,7 +974,8 @@ export default function App() {
                           : m.model || "Model chưa xác định";
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
-                        const answer = isUser ? m.text : (parsed?.answer ?? m.text);
+                        const sent = isUser ? splitAttachment(m.text) : null;
+                        const answer = sent ? sent.question : (parsed?.answer ?? m.text);
                         const isRunning = m.status === "running";
                         const meta = streamMeta[session.id];
                         const liveSpeed = isRunning && !isUser && meta ? liveUsage(meta) : "";
@@ -957,9 +1000,11 @@ export default function App() {
                             {/* App-side warning, independent of what the model writes: the turn tried the web but got no usable source. */}
                             {!isUser && m.status !== "running" && m.steps?.some((s) => s.tool === "web_search" || s.tool === "fetch_url") && !m.steps.some((s) => (s.tool === "web_search" && s.status === "done") || (s.tool === "fetch_url" && s.status === "done" && !/\(HTTP [45]\d\d\)/.test(s.output ?? ""))) && <p className="agent-unverified" role="note">Chưa lấy được nguồn web nào trong lượt này. Câu trả lời dựa trên kiến thức có sẵn của model, có thể đã cũ hoặc sai.</p>}
                             <div className="message-bubble">
+                              {isUser && !!m.images && <MessageImages messageId={m.id} count={m.images} urls={m.imageUrls} />}
+                              {sent?.fileName && <div className="attachment-chip message-attachment" title="Nội dung tệp đã gửi kèm cho model"><FileText size={14} />{sent.fileName}</div>}
                               {!isUser && answer
                                 ? <Suspense fallback={<p>{answer}</p>}><MarkdownReply text={answer} onError={setRuntimeError} /></Suspense>
-                                : <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>}
+                                : (answer || !sent?.fileName) && <p>{answer || (isRunning ? "Đang chờ model…" : "Không có nội dung trả lời.")}</p>}
                             </div>
                             {!isUser && m.steps?.length ? <WebSources steps={m.steps} onOpen={native
                               ? (url) => void browser.open(url, true).catch((error) => setRuntimeError(String(error)))
@@ -1019,6 +1064,24 @@ export default function App() {
                     <label className="sr-only" htmlFor="message-input">
                       Nội dung tin nhắn
                     </label>
+                    {images.length > 0 && (
+                      <div className="composer-images">
+                        {images.map((image, index) => (
+                          <div className="composer-image" key={`${index}-${image.name}`}>
+                            <img src={image.url} alt={image.name} title={image.name} />
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label={`Gỡ ảnh ${image.name}`}
+                              disabled={busy}
+                              onClick={() => updateDraft(session.id, { images: images.filter((_, other) => other !== index) })}
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <textarea
                       id="message-input"
                       ref={composer}
@@ -1030,6 +1093,12 @@ export default function App() {
                       aria-invalid={payloadTooLarge || undefined}
                       aria-describedby={payloadTooLarge ? "composer-limit" : undefined}
                       onChange={(e) => updateDraft(session.id, { text: e.target.value })}
+                      onPaste={(e) => {
+                        const pasted = [...e.clipboardData.files].filter((file) => file.type.startsWith("image/"));
+                        if (!pasted.length) return;
+                        e.preventDefault();
+                        void addImages(pasted);
+                      }}
                       onKeyDown={(e) => {
                         if (
                           e.key === "Enter" &&
@@ -1045,16 +1114,19 @@ export default function App() {
                       <div className="composer-options">
                         {!cloudModel && <label
                           className="icon-button attachment-button"
-                          title={`Thêm tệp .txt hoặc .md · tổng giới hạn ${messageLimitLabel} byte UTF-8`}
+                          title={`Thêm ảnh (tối đa ${MAX_IMAGES}, cần model có vision) hoặc tệp .txt, .md, .pdf, .docx · tổng giới hạn ${messageLimitLabel} byte UTF-8`}
                         >
                           <Paperclip size={18} />
-                          <span className="sr-only">Thêm tệp văn bản</span>
+                          <span className="sr-only">Thêm ảnh hoặc tệp</span>
                           <input
                             type="file"
-                            accept=".txt,.md"
+                            accept=".txt,.md,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif"
+                            multiple
                             disabled={busy}
                             onChange={(e) => {
-                              void attach(e.target.files?.[0]);
+                              const files = [...(e.target.files ?? [])];
+                              void addImages(files.filter((file) => file.type.startsWith("image/")));
+                              void attach(files.find((file) => !file.type.startsWith("image/")));
                               e.target.value = "";
                             }}
                           />
@@ -1120,11 +1192,12 @@ export default function App() {
                         type={busy ? "button" : "submit"}
                         onClick={busy ? () => void stop() : undefined}
                         aria-label={busy ? "Dừng trả lời" : cloudModel ? "Xem trước tin gửi tới ChatGPT" : "Gửi tin nhắn"}
-                        disabled={!ready || (busy ? running[session.id] === "starting" : reviewingCloud || payloadTooLarge || payloadBytes === 0)}
+                        disabled={!ready || (busy ? running[session.id] === "starting" : reviewingCloud || payloadTooLarge || imagesTooLarge || (payloadBytes === 0 && images.length === 0))}
                       >
                         {busy ? <Square size={15} /> : <ArrowUp size={19} />}
                       </button>
                     </div>
+                    {imagesTooLarge && !payloadTooLarge && <p className="composer-limit" role="status">Tin nhắn kèm {images.length} ảnh không vừa context {effective.contextSize.toLocaleString("vi-VN")} token (mỗi ảnh khoảng 1.000 token). Tăng context trong Cài đặt (nên từ 8K) hoặc bớt ảnh.</p>}
                     {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">Nội dung dùng {payloadBytes.toLocaleString("vi-VN")} / {cloudModel ? "8.000" : messageLimitLabel} byte UTF-8. Hãy rút gọn trước khi gửi.</p>}
                     {review && <section className="cloud-review" aria-labelledby="cloud-review-title">
                       <strong id="cloud-review-title">Tin sẽ gửi tới {modelLabel}{review.effort && ` · Effort ${effortLabel[review.effort]}`}</strong>

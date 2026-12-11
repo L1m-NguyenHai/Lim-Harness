@@ -68,6 +68,9 @@ export const core = {
   /** The model's trained context length from Ollama metadata, if known. */
   modelContext: (model: string) => invoke<number | null>("model_context", { model }),
   setSessionConfig: (sessionId: string, config: import("./state").SessionConfig) => invoke<void>("set_session_config", { sessionId, config }),
+  /** Text of a PDF/DOCX file attached in the composer (src-tauri/src/documents.rs). */
+  extractDocument: (bytes: Uint8Array, kind: "pdf" | "docx") =>
+    invoke<string>("extract_document", bytes, { headers: { "x-document-kind": kind } }),
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
@@ -76,6 +79,8 @@ export const core = {
   setModel: (model: string) => invoke<void>("set_model", { model }),
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),
+  /** Largest message (UTF-8 bytes) a turn with these settings can keep, tool instructions included. */
+  messageLimit: (settings: InferenceSettings, contextSize: number) => invoke<{ bytes: number; room: number }>("message_limit", { settings, contextSize }),
   setVault: (path: string) => invoke<string>("set_vault", { path }),
   initializeMemoryVault: () => invoke<string>("initialize_memory_vault"),
   openMemoryObsidian: () => invoke<string>("open_memory_obsidian"),
@@ -94,11 +99,14 @@ export const core = {
   createMemory: (input: Pick<MemoryRecord, "title" | "category" | "content">) => invoke<MemoryRecord>("create_memory", { input }),
   updateMemory: (input: Pick<MemoryRecord, "id" | "revision" | "title" | "category" | "content" | "pinned" | "status">) => invoke<MemoryRecord>("update_memory", { input }),
   retryMemoryJob: (id: string) => invoke<void>("retry_memory_job", { id }),
-  start: (sessionId: string, text: string, model: string, receive: (event: RunEvent) => void, cloud?: CloudSend) => {
+  /** `images`: data URLs of images sent with the message (vision models only). */
+  start: (sessionId: string, text: string, model: string, receive: (event: RunEvent) => void, cloud?: CloudSend, images?: string[]) => {
     const onEvent = new Channel<RunEvent>();
     onEvent.onmessage = receive;
-    return invoke<string>("start_turn", { sessionId, text, model, onEvent, ...cloud });
+    return invoke<string>("start_turn", { sessionId, text, model, onEvent, images, ...cloud });
   },
+  /** One image of a sent message, as a data URL. */
+  messageImage: (messageId: string, index: number) => invoke<string>("message_image", { messageId, index }),
   /** Continues an answer that stopped at the output limit, in a new run with a fresh budget. */
   /** Answer an agent step that waits for Allow/Deny. */
   resolveApproval: (approvalId: string, allow: boolean) => invoke<boolean>("resolve_approval", { approvalId, allow }),

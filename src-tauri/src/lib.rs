@@ -4,7 +4,9 @@ mod browser;
 mod catalog;
 mod chatgpt;
 mod cookbook;
+mod documents;
 mod embed;
+mod images;
 mod memory;
 mod memory_runtime;
 mod ner;
@@ -93,6 +95,8 @@ pub fn run() {
             ner::ner_set_engine,
             ner::ner_set_enabled,
             ner::ner_benchmark,
+            documents::extract_document,
+            images::message_image,
             ner::ner_configure,
             ner::privacy_log,
             runtime::get_snapshot,
@@ -104,6 +108,7 @@ pub fn run() {
             runtime::set_model,
             runtime::set_inference_settings,
             runtime::set_context_size,
+            runtime::message_limit,
             runtime::set_vault,
             vault_setup::initialize_memory_vault,
             vault_setup::open_memory_obsidian,
