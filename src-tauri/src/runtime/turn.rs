@@ -371,8 +371,12 @@ pub(crate) fn conversation(messages: Vec<Message>) -> Vec<Message> {
 pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
     let mut selected = Vec::new();
     let mut remaining = budget;
+    // Only the newest message with images sends them again (attach_images), so only it pays for them.
+    let mut images_counted = false;
     for message in conversation(messages).into_iter().rev() {
-        let cost = message_tokens(&message);
+        let has_images = message.images.unwrap_or(0) > 0;
+        let cost = if has_images && images_counted { estimate_tokens(&message.text) + 32 } else { message_tokens(&message) };
+        images_counted |= has_images;
         if cost > remaining {
             break;
         }
@@ -654,18 +658,23 @@ async fn generate_with(
     crate::agent::session::outcome(step, content)
 }
 
-/// Fills in the images of user messages picked by `bounded_history` (marked `image_message`).
-/// A model without vision gets a note in the text instead, so it knows an image was there.
+/// Fills in the images of the newest user message that has some (picked by `bounded_history`,
+/// marked `image_message`). Older images are not sent again: each agent round would re-read them.
+/// Those messages, and every image for a model without vision, get a note in the text instead.
 pub(crate) fn attach_images(history: &mut [Value], vision: bool, load: impl Fn(&str) -> Result<Vec<crate::images::Image>, String>) -> Result<(), String> {
-    for message in history.iter_mut() {
+    let newest = history.iter().rposition(|m| m.get("image_message").is_some());
+    for (index, message) in history.iter_mut().enumerate() {
         let Some(id) = message.as_object_mut().and_then(|m| m.remove("image_message")) else { continue };
-        let id = id.as_str().unwrap_or_default();
-        if vision {
-            message["images"] = json!(load(id)?.iter().map(|image| image.base64()).collect::<Vec<_>>());
+        let note = if !vision {
+            "[Tin này có kèm ảnh, nhưng model hiện tại không đọc được ảnh nên ảnh không được gửi.]"
+        } else if Some(index) != newest {
+            "[Tin này có kèm ảnh, ảnh đã gửi ở lượt trước nên không gửi lại.]"
         } else {
-            let text = message["content"].as_str().unwrap_or_default();
-            message["content"] = json!(format!("{text}\n\n[Tin này có kèm ảnh, nhưng model hiện tại không đọc được ảnh nên ảnh không được gửi.]"));
-        }
+            message["images"] = json!(load(id.as_str().unwrap_or_default())?.iter().map(|image| image.base64()).collect::<Vec<_>>());
+            continue;
+        };
+        let text = message["content"].as_str().unwrap_or_default();
+        message["content"] = json!(format!("{text}\n\n{note}"));
     }
     Ok(())
 }
@@ -916,6 +925,19 @@ mod image_tests {
         assert_eq!(full[2], json!({"role":"user","content":"Màu gì?"}));
         // Not enough room for the image: the turn that carried it is left out.
         assert_eq!(bounded_history(messages, IMAGE_TOKENS / 2).len(), 1);
+    }
+
+    #[test]
+    fn only_the_newest_images_are_sent_again() {
+        let photo = Image { mime: "image/jpeg".into(), data: crate::images::tests::jpeg() };
+        let messages = vec![user("Ảnh 1?", Some(1)), answer("Mèo."), user("Ảnh 2?", Some(1)), answer("Chó."), user("So sánh?", None)];
+        // The older image takes no room: one image plus the text fits the whole conversation.
+        let mut history = bounded_history(messages, IMAGE_TOKENS + 100);
+        assert_eq!(history.len(), 5);
+        attach_images(&mut history, true, |id| { assert_eq!(id, "u-Ảnh 2?"); Ok(vec![photo.clone()]) }).unwrap();
+        assert!(history[0].get("images").is_none() && history[0].get("image_message").is_none());
+        assert!(history[0]["content"].as_str().unwrap().contains("đã gửi ở lượt trước"), "{}", history[0]);
+        assert_eq!(history[2]["images"], json!([photo.base64()]));
     }
 
     #[test]
