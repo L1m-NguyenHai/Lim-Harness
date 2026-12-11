@@ -83,7 +83,7 @@ pub fn title(tool: &str, args: &Value) -> String {
         Some(found) => found.title(args),
         None if tool == "project_tree" => "Xem thư mục dự án".to_string(),
         None if tool == "recent_context" => "Xem lại trình duyệt và link đã tra ở lượt trước".to_string(),
-        None => format!("Công cụ không rõ: {tool}"),
+        None => crate::plugins::title(tool, args).unwrap_or_else(|| format!("Công cụ không rõ: {tool}")),
     }
 }
 

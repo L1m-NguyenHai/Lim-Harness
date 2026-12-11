@@ -1,0 +1,326 @@
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Puzzle, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import "./plugins.css";
+
+// Mirrors crates/harness-plugins (manifest.rs, lib.rs). The UI is generated from the
+// manifest: no service-specific code lives here.
+type Setting = { key: string; label: string; type: "text" | "secret" | "url" | "select"; required: boolean; help: string; placeholder: string; options: string[] };
+type Action = { id: string; label: string; help: string };
+type Tool = { name: string; description: string; approval: boolean; title: string };
+type Manifest = {
+  id: string; name: string; version: string; description: string; author: string; icon: string;
+  permissions: { http: string[]; secrets: boolean; oauth: boolean; llm: boolean };
+  settings: Setting[]; actions: Action[]; tools: Tool[];
+};
+type Plugin = {
+  id: string; manifest: Manifest | null; enabled: boolean; bundled: boolean;
+  config: Record<string, string>; secretsSet: string[];
+  status: { connected?: boolean; account?: string } | null; error: string | null; icon: string | null;
+};
+type Available = { id: string; name: string; version: string; description: string; author: string; icon: string | null };
+type Listing = { installed: Plugin[]; available: Available[]; root: string };
+type AuditEntry = { at: number; tool: string; title: string; outcome: string; detail: string };
+/** Where a message shows: "" for the list, otherwise on that plugin's page. */
+type Feedback = { target: string; text: string; error: boolean };
+type Run = (label: string, target: string, work: () => Promise<unknown>, done?: (result: unknown) => string) => Promise<void>;
+type Filter = "all" | "enabled" | "available";
+
+const outcomeText: Record<string, string> = { done: "Hoàn tất", denied: "Đã từ chối", unknown: "Cần kiểm tra đích", error: "Lỗi" };
+const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bangkok" });
+const filters: { id: Filter; label: string }[] = [
+  { id: "all", label: "Tất cả" },
+  { id: "enabled", label: "Đang bật" },
+  { id: "available", label: "Chưa cài" },
+];
+
+function permissionText(permissions: Manifest["permissions"]) {
+  const parts = permissions.http.map((origin) => origin.replace(/^https:\/\//, ""));
+  if (permissions.secrets) parts.push("lưu bí mật");
+  if (permissions.oauth) parts.push("đăng nhập OAuth");
+  if (permissions.llm) parts.push("dùng model cục bộ");
+  return parts.length ? parts.join(" · ") : "Không cần quyền nào";
+}
+
+function Message({ feedback, target }: { feedback: Feedback | null; target: string }) {
+  if (!feedback || feedback.target !== target || !feedback.text) return null;
+  return <p className={`plugin-message${feedback.error ? " error" : ""}`} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>;
+}
+
+/** The plugin's own icon, or the default one when it has none. */
+function PluginIcon({ icon, size = 32 }: { icon: string | null; size?: number }) {
+  const [broken, setBroken] = useState(false);
+  return <span className="plugin-icon" style={{ width: size, height: size }} aria-hidden="true">
+    {icon && !broken ? <img src={icon} alt="" onError={() => setBroken(true)} /> : <Puzzle size={Math.round(size * 0.55)} strokeWidth={1.7} />}
+  </span>;
+}
+
+function stateText(plugin: Plugin) {
+  if (plugin.error) return "Lỗi";
+  if (!plugin.enabled) return "Đã tắt";
+  if (plugin.status?.connected) return plugin.status.account || "Đã kết nối";
+  return "Chưa kết nối";
+}
+
+export function PluginManager({ available, visible, session, onCount }: {
+  available: boolean; visible: boolean; session: string; onCount: (enabled: number) => void;
+}) {
+  const [listing, setListing] = useState<Listing>({ installed: [], available: [], root: "" });
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [busy, setBusy] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const reload = useCallback(() => setRevision((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!available) return;
+    let cancelled = false;
+    invoke<Listing>("plugin_list").then((next) => {
+      if (cancelled) return;
+      setListing(next);
+      onCount(next.installed.filter((plugin) => plugin.enabled && plugin.manifest).length);
+    }).catch((reason: unknown) => { if (!cancelled) setFeedback({ target: "", text: String(reason), error: true }); });
+    return () => { cancelled = true; };
+  }, [available, visible, revision, onCount]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: MouseEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
+  }, [menu]);
+
+  const run: Run = async (label, target, work, done) => {
+    setBusy(label);
+    setFeedback(null);
+    try {
+      const result = await work();
+      if (done) setFeedback({ target, text: done(result), error: false });
+      reload();
+    } catch (reason) {
+      setFeedback({ target, text: String(reason), error: true });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const install = (folder: boolean) => {
+    setMenu(false);
+    return run("install", "", () => invoke<Manifest | null>("plugin_install", { folder }),
+      (result) => result ? `Đã cài ${(result as Manifest).name} ${(result as Manifest).version}.` : "");
+  };
+
+  const needle = query.trim().toLowerCase();
+  const matches = (...fields: (string | undefined)[]) => !needle || fields.some((field) => field?.toLowerCase().includes(needle));
+  const installed = listing.installed
+    .filter((plugin) => filter !== "available" && (filter !== "enabled" || plugin.enabled))
+    .filter((plugin) => matches(plugin.id, plugin.manifest?.name, plugin.manifest?.description, plugin.manifest?.author));
+  const notInstalled = listing.available
+    .filter(() => filter !== "enabled")
+    .filter((item) => matches(item.id, item.name, item.description, item.author));
+
+  const current = selected ? listing.installed.find((plugin) => plugin.id === selected) : undefined;
+  if (current) {
+    return <PluginPage plugin={current} session={session} busy={busy} run={run} feedback={feedback}
+      back={() => { setSelected(null); setFeedback(null); }} removed={() => setSelected(null)} />;
+  }
+
+  return <section className="plugin-manager">
+    <div className="plugin-toolbar">
+      <label className="plugin-search">
+        <Search size={15} aria-hidden="true" />
+        <input type="search" placeholder="Tìm plugin" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Tìm plugin" />
+      </label>
+      <div className="plugin-filter" role="group" aria-label="Lọc plugin">
+        {filters.map((item) => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>{item.label}</button>)}
+      </div>
+      <div className="plugin-add" ref={menuRef}>
+        <button type="button" className="plugin-add-button" aria-haspopup="menu" aria-expanded={menu} disabled={!available || !!busy}
+          onClick={() => setMenu((open) => !open)}>
+          Thêm <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {menu && <div className="plugin-menu" role="menu">
+          <button type="button" role="menuitem" onClick={() => void install(false)}><PackagePlus size={15} aria-hidden="true" /> Import tệp .zip…</button>
+          <button type="button" role="menuitem" onClick={() => void install(true)}><FolderOpen size={15} aria-hidden="true" /> Import thư mục…</button>
+        </div>}
+      </div>
+    </div>
+    {!available && <p className="plugin-note">Mở bản desktop để quản lý plugin.</p>}
+    <Message feedback={feedback} target="" />
+
+    {installed.length > 0 && <>
+      <h3 className="plugin-section">Đã cài</h3>
+      <div className="plugin-grid">
+        {installed.map((plugin) => {
+          const name = plugin.manifest?.name ?? plugin.id;
+          return <button type="button" key={plugin.id} className="plugin-row" onClick={() => { setFeedback(null); setSelected(plugin.id); }}>
+            <PluginIcon icon={plugin.icon} />
+            <span className="plugin-row-text">
+              <span className="plugin-row-title">
+                {name}
+                {plugin.bundled && <BadgeCheck size={14} aria-label="Có sẵn trong Open Harness" />}
+              </span>
+              <span className="plugin-row-description">{plugin.error ?? plugin.manifest?.description}</span>
+              <span className="plugin-row-meta">
+                Plugin · {plugin.manifest?.author || "Không rõ tác giả"} · <span className={plugin.error ? "plugin-state error" : plugin.enabled ? "plugin-state" : "plugin-state off"}>{stateText(plugin)}</span>
+              </span>
+            </span>
+          </button>;
+        })}
+      </div>
+    </>}
+
+    {notInstalled.length > 0 && <>
+      <h3 className="plugin-section">Có sẵn, chưa cài</h3>
+      <div className="plugin-grid">
+        {notInstalled.map((item) => <div key={item.id} className="plugin-row static">
+          <PluginIcon icon={item.icon} />
+          <span className="plugin-row-text">
+            <span className="plugin-row-title">{item.name}<BadgeCheck size={14} aria-label="Có sẵn trong Open Harness" /></span>
+            <span className="plugin-row-description">{item.description}</span>
+            <span className="plugin-row-meta">Plugin · {item.author || "Không rõ tác giả"} · {item.version}</span>
+          </span>
+          <button type="button" className="secondary-button" disabled={!!busy}
+            onClick={() => void run(`bundled:${item.id}`, "", () => invoke("plugin_install_bundled", { id: item.id }), () => `Đã cài ${item.name}.`)}>Cài</button>
+        </div>)}
+      </div>
+    </>}
+
+    {available && !installed.length && !notInstalled.length && <p className="plugin-note">
+      {needle || filter !== "all" ? "Không có plugin nào khớp." : "Chưa có plugin nào. Bấm Thêm để import."}
+    </p>}
+    <p className="plugin-note">
+      Dùng chung với Open Harness CLI{listing.root ? ` tại ${listing.root}` : ""}. Bật Agent để model dùng tool của plugin; thao tác gửi ra ngoài luôn cần cậu duyệt.
+    </p>
+  </section>;
+}
+
+function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
+  plugin: Plugin; session: string; busy: string; run: Run; feedback: Feedback | null; back: () => void; removed: () => void;
+}) {
+  const manifest = plugin.manifest;
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const working = busy !== "";
+  const title = manifest?.name ?? plugin.id;
+  const account = plugin.status?.connected ? plugin.status.account : "";
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<AuditEntry[]>("plugin_audit", { id: plugin.id }).then((entries) => { if (!cancelled) setAudit(entries); }).catch(() => { if (!cancelled) setAudit([]); });
+    return () => { cancelled = true; };
+  }, [plugin]);
+
+  async function save() {
+    if (!manifest) return;
+    const changed = manifest.settings.filter((setting) => values[setting.key] !== undefined);
+    await run(`save:${plugin.id}`, plugin.id, async () => {
+      for (const setting of changed) {
+        await invoke("plugin_configure", { id: plugin.id, key: setting.key, value: values[setting.key] || null });
+      }
+      setValues({});
+    }, () => changed.length ? "Đã lưu cài đặt." : "Không có thay đổi.");
+  }
+
+  // The page closes after removal, so the message goes to the list.
+  const remove = async () => {
+    await run(`remove:${plugin.id}`, "", () => invoke("plugin_remove", { id: plugin.id }),
+      () => `Đã gỡ ${title} cùng cài đặt và bí mật của plugin.`);
+    removed();
+  };
+
+  return <section className="plugin-manager plugin-page">
+    <button type="button" className="plugin-back" onClick={back}><ArrowLeft size={15} aria-hidden="true" /> Plugin</button>
+    <header className="plugin-page-header">
+      <PluginIcon icon={plugin.icon} size={44} />
+      <div className="plugin-page-title">
+        <h3>{title}{plugin.bundled && <BadgeCheck size={16} aria-label="Có sẵn trong Open Harness" />}</h3>
+        <span className="plugin-row-meta">
+          Plugin · {manifest?.author || "Không rõ tác giả"}{manifest ? ` · ${manifest.version}` : ""} · {account
+            ? <span className="plugin-state"><ShieldCheck size={13} aria-hidden="true" /> {account}</span>
+            : <span className={plugin.error ? "plugin-state error" : "plugin-state"}>{stateText(plugin)}</span>}
+        </span>
+      </div>
+      <button type="button" className="toggle" role="switch" aria-checked={plugin.enabled} aria-label={`Bật ${title}`}
+        disabled={working || !manifest}
+        onClick={() => void run(`toggle:${plugin.id}`, plugin.id, () => invoke("plugin_set_enabled", { id: plugin.id, enabled: !plugin.enabled }))}>
+        <span />
+      </button>
+    </header>
+    <div className="plugin-body">
+      {plugin.error && <p className="plugin-message error" role="alert">{plugin.error}</p>}
+      {manifest && <>
+        <p>{manifest.description}</p>
+        <p className="plugin-muted">Quyền: {permissionText(manifest.permissions)}</p>
+        {manifest.settings.length > 0 && <form className="connection-fields" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          {manifest.settings.map((setting) => {
+            const secret = setting.type === "secret";
+            const saved = secret ? plugin.secretsSet.includes(setting.key) : false;
+            const value = values[setting.key] ?? (secret ? "" : plugin.config[setting.key] ?? "");
+            const change = (next: string) => setValues((current) => ({ ...current, [setting.key]: next }));
+            return <label key={setting.key}>
+              {setting.label}{setting.required ? " *" : ""}
+              {setting.type === "select"
+                ? <select value={value} onChange={(event) => change(event.target.value)} disabled={working}>
+                  <option value="">Chọn…</option>
+                  {setting.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+                : <input type={secret ? "password" : setting.type === "url" ? "url" : "text"} autoComplete="off" value={value}
+                  placeholder={saved ? "Đã lưu — nhập để thay" : setting.placeholder} onChange={(event) => change(event.target.value)} disabled={working} />}
+              {setting.help && <small>{setting.help}</small>}
+              {saved && <button type="button" className="link-button" disabled={working}
+                onClick={() => void run(`clear:${plugin.id}`, plugin.id, () => invoke("plugin_configure", { id: plugin.id, key: setting.key, value: null }), () => "Đã xoá bí mật.")}>Xoá giá trị đã lưu</button>}
+            </label>;
+          })}
+          <div><button type="submit" className="primary-button" disabled={working || !Object.keys(values).length}>Lưu cài đặt</button></div>
+        </form>}
+        {manifest.actions.length > 0 && <div className="connection-actions">
+          {manifest.actions.map((action) => <button key={action.id} type="button" className="secondary-button" title={action.help || undefined}
+            disabled={working || !plugin.enabled}
+            onClick={() => void run(`action:${plugin.id}:${action.id}`, plugin.id, () => invoke<string>("plugin_action", { id: plugin.id, action: action.id, session }), (result) => String(result))}>
+            {busy === `action:${plugin.id}:${action.id}` ? "Đang chạy…" : action.label}
+          </button>)}
+        </div>}
+        <Message feedback={feedback} target={plugin.id} />
+        {manifest.tools.length > 0 && <div>
+          <h4>Tool cho Agent</h4>
+          <ul className="plugin-tools">
+            {manifest.tools.map((tool) => <li key={tool.name}>
+              <code>{tool.name}</code>{tool.approval && <span className="plugin-tag">Cần duyệt</span>}
+              <span>{tool.description}</span>
+            </li>)}
+          </ul>
+        </div>}
+      </>}
+      {!manifest && <Message feedback={feedback} target={plugin.id} />}
+      {audit && audit.length > 0 && <details>
+        <summary>Lịch sử thao tác ({audit.length})</summary>
+        <ul className="connection-audit">
+          {audit.slice(0, 20).map((entry, index) => <li key={`${entry.at}-${index}`}>
+            <span>{dateFormat.format(new Date(entry.at * 1000))} · {outcomeText[entry.outcome] ?? entry.outcome}</span>
+            <span>{entry.title}</span>
+            {entry.detail && <small>{entry.detail}</small>}
+          </li>)}
+        </ul>
+      </details>}
+      <div className="connection-actions plugin-danger">
+        {confirmRemove
+          ? <>
+            <button type="button" className="danger-button" disabled={working} onClick={() => void remove()}>Xác nhận gỡ</button>
+            <button type="button" className="secondary-button" onClick={() => setConfirmRemove(false)}>Huỷ</button>
+            <span className="plugin-muted">Xoá mã plugin, cài đặt, lịch sử và bí mật đã lưu.</span>
+          </>
+          : <button type="button" className="secondary-button" disabled={working} onClick={() => setConfirmRemove(true)}>
+            <Trash2 size={14} aria-hidden="true" /> Gỡ plugin
+          </button>}
+      </div>
+    </div>
+  </section>;
+}

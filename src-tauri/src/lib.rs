@@ -3,13 +3,12 @@ mod airllm;
 mod browser;
 mod catalog;
 mod chatgpt;
-mod connector_oauth;
-mod connectors;
 mod cookbook;
 mod embed;
 mod memory;
 mod memory_runtime;
 mod ner;
+mod plugins;
 mod privacy;
 mod report;
 mod runtime;
@@ -56,10 +55,10 @@ pub fn run() {
             if let Some(path) = std::env::var_os("LIM_AGENT_SMOKE") {
                 agent::smoke::agent_smoke(Arc::clone(&runtime), path.into());
             }
+            plugins::init(Arc::clone(&runtime));
             app.manage(runtime);
-            app.manage(connectors::Connectors::new()?);
             app.manage(report::Reports::default());
-            app.manage(ner::Ner::new(directory.join("privacy-ner")));
+            app.manage(ner::Ner::default());
             app.manage(Arc::new(cookbook::Cookbook::new()));
             // Local SearXNG for agent web search lives as long as the app (see searxng.rs).
             std::thread::spawn(searxng::start);
@@ -75,17 +74,14 @@ pub fn run() {
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_sign_out,
             chatgpt::chatgpt_test,
-            connectors::connector_status,
-            connectors::connector_discord_login,
-            connectors::connector_oauth_login,
-            connectors::connector_drive_pick,
-            connectors::connector_disconnect,
-            connectors::connector_targets,
-            connectors::connector_set_scope,
-            connectors::connector_read,
-            connectors::connector_suggest,
-            connectors::connector_preview,
-            connectors::connector_resolve,
+            plugins::plugin_list,
+            plugins::plugin_install,
+            plugins::plugin_install_bundled,
+            plugins::plugin_remove,
+            plugins::plugin_set_enabled,
+            plugins::plugin_configure,
+            plugins::plugin_action,
+            plugins::plugin_audit,
             report::report_search,
             report::report_draft,
             report::report_preview,
@@ -93,8 +89,12 @@ pub fn run() {
             report::report_audit,
             ner::ner_status,
             ner::ner_install,
+            ner::ner_install_onnx,
+            ner::ner_set_engine,
             ner::ner_set_enabled,
             ner::ner_benchmark,
+            ner::ner_configure,
+            ner::privacy_log,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,

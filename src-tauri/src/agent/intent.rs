@@ -237,7 +237,9 @@ impl Intent {
             "open_page" => "mở trang trong trình duyệt (gọi browser_open với link thật)",
             "find_info" => "tra cứu rồi trả lời bằng chữ",
             "use_computer" => "thao tác trên máy",
-            _ => "trò chuyện, không cần công cụ",
+            // The classifier has no plugin category: "gửi tin Discord" lands here, so the hint must
+            // not rule tools out.
+            _ => "trò chuyện hoặc việc khác; tự gọi công cụ nếu yêu cầu cần",
         };
         let mut note = format!("Hiểu yêu cầu (tự động, có thể sai): {action}");
         let subject = self.own_words(&self.subject, question);
@@ -294,9 +296,15 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, model: &str, think
     let shown = history.iter().map(|(u, a)| format!("{u}\n{a}")).collect::<Vec<_>>().join("\n");
     let chosen = runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
     let decider_thinks = crate::runtime::model_show(runtime, &chosen).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
-    let mut candidates = vec![(chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0}))];
+    let mut candidates = Vec::new();
+    if !crate::privacy::online(&chosen) {
+        candidates.push((chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0})));
+    }
     // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.
-    candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
+    // An online chat model is not asked: the decision call is not masked.
+    if !crate::privacy::online(model) {
+        candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
+    }
     for (decider, decider_thinks, options) in candidates {
         // A follow-up is first rewritten to stand alone; the decision never sees the earlier turns.
         let rewritten = if history.is_empty() {

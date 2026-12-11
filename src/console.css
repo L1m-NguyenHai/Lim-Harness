@@ -2,7 +2,8 @@
    mono for technical labels. Visual direction referenced from canirun.ai;
    no code or assets copied. Existing interactions, logo and Lucide icons kept. */
 body { font-size: 14px; letter-spacing: -0.005em; }
-.app-shell { grid-template-columns: 232px minmax(0, 1fr); }
+/* One sidebar width for the sidebar column and the title bar above it. */
+.app-frame { --sidebar-width: 232px; --sidebar-inset: 19px; }
 
 /* Sidebar */
 .sidebar { padding: 0 10px 10px; background: var(--sidebar); border-right: 1px solid var(--border); }
@@ -276,7 +277,6 @@ kbd, code, pre { font-family: var(--font-mono); }
 .activity-summary, .activity-step-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
 .activity-summary { width: fit-content; max-width: 100%; flex-wrap: wrap; padding: 3px 7px; margin-left: -7px; border-radius: 6px; color: var(--muted); font-size: 12px; }
 .activity-summary > span { color: var(--text); font-weight: 500; }
-.activity-summary .activity-model { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .activity-summary small { font-size: 11px; }
 .activity-summary .activity-error { color: var(--ochre); }
 .activity-summary, summary.activity-step-row { list-style: none; cursor: pointer; }

@@ -27,7 +27,7 @@ pub async fn start_turn(
         let approved = cloud_approval_id.as_deref().ok_or("Hãy kiểm tra nội dung trước khi gửi tới ChatGPT.")?;
         chatgpt::validate_effort(reasoning_effort.as_deref())?;
         let access = chatgpt.plan_access()?.ok_or("Kết nối lại gói ChatGPT trong Cookbook.")?;
-        let outgoing = ner.approved(approved, &session_id, &model, reasoning_effort.as_deref(), &text).await?;
+        let outgoing = ner.approved(&state, approved, &session_id, &model, reasoning_effort.as_deref(), &text).await?;
         Some(CloudTurn { access, outgoing, reasoning_effort })
     } else {
         if cloud_approval_id.is_some() || reasoning_effort.is_some() {
@@ -37,7 +37,8 @@ pub async fn start_turn(
     };
     let model_guard = if cloud.is_none() { Some(state.foreground_read().await?) } else { None };
     let (context_size, settings) = state.store.session_config(&session_id)?;
-    let memory_target = if cloud.is_none() { crate::memory_runtime::capture_target(&state)? } else { None };
+    // Memory writing reads the turn again with a model; that stays on this machine.
+    let memory_target = if !crate::privacy::online(&model) { crate::memory_runtime::capture_target(&state)? } else { None };
     // Message size in bytes: what the window can hold (~3 bytes/token), capped at 8.000.
 
     let maximum = if cloud.is_some() { 8000 } else { input_budget(context_size, &settings)
@@ -267,10 +268,19 @@ pub(crate) async fn run_turn(
             result=with_turn_limit(agent.turn_limit, waited, async {
                 if let Some(cloud) = &cloud {
                     let slug = model.strip_prefix(chatgpt::MODEL_PREFIX).ok_or("Model ChatGPT không hợp lệ.")?;
-                    return cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
-                        content.push_str(delta);
+                    // The answer speaks in placeholders; real values are put back here, on the machine.
+                    let mut restore = runtime.privacy.shield.restorer(&session);
+                    cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
+                        let delta = restore.push_content(delta);
+                        content.push_str(&delta);
                         emit(&channel, &run, &session, &mut sequence, json!({"type":"text_delta","delta":delta}))
-                    }).await.map(|()| false);
+                    }).await?;
+                    let tail = restore.finish_content();
+                    if !tail.is_empty() {
+                        content.push_str(&tail);
+                        emit(&channel, &run, &session, &mut sequence, json!({"type":"text_delta","delta":tail}))?;
+                    }
+                    return Ok(false);
                 }
                 match &text {
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
@@ -295,6 +305,9 @@ pub(crate) async fn run_turn(
         Err(e) => ("failed", Some(e)),
     };
     assistant.status = Some(status.into());
+    if status == "completed" && cloud.is_none() {
+        crate::memory_runtime::note_usage(&runtime, &assistant);
+    }
     let persisted = if cloud.is_some() {
         runtime.store.finish(&session, &assistant, status, error.as_deref())
     } else { crate::memory_runtime::finish_turn(
@@ -494,7 +507,7 @@ async fn generate_with(
         let mut hits = Vec::new();
         let mut memory_diagnostics = Vec::new();
         if config.enabled && config.use_memory {
-            match crate::memory::recall(&path, text) {
+            match crate::memory_runtime::recall_for_turn(runtime, &path, text).await {
                 Ok(memories) => {
                     context_truncated |= memories.truncated || !memories.diagnostics.is_empty();
                     memory_diagnostics = memories.diagnostics;
@@ -592,7 +605,10 @@ async fn generate_with(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
+        let mut tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
+        if agent.id == "agent" {
+            crate::plugins::extend_tools(&mut tools);
+        }
         if let Some(note) = continuation {
             history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
             history.push(json!({"role":"user","content":note}));

@@ -1,0 +1,44 @@
+{
+  "$schema": "../plugin.schema.json",
+  "id": "example",
+  "name": "Example",
+  "version": "0.1.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Mẫu plugin: đọc thông tin repo GitHub công khai và ghi chú cần duyệt.",
+  "author": "",
+  "icon": "icon.svg",
+  "permissions": {
+    "http": ["https://api.github.com"]
+  },
+  "settings": [
+    { "key": "owner", "label": "Chủ repo mặc định", "type": "text", "placeholder": "rust-lang" }
+  ],
+  "actions": [
+    { "id": "connect", "label": "Kiểm tra kết nối" }
+  ],
+  "tools": [
+    {
+      "name": "example_repo",
+      "description": "Read a public GitHub repository's description, stars and default branch.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name, or name with the default owner" }
+        },
+        "required": ["repo"]
+      }
+    },
+    {
+      "name": "example_note",
+      "description": "Save a short note in this plugin's settings. The user approves each note.",
+      "parameters": {
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+        "required": ["text"]
+      },
+      "approval": true,
+      "title": "Lưu ghi chú: {text}"
+    }
+  ]
+}

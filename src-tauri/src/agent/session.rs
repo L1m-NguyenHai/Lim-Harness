@@ -477,7 +477,18 @@ pub(crate) async fn run_turn(
             // Which calls ask first comes from the agent's permission rules (agent/permission.rs).
             let found = crate::agent::tool::Registry::builtin().get(&tool);
             let action = found.map_or("*", |t| t.permission(&args));
-            let effect = found.map_or(Effect::Ask, |t| permission::evaluate(&agent.rules, action, &t.resource(&args)));
+            let plugin = crate::plugins::is_plugin_tool(&tool);
+            let effect = if plugin {
+                // A plugin's write tools ask first; its own checks run before the person is asked.
+                if blocked.is_none() {
+                    if let Err(error) = crate::plugins::validate(&tool, &args, session, workspace.as_deref()).await {
+                        blocked = Some(error);
+                    }
+                }
+                if crate::plugins::needs_approval(&tool) { Effect::Ask } else { Effect::Allow }
+            } else {
+                found.map_or(Effect::Ask, |t| permission::evaluate(&agent.rules, action, &t.resource(&args)))
+            };
             if effect == Effect::Deny && blocked.is_none() {
                 blocked = Some("Thao tác này bị chặn theo luật quyền.".into());
             }
@@ -513,6 +524,9 @@ pub(crate) async fn run_turn(
                 turn.refused += usize::from(matches!(tool.as_str(), "browser_open" | "fetch_url"));
                 ("error", format!("Lỗi: {error}"))
             } else if !allowed {
+                if plugin {
+                    crate::plugins::record_denied(&tool, &args, session);
+                }
                 turn.force_answer = true;
                 ("denied", "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.".to_string())
             } else {
@@ -520,6 +534,10 @@ pub(crate) async fn run_turn(
                 turn.emit(json!({"type":"agent_step","step":entry}));
                 let ran = if browser_target.as_ref().is_some_and(|approved| crate::browser::active_target().as_ref() != Ok(approved)) {
                     Err("Trang đã thay đổi kể từ lúc xin phép. Hãy đọc lại trang trước khi thao tác.".into())
+                } else if plugin {
+                    crate::plugins::call(&tool, &args, session, workspace.as_deref())
+                        .await
+                        .map(|text| crate::agent::truncate(&text, cap))
                 } else {
                     crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref(), agent.id).await
                 };
@@ -537,7 +555,8 @@ pub(crate) async fn run_turn(
             turn.emit(json!({"type":"agent_step","step":entry}));
             // Only real results count: an error (e.g. the refusal of a made-up URL) quotes that
             // URL, and must not make it "seen" for the model's next try.
-            if status == "done" && matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs") {
+            // A plugin tool's own result (e.g. discord_send's message link) is a real result too.
+            if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs")) {
                 turn.see(&result);
             }
             turn.messages.push(json!({"role":"tool","tool_name":tool,"content":result}));

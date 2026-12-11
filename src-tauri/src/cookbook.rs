@@ -1,11 +1,8 @@
 use crate::runtime::Runtime;
-use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::{
-    process::{Command, Stdio},
     sync::{Arc, Mutex},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{ipc::Channel, State};
 use tokio::sync::{watch, OwnedRwLockWriteGuard};
@@ -41,38 +38,6 @@ impl Drop for OperationGuard {
     }
 }
 
-fn valid_model(model: &str) -> Result<(), String> {
-    let valid_segment = |segment: &str| {
-        !segment.is_empty()
-            && segment.len() <= 80
-            && (segment.as_bytes()[0].is_ascii_alphanumeric() || segment.as_bytes()[0] == b'_')
-            && segment
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    };
-    let mut parts = model.split(':');
-    let name = parts.next().unwrap_or_default();
-    let tag = parts.next();
-    // Hugging Face GGUF repos are pulled by Ollama as hf.co/<user>/<repo>[:<quant>].
-    let hugging_face = name.strip_prefix("hf.co/");
-    let segments: Vec<&str> = hugging_face.unwrap_or(name).split('/').collect();
-    if model.len() > 200
-        || parts.next().is_some()
-        || segments.len() > 2
-        || (hugging_face.is_some() && segments.len() != 2)
-        || !segments.iter().all(|segment| valid_segment(segment))
-        || (hugging_face.is_none() && segments.len() == 2 && segments[0].contains('.'))
-        || tag.is_some_and(|tag| !valid_segment(tag))
-    {
-        return Err("Nhập tag Ollama (qwen3:4b, namespace/tên:tag) hoặc repo GGUF Hugging Face dạng hf.co/user/repo:Q4_K_M, tối đa 200 ký tự. Không nhập URL hoặc registry riêng.".into());
-    }
-    Ok(())
-}
-fn same_model(entry: &Value, model: &str) -> bool {
-    entry["name"]
-        .as_str()
-        .is_some_and(|name| name.eq_ignore_ascii_case(model))
-}
 fn send(
     channel: &Channel<Value>,
     id: &str,
@@ -88,56 +53,12 @@ fn send(
         .send(event)
         .map_err(|_| "Kênh Cookbook đã đóng".into())
 }
+use harness_core::cookbook::{checked, same_model, valid_model};
 async fn get_models(client: &reqwest::Client, path: &str) -> Result<Vec<Value>, String> {
-    get_models_at(client, OLLAMA, path).await
-}
-async fn get_models_at(
-    client: &reqwest::Client,
-    base: &str,
-    path: &str,
-) -> Result<Vec<Value>, String> {
-    let response = client
-        .get(format!("{base}{path}"))
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|_| "Không kết nối được Ollama tại 127.0.0.1:11434".to_string())?;
-    let response = checked(response).await?;
-    let value: Value = response
-        .json()
-        .await
-        .map_err(|_| "Ollama trả dữ liệu JSON không hợp lệ")?;
-    value["models"]
-        .as_array()
-        .cloned()
-        .ok_or_else(|| "Ollama không trả danh sách models".into())
-}
-async fn checked(response: reqwest::Response) -> Result<reqwest::Response, String> {
-    if response.status().is_success() {
-        return Ok(response);
-    }
-    Err(format!(
-        "Ollama trả HTTP {}. Kiểm tra dịch vụ, model và dung lượng trống.",
-        response.status()
-    ))
+    harness_core::cookbook::models(client, OLLAMA, path).await
 }
 async fn get_version(client: &reqwest::Client) -> Result<String, String> {
-    let response = client
-        .get(format!("{OLLAMA}/api/version"))
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|_| "Không đọc được phiên bản Ollama".to_string())?;
-    let data: Value = checked(response)
-        .await?
-        .json()
-        .await
-        .map_err(|_| "Phản hồi phiên bản Ollama không hợp lệ")?;
-    data["version"]
-        .as_str()
-        .filter(|value| !value.is_empty() && value.len() <= 100)
-        .map(str::to_string)
-        .ok_or_else(|| "Ollama không trả phiên bản hợp lệ".into())
+    harness_core::cookbook::version(client, OLLAMA).await
 }
 
 #[tauri::command]
@@ -361,79 +282,7 @@ async fn pull(
     channel: &Channel<Value>,
     sequence: &mut u64,
 ) -> Result<(), String> {
-    let response = client
-        .post(format!("{OLLAMA}/api/pull"))
-        .json(&json!({"model":model,"stream":true}))
-        .send()
-        .await
-        .map_err(|_| "Không bắt đầu tải được model từ Ollama")?;
-    let mut stream = checked(response).await?.bytes_stream();
-    let mut pending = Vec::new();
-    loop {
-        let next = tokio::time::timeout(Duration::from_secs(120), stream.next())
-            .await
-            .map_err(|_| {
-                "Ollama không gửi tiến độ trong 2 phút; đã ngắt chờ tại Lim. Làm mới để kiểm tra."
-                    .to_string()
-            })?;
-        match next {
-            Some(Ok(bytes)) => {
-                pending.extend_from_slice(&bytes);
-                if pending.len() > 1_000_000 {
-                    return Err("Khung tiến độ Ollama quá lớn".into());
-                }
-                while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                    let line: Vec<u8> = pending.drain(..=end).collect();
-                    if pull_frame(&line, id, model, channel, sequence)? {
-                        return Ok(());
-                    }
-                }
-            }
-            Some(Err(_)) => {
-                return Err(
-                    "Kết nối tải model bị gián đoạn. Có thể thử lại để tiếp tục phần đã tải."
-                        .into(),
-                )
-            }
-            None => {
-                if !pending.is_empty() && pull_frame(&pending, id, model, channel, sequence)? {
-                    return Ok(());
-                }
-                return Err("Stream tải kết thúc trước trạng thái success".into());
-            }
-        }
-    }
-}
-fn pull_frame(
-    line: &[u8],
-    id: &str,
-    model: &str,
-    channel: &Channel<Value>,
-    sequence: &mut u64,
-) -> Result<bool, String> {
-    if line.iter().all(u8::is_ascii_whitespace) {
-        return Ok(false);
-    }
-    let frame: Value =
-        serde_json::from_slice(line).map_err(|_| "Tiến độ Ollama không phải JSON hợp lệ")?;
-    if let Some(error) = frame.get("error").and_then(Value::as_str) {
-        return Err(format!(
-            "Ollama: {}",
-            error.chars().take(300).collect::<String>()
-        ));
-    }
-    let status = frame
-        .get("status")
-        .and_then(Value::as_str)
-        .ok_or("Tiến độ Ollama thiếu status")?;
-    let mut event = json!({"type":"progress","status":status});
-    for key in ["digest", "completed", "total"] {
-        if let Some(value) = frame.get(key) {
-            event[key] = value.clone();
-        }
-    }
-    send(channel, id, model, sequence, event)?;
-    Ok(status == "success")
+    harness_core::cookbook::pull(client, OLLAMA, model, |event| send(channel, id, model, sequence, event)).await
 }
 
 #[tauri::command]
@@ -503,175 +352,14 @@ pub async fn delete_model(runtime: State<'_, Arc<Runtime>>, model: String) -> Re
 }
 
 async fn delete_model_at(client: &reqwest::Client, base: &str, model: &str) -> Result<(), String> {
-    let installed = get_models_at(client, base, "/api/tags").await?;
-    if !installed
-        .iter()
-        .any(|entry| entry["name"].as_str() == Some(model))
-    {
-        return Err("Model không còn trong danh sách đã tải. Hãy Scan lại.".into());
-    }
-    if get_models_at(client, base, "/api/ps")
-        .await?
-        .iter()
-        .any(|entry| same_model(entry, model))
-    {
-        return Err("Model đang được nạp. Chọn Unload trong tab Active trước khi xoá.".into());
-    }
-    let response = client
-        .delete(format!("{base}/api/delete"))
-        .timeout(Duration::from_secs(60))
-        .json(&json!({"model": model}))
-        .send()
-        .await
-        .map_err(|_| "Không xác nhận được việc xoá model. Hãy Scan lại.")?;
-    checked(response).await?;
-    if get_models_at(client, base, "/api/tags")
-        .await?
-        .iter()
-        .any(|entry| same_model(entry, model))
-    {
-        return Err("Ollama vẫn liệt kê model sau yêu cầu xoá. Hãy Scan lại.".into());
-    }
-    Ok(())
+    harness_core::cookbook::delete(client, base, model).await
 }
 
 fn unknown_hardware(note: &str) -> Value {
-    json!({"cpu":null,"ramTotalBytes":null,"ramAvailableBytes":null,"gpuName":null,"gpuTotalBytes":null,"gpuFreeBytes":null,"diskAvailableBytes":null,"modelDirectory":null,"modelDirectorySource":null,"notes":[note]})
-}
-fn command_output(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|_| format!("Không chạy được {program}"))?;
-    let started = Instant::now();
-    loop {
-        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            let output = child.wait_with_output().map_err(|e| e.to_string())?;
-            if !output.status.success() {
-                return Err(format!("{program} không trả dữ liệu phần cứng"));
-            }
-            if output.stdout.len() > 64_000 {
-                return Err("Phản hồi phần cứng quá lớn".into());
-            }
-            return Ok(output.stdout);
-        }
-        if started.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("{program} vượt thời gian đọc phần cứng"));
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+    harness_core::cookbook::unknown_hardware(note)
 }
 fn hardware_snapshot() -> Value {
-    #[cfg(not(windows))]
-    {
-        return unknown_hardware(
-            "Tự đọc phần cứng hiện hỗ trợ Windows; các giá trị khác chưa xác định",
-        );
-    }
-    #[cfg(windows)]
-    {
-        // Fixed read-only script. No user input or model names are inserted into shell code.
-        let script = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $os=Get-CimInstance Win32_OperatingSystem; $cpu=(Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name) -join ', '; $modelDir=$env:OLLAMA_MODELS; $source='configured'; if([string]::IsNullOrWhiteSpace($modelDir)){$modelDir=Join-Path $env:USERPROFILE '.ollama\models';$source='default-estimate'}; $disk=$null; try{$full=[System.IO.Path]::GetFullPath($modelDir);$drive=[System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($full));$disk=$drive.AvailableFreeSpace}catch{}; $gpu=$null;try{$gpu=(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ', '}catch{}; [ordered]@{cpu=$cpu;ramTotalBytes=[uint64]$os.TotalVisibleMemorySize*1024;ramAvailableBytes=[uint64]$os.FreePhysicalMemory*1024;gpuName=$gpu;diskAvailableBytes=$disk;modelDirectory=$modelDir;modelDirectorySource=$source}|ConvertTo-Json -Compress"#;
-        let output = command_output(
-            "powershell.exe",
-            &[
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                script,
-            ],
-            Duration::from_secs(10),
-        );
-        let mut hardware = match output {
-            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-                Ok(value) if value.is_object() => value,
-                _ => unknown_hardware("Windows không trả JSON phần cứng hợp lệ"),
-            },
-            Err(error) => unknown_hardware(&error),
-        };
-        hardware["gpuTotalBytes"] = Value::Null;
-        hardware["gpuFreeBytes"] = Value::Null;
-        let mut notes: Vec<String> = hardware["notes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().map(str::to_string))
-            .collect();
-        if hardware["modelDirectorySource"] == "default-estimate" {
-            notes.push("Đường dẫn model và dung lượng đĩa theo mặc định của người dùng hiện tại; Ollama chạy bằng tài khoản/cấu hình khác có thể dùng thư mục khác.".into());
-        }
-        let gpu = command_output(
-            "nvidia-smi",
-            &[
-                "--query-gpu=name,memory.total,memory.free",
-                "--format=csv,noheader,nounits",
-            ],
-            Duration::from_secs(5),
-        );
-        if let Ok(bytes) = gpu {
-            if let Some(line) = String::from_utf8_lossy(&bytes).lines().next() {
-                let parts: Vec<&str> = line.split(',').map(str::trim).collect();
-                if parts.len() == 3 {
-                    hardware["gpuName"] = json!(parts[0]);
-                    hardware["gpuTotalBytes"] = parts[1]
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|n| n.checked_mul(1024 * 1024))
-                        .map_or(Value::Null, |n| json!(n));
-                    hardware["gpuFreeBytes"] = parts[2]
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|n| n.checked_mul(1024 * 1024))
-                        .map_or(Value::Null, |n| json!(n));
-                }
-            }
-        }
-        if hardware["gpuTotalBytes"].is_null() || hardware["gpuFreeBytes"].is_null() {
-            notes.push("Chưa đọc được tổng VRAM/VRAM trống từ NVIDIA; không dùng AdapterRAM của Windows để suy đoán VRAM.".into());
-        }
-        hardware["notes"] = json!(notes);
-        hardware
-    }
-}
-
-#[cfg(test)]
-mod model_name_tests {
-    use super::valid_model;
-    #[test]
-    fn accepts_ollama_and_hugging_face_names() {
-        for ok in [
-            "qwen3:4b",
-            "library/qwen3",
-            "user/model:tag",
-            "hf.co/unsloth/Qwen3-4B-GGUF:Q4_K_M",
-            "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF",
-        ] {
-            assert!(valid_model(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "hf.co/onlyrepo",
-            "hf.co/a/b/c",
-            "example.com/user/model",
-            "https://huggingface.co/a/b",
-            "a:b:c",
-            "../x",
-        ] {
-            assert!(valid_model(bad).is_err(), "{bad}");
-        }
-    }
+    harness_core::cookbook::hardware_snapshot()
 }
 
 #[cfg(test)]
@@ -679,6 +367,7 @@ mod deletion_tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::{thread, time::Instant};
 
     async fn scenario(replies: Vec<(&str, &str, &str)>) -> Result<(), String> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
