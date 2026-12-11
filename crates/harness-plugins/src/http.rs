@@ -35,8 +35,13 @@ pub struct Request {
     pub write: bool,
 }
 
+/// Sent with every plugin request unless the plugin sets its own: some APIs (GitHub) refuse
+/// requests without one.
+pub const USER_AGENT: &str = concat!("OpenHarness-Plugin/", env!("CARGO_PKG_VERSION"));
+
 pub fn client() -> Result<Client, String> {
     Client::builder()
+        .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(25))
@@ -166,6 +171,23 @@ mod tests {
         assert!(allowed_url("http://discord.com/x", &allowed, &none).is_err());
         assert!(allowed_url("https://user:pw@discord.com/x", &allowed, &none).is_err());
         assert!(allowed_url("https://slack.com/api", &allowed, &none).is_err());
+    }
+
+    #[test]
+    fn requests_carry_a_user_agent() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").unwrap();
+            String::from_utf8_lossy(&request[..read]).to_ascii_lowercase()
+        });
+        client().unwrap().get(format!("http://{address}/")).send().unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains(&format!("user-agent: {}", USER_AGENT.to_ascii_lowercase())), "{request}");
     }
 
     #[test]

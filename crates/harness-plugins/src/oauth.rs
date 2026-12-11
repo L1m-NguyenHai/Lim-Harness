@@ -27,6 +27,7 @@ pub fn random() -> Result<String, String> {
 
 fn client() -> Result<Client, String> {
     Client::builder()
+        .user_agent(crate::http::USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
