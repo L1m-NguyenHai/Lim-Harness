@@ -55,6 +55,9 @@ pub async fn start_turn(
         if cloud.is_some() {
             return Err("ChatGPT chưa nhận ảnh trong Lim. Gỡ ảnh, hoặc chọn một model Ollama đọc được ảnh.".into());
         }
+        if crate::privacy::online(&model) {
+            return Err(online_images_refused(&model, &models_with(&state, "vision").await));
+        }
         if !crate::images::reads_images(model_show(&state, &model).await.as_ref()) {
             let models = models_with(&state, "vision").await;
             return Err(if models.is_empty() {
@@ -384,19 +387,31 @@ pub(crate) fn conversation(messages: Vec<Message>) -> Vec<Message> {
 pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
     let mut selected = Vec::new();
     let mut remaining = budget;
-    // Only the newest message with images sends them again (attach_images), so only it pays for them.
+    // Only the newest message with images sends them again (attach_images), so only it pays for
+    // them; older ones keep their words and a note.
     let mut images_counted = false;
     for message in conversation(messages).into_iter().rev() {
         let has_images = message.images.unwrap_or(0) > 0;
-        let cost = if has_images && images_counted { estimate_tokens(&message.text) + 32 } else { message_tokens(&message) };
+        let text_only = estimate_tokens(&message.text) + 32;
+        let mut send_images = has_images && !images_counted;
+        let mut cost = if has_images && !send_images { text_only } else { message_tokens(&message) };
+        // An earlier image that no longer fits: its words stay, so the answer about it is kept too
+        // (a 4K Code turn has ~940 tokens of history, less than one image). The new message keeps
+        // its images or the turn is refused.
+        if send_images && cost > remaining && !selected.is_empty() {
+            send_images = false;
+            cost = text_only;
+        }
         images_counted |= has_images;
         if cost > remaining {
             break;
         }
         remaining -= cost;
         let mut value = json!({"role":message.role,"content":message.text});
-        if message.images.unwrap_or(0) > 0 {
+        if send_images {
             value["image_message"] = json!(message.id);
+        } else if has_images {
+            value["content"] = json!(format!("{}\n\n[Tin này có kèm ảnh; ảnh không được gửi lại ở lượt này.]", message.text));
         }
         selected.push(value);
     }
@@ -599,7 +614,7 @@ async fn generate_with(
     {
         return Err(format!("Tin nhắn mới không vừa context {context_size} token sau system prompt, phần dành cho câu trả lời và hướng dẫn công cụ; lượt đã dừng. Tăng context trong Cài đặt hoặc rút ngắn tin nhắn/tệp đính kèm."));
     }
-    attach_images(&mut transcript, crate::images::reads_images(info.as_ref()), |id| runtime.store.message_images(id))?;
+    attach_images(&mut transcript, sight(model, info.as_ref()), |id| runtime.store.message_images(id))?;
     history.extend(transcript);
     if let Some(context) = retrieved_context {
         if let Some(last) = history.last_mut() {
@@ -674,17 +689,47 @@ async fn generate_with(
     crate::agent::session::outcome(step, content)
 }
 
-/// Fills in the images of the newest user message that has some (picked by `bounded_history`,
-/// marked `image_message`). Older images are not sent again: each agent round would re-read them.
-/// Those messages, and every image for a model without vision, get a note in the text instead.
-pub(crate) fn attach_images(history: &mut [Value], vision: bool, load: impl Fn(&str) -> Result<Vec<crate::images::Image>, String>) -> Result<(), String> {
-    let newest = history.iter().rposition(|m| m.get("image_message").is_some());
-    for (index, message) in history.iter_mut().enumerate() {
+/// Whether the turn's model gets the images of earlier messages.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Sight {
+    Sees,
+    /// The model has no vision.
+    Blind,
+    /// An online model: the privacy shield cannot check an image, so none leaves the machine.
+    Online,
+}
+
+pub(crate) fn sight(model: &str, info: Option<&Value>) -> Sight {
+    if crate::privacy::online(model) {
+        Sight::Online
+    } else if crate::images::reads_images(info) {
+        Sight::Sees
+    } else {
+        Sight::Blind
+    }
+}
+
+/// Images sent to an online model: refused before the message is saved, so the session is not
+/// left with an image that every later turn would carry.
+pub(crate) fn online_images_refused(model: &str, vision_models: &[String]) -> String {
+    let local: Vec<&str> = vision_models.iter().map(String::as_str).filter(|m| !crate::privacy::online(m)).collect();
+    let choice = if local.is_empty() {
+        "Hãy cài một model chạy trên máy có vision, ví dụ qwen3.5:4b, rồi chọn model đó.".to_string()
+    } else {
+        format!("Hãy chọn model chạy trên máy có vision: {}.", local.join(", "))
+    };
+    format!("Model online {model} không nhận ảnh: bộ lọc riêng tư không kiểm tra được nội dung ảnh nên ảnh không được gửi ra ngoài máy. {choice}")
+}
+
+/// Fills in the images of the message `bounded_history` marked `image_message`: the newest one
+/// with images, when they fit. A model that does not get images has a note in the text instead.
+pub(crate) fn attach_images(history: &mut [Value], reader: Sight, load: impl Fn(&str) -> Result<Vec<crate::images::Image>, String>) -> Result<(), String> {
+    for message in history.iter_mut() {
         let Some(id) = message.as_object_mut().and_then(|m| m.remove("image_message")) else { continue };
-        let note = if !vision {
+        let note = if reader == Sight::Blind {
             "[Tin này có kèm ảnh, nhưng model hiện tại không đọc được ảnh nên ảnh không được gửi.]"
-        } else if Some(index) != newest {
-            "[Tin này có kèm ảnh, ảnh đã gửi ở lượt trước nên không gửi lại.]"
+        } else if reader == Sight::Online {
+            "[Tin này có kèm ảnh, nhưng ảnh không được gửi tới model online.]"
         } else {
             message["images"] = json!(load(id.as_str().unwrap_or_default())?.iter().map(|image| image.base64()).collect::<Vec<_>>());
             continue;
@@ -808,7 +853,8 @@ pub(crate) async fn continue_generate(
         return Err("Không đủ context để tiếp tục câu trả lời này. Tăng Context window (ví dụ 8K) rồi bấm Tiếp tục.".into());
     }
     // The raw prompt used to resume thinking has no place for images.
-    attach_images(&mut transcript, crate::images::reads_images(info.as_ref()) && !resume_thinking, |id| runtime.store.message_images(id))?;
+    let reader = if resume_thinking { Sight::Blind } else { sight(model, info.as_ref()) };
+    attach_images(&mut transcript, reader, |id| runtime.store.message_images(id))?;
     let transcript_tokens: usize = transcript.iter()
         .map(|m| estimate_tokens(m["content"].as_str().unwrap_or_default()) + m["images"].as_array().map_or(0, Vec::len) * crate::images::IMAGE_TOKENS)
         .sum();
@@ -939,8 +985,11 @@ mod image_tests {
         let full = bounded_history(messages.clone(), 2000);
         assert_eq!(full[0], json!({"role":"user","content":"Ảnh này là gì?","image_message":"u-Ảnh này là gì?"}));
         assert_eq!(full[2], json!({"role":"user","content":"Màu gì?"}));
-        // Not enough room for the image: the turn that carried it is left out.
-        assert_eq!(bounded_history(messages, IMAGE_TOKENS / 2).len(), 1);
+        // Not enough room for the image: its words stay, with a note, and so does the answer.
+        let short = bounded_history(messages, IMAGE_TOKENS / 2);
+        assert_eq!(short.len(), 3);
+        assert!(short[0].get("image_message").is_none());
+        assert!(short[0]["content"].as_str().unwrap().starts_with("Ảnh này là gì?\n\n[Tin này có kèm ảnh"), "{}", short[0]);
     }
 
     #[test]
@@ -950,24 +999,71 @@ mod image_tests {
         // The older image takes no room: one image plus the text fits the whole conversation.
         let mut history = bounded_history(messages, IMAGE_TOKENS + 100);
         assert_eq!(history.len(), 5);
-        attach_images(&mut history, true, |id| { assert_eq!(id, "u-Ảnh 2?"); Ok(vec![photo.clone()]) }).unwrap();
+        attach_images(&mut history, Sight::Sees, |id| { assert_eq!(id, "u-Ảnh 2?"); Ok(vec![photo.clone()]) }).unwrap();
         assert!(history[0].get("images").is_none() && history[0].get("image_message").is_none());
-        assert!(history[0]["content"].as_str().unwrap().contains("đã gửi ở lượt trước"), "{}", history[0]);
+        assert!(history[0]["content"].as_str().unwrap().contains("không được gửi lại"), "{}", history[0]);
         assert_eq!(history[2]["images"], json!([photo.base64()]));
+    }
+
+    /// What generate_with sends to an online vision model, run through the privacy shield.
+    fn online_request(history: Vec<Value>) -> Result<harness_privacy::shield::Report, String> {
+        let mut request = json!({"model": "qwen3-vl:235b-cloud", "messages": history});
+        tauri::async_runtime::block_on(harness_privacy::shield::Shield::new(None).protect_request("s", &mut request))
+    }
+
+    #[test]
+    fn an_old_image_does_not_block_text_turns_with_an_online_model() {
+        let vision = json!({"capabilities":["completion","vision"]});
+        let messages = vec![user("Ảnh này là gì?", Some(1)), answer("Mèo."), user("Chào bạn", None)];
+        let mut history = bounded_history(messages, 4000);
+        attach_images(&mut history, sight("qwen3-vl:235b-cloud", Some(&vision)), |_| panic!("not loaded")).unwrap();
+        assert!(history[0]["content"].as_str().unwrap().contains("không được gửi tới model online"), "{}", history[0]);
+        let sent = online_request(history);
+        assert!(sent.is_ok(), "tin chỉ có chữ bị chặn: {sent:?}");
+    }
+
+    #[test]
+    fn sight_follows_where_the_model_runs_and_its_vision() {
+        let vision = json!({"capabilities":["completion","vision"]});
+        assert_eq!(sight("qwen3.5:4b", Some(&vision)), Sight::Sees);
+        assert_eq!(sight("qwen3.5:4b", Some(&json!({"capabilities":["completion"]}))), Sight::Blind);
+        assert_eq!(sight("qwen3-vl:235b-cloud", Some(&vision)), Sight::Online);
+        assert_eq!(sight("gpt-oss:120b-cloud", None), Sight::Online);
+    }
+
+    #[test]
+    fn images_for_an_online_model_name_the_local_vision_models() {
+        let said = online_images_refused("qwen3-vl:235b-cloud", &["qwen3.5:4b".into(), "qwen3-vl:235b-cloud".into()]);
+        assert!(said.contains("không nhận ảnh") && said.ends_with("vision: qwen3.5:4b."), "{said}");
+        assert!(online_images_refused("x:cloud", &[]).contains("Hãy cài một model"));
+    }
+
+    #[test]
+    fn a_follow_up_keeps_the_answer_about_an_image_that_no_longer_fits() {
+        // The session of 11/12: Code mode, 4K, "ảnh này có gì ?" then "mở web liên quan tới nội dung trên".
+        let settings = InferenceSettings { code_mode: true, web_search: true, agent_workspace: "D:\\coding test".into(), num_predict: 2048, ..InferenceSettings::default() };
+        let room = message_room(4096, &settings);
+        let messages = vec![user("ảnh này có gì ?", Some(1)), answer("Ảnh này chụp một chú mèo đốm (Tabby cat)."), user("mở web liên quan tới nội dung trên", None)];
+        // Memory notes took part of the room in that turn.
+        let history = bounded_history(messages, room.saturating_sub(150));
+        assert_eq!(history.len(), 3, "room {room}: {history:?}");
+        assert!(history[1]["content"].as_str().unwrap().contains("mèo đốm"));
+        assert!(history[0].get("image_message").is_none(), "{}", history[0]);
+        assert!(history[0]["content"].as_str().unwrap().contains("ảnh"), "{}", history[0]);
     }
 
     #[test]
     fn vision_models_get_the_images() {
         let photo = Image { mime: "image/jpeg".into(), data: crate::images::tests::jpeg() };
         let mut history = vec![json!({"role":"user","content":"Ảnh có gì?","image_message":"u1"})];
-        attach_images(&mut history, true, |id| { assert_eq!(id, "u1"); Ok(vec![photo.clone()]) }).unwrap();
+        attach_images(&mut history, Sight::Sees, |id| { assert_eq!(id, "u1"); Ok(vec![photo.clone()]) }).unwrap();
         assert_eq!(history[0], json!({"role":"user","content":"Ảnh có gì?","images":[photo.base64()]}));
     }
 
     #[test]
     fn other_models_are_told_an_image_was_left_out() {
         let mut history = vec![json!({"role":"user","content":"Ảnh có gì?","image_message":"u1"})];
-        attach_images(&mut history, false, |_| panic!("not loaded")).unwrap();
+        attach_images(&mut history, Sight::Blind, |_| panic!("not loaded")).unwrap();
         assert!(history[0].get("images").is_none() && history[0].get("image_message").is_none());
         assert!(history[0]["content"].as_str().unwrap().contains("không đọc được ảnh"));
     }

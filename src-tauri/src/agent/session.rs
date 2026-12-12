@@ -247,7 +247,13 @@ pub(crate) async fn run_turn(
     } else if agent.guards {
         intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
     } else {
-        Some(chat_lookup(&question))
+        match chat_lookup(&question) {
+            // A follow-up: the model decides whether the search needs the earlier turns' subject.
+            ("web_search", _) if !history.is_empty() => {
+                Some(("web_search", json!({"query": crate::agent::search_query(runtime, model, thinks, context_size, &question, &history).await})))
+            }
+            lookup => Some(lookup),
+        }
     };
     if let Some((tool, args)) = lookup {
         let step = app_runs(&client, cap.min(2_000), tool, args.clone(), channel, run, session, sequence).await;
