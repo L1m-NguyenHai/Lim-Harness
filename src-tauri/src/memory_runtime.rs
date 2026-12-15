@@ -585,49 +585,6 @@ fn forget_request(text: &str) -> bool {
     .iter()
     .any(|v| t.starts_with(v) || t.contains(&format!(". {v}")))
 }
-/// Whether a user quote is worth keeping across conversations. Small models save greetings
-/// ("hi") as personal facts and one-off task requests ("Dùng discord_send gửi tin ...") as
-/// decisions; recalled later, such notes only add noise or nudge the model to repeat the task.
-fn worth_remembering(quote: &str) -> bool {
-    let t = memory::normalize(quote);
-    let words = t.split_whitespace().count();
-    if words < 3 || t.trim_end().ends_with('?') || question(quote) {
-        return false;
-    }
-    let starts = |list: &[&str]| list.iter().any(|p| t == *p || t.starts_with(&format!("{p} ")));
-    let has = |list: &[&str]| list.iter().any(|p| t.contains(p));
-    const SMALL_TALK: &[&str] = &["hi", "hello", "hey", "chao", "xin chao", "cam on", "thanks", "thank you", "ok", "oke", "okay"];
-    if words <= 6 && starts(SMALL_TALK) {
-        return false;
-    }
-    // Lasting wording: a habit, a rule for later, or something about the person.
-    const LASTING: &[&str] = &[
-        "luon", "moi khi", "moi lan", "tu gio", "tu nay", "sau nay", "lan sau", "mac dinh", "khong bao gio",
-        "toi thich", "toi muon", "toi la ", "toi dang", "toi lam", "minh thich", "minh muon", "minh la ", "goi toi", "xung ho",
-        "always", "never", "from now on", "by default", "whenever", "i prefer", "i like", "i am ", "i'm ", "my ",
-    ];
-    // A request to do something now is a task, not a memory.
-    const TASK: &[&str] = &[
-        // Without diacritics "tai", "cai", "lam" and "tao" also start ordinary statements; left out.
-        "dung", "gui", "mo", "tim", "doc", "viet", "hay", "xoa", "chay", "kiem tra", "giup", "tra cuu",
-        "dich", "tom tat", "soan", "sua", "search", "open", "send", "use", "write", "read", "find",
-        "create", "delete", "run", "please", "can you", "could you", "ban co the", "cau co the", "help",
-    ];
-    !(starts(TASK) && !has(LASTING))
-}
-/// A Vietnamese question typed without "?" ("bức ảnh này chứa gì", "mai có mưa không"): it ends
-/// with a question word or holds one that only questions use. Read with diacritics: without them
-/// "đầu", "chua" and "Nhi" ("tôi hay bị đau đầu", "tôi thích ăn chua") look like "đâu", "chưa", "nhỉ".
-fn question(quote: &str) -> bool {
-    use unicode_normalization::UnicodeNormalization;
-    let text: String = quote.nfc().flat_map(char::to_lowercase).collect();
-    let tokens: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    const LAST: &[&str] = &["gì", "nào", "sao", "đâu", "ai", "không", "chưa", "nhỉ", "hả", "à"];
-    let ends = tokens.last().is_some_and(|w| LAST.contains(w));
-    let joined = format!(" {} ", tokens.join(" "));
-    const ANYWHERE: &[&str] = &[" bao nhiêu ", " tại sao ", " vì sao ", " thế nào ", " có phải "];
-    ends || ANYWHERE.iter().any(|p| joined.contains(p))
-}
 /// Whether an update's evidence is about the memory it would replace: they share a word that is
 /// not a function word. qwen3.5:4b wrote "bức ảnh này chứa gì" over a note titled "Trước Trump là
 /// ai", which had already taken in "bài này có nội dùng gì" the same way.
@@ -656,8 +613,6 @@ fn validate_extraction(
     if extraction.operations.len() > 3 {
         return Err("Extractor trả quá 3 thao tác".into());
     }
-    // Noise is dropped, not an error: the rest of the extraction can still be valid.
-    extraction.operations.retain(|op| op.op == "retract" || worth_remembering(&op.quote));
     // An update over a note about something else is dropped too; an unknown ID still fails below.
     extraction.operations.retain(|op| {
         op.op != "update"
@@ -752,6 +707,17 @@ fn validate_extraction(
     Ok(extraction)
 }
 
+/// What a job changes: nothing when the gate (memory_gate) finds the latest user message not
+/// worth remembering, else the extraction. A request to forget skips the gate: it is not a fact
+/// to keep, and the extraction checks it on its own (forget_request, validate_extraction).
+async fn plan(runtime: &Runtime, job: &MemoryJob, url: &str) -> Result<Extraction, String> {
+    let latest = job.messages.iter().rev().find(|m| m.role == "user").map_or("", |m| m.text.as_str());
+    if !forget_request(latest) && !crate::memory_gate::keep(runtime, job, url).await? {
+        return Ok(Extraction { operations: Vec::new() });
+    }
+    extract_from_url(runtime, job, url).await
+}
+#[cfg(test)]
 async fn extract(runtime: &Runtime, job: &MemoryJob) -> Result<Extraction, String> {
     extract_from_url(runtime, job, "http://127.0.0.1:11434/api/chat").await
 }
@@ -1105,7 +1071,7 @@ pub fn start_worker(runtime: Arc<Runtime>) -> tauri::async_runtime::JoinHandle<(
             let _ = runtime.store.memory_job_status(&job.id, "running", None, 0);
             let result:Result<usize,String>=async {
                 let extraction=if let Some(plan)=&job.plan {serde_json::from_value(plan.clone()).map_err(|_|"Job plan không hợp lệ".to_string())?} else {
-                    let extraction=tokio::select!{_=cancel.changed()=>return Err("__cancelled__".into()),result=extract(&runtime,&job)=>result?};
+                    let extraction=tokio::select!{_=cancel.changed()=>return Err("__cancelled__".into()),result=plan(&runtime,&job,"http://127.0.0.1:11434/api/chat")=>result?};
                     job.plan=Some(serde_json::to_value(&extraction).map_err(|e|e.to_string())?);
                     runtime.store.save_memory_plan(&job)?;
                     extraction
@@ -1454,9 +1420,15 @@ mod tests {
         }
     }
     fn mock(frame: Value) -> (String, std::thread::JoinHandle<Value>) {
+        let (url, many) = mock_many(vec![frame]);
+        (url, std::thread::spawn(move || many.join().unwrap().remove(0)))
+    }
+    fn mock_many(frames: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/api/chat", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for frame in frames {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1486,10 +1458,12 @@ mod tests {
                 assert!(n > 0);
                 data.extend_from_slice(&chunk[..n]);
             }
-            let request = serde_json::from_slice(&data[header_end..header_end + len]).unwrap();
+            let request: Value = serde_json::from_slice(&data[header_end..header_end + len]).unwrap();
             let response = frame.to_string();
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
-            request
+            requests.push(request);
+            }
+            requests
         });
         (url, handle)
     }
@@ -1548,54 +1522,49 @@ mod tests {
         assert_eq!(reopened.store.memory_jobs().unwrap().len(), 1);
         assert_eq!(memory::recall(&path, "tra xanh").unwrap().records.len(), 1);
     }
-    #[test]
-    fn greetings_questions_and_one_off_tasks_are_not_remembered() {
-        for noise in [
-            "hi",
-            "Xin chào cậu",
-            "Cảm ơn nhé",
-            "Thời tiết Hà Nội hôm nay thế nào?",
-            "Dùng discord_send gửi tin \"xin chào từ Open Harness\" tới kênh Discord 123456789012345678.",
-            "Mở trang fcbayern.com giúp mình",
-            "Please send this file to Jira",
-            // Questions typed without "?" (saved as "personal" facts on 9–11/12).
-            "bức ảnh này chứa gì",
-            "đây là ảnh gì",
-            "bài này có nội dùng gì",
-            "trước ông donald trump thì là ai",
-            "Giá vàng SJC hôm nay bao nhiêu",
-            "Vì sao trời mưa",
-            "Mai Hà Nội có mưa không",
-            "Sửa xong chưa",
-        ] {
-            assert!(!worth_remembering(noise), "{noise}");
-        }
-        for lasting in [
-            "Tôi thích trả lời ngắn",
-            "Tôi là sinh viên năm cuối ngành CNTT",
-            "Từ giờ luôn trả lời bằng tiếng Việt",
-            "Đừng gọi tôi là anh, gọi tôi là Hải",
-            "Dự án dùng Tauri cho bản desktop",
-            "I prefer short answers",
-            "Tại công ty tôi viết Rust",
-            "Làm việc ở nhóm hạ tầng",
-            "Tôi không ăn cay",
-            "Tôi không biết gì về Rust",
-            "Tôi tên là Huy",
-            "Tôi tên là Nhi",
-            "Tôi hay bị đau đầu",
-            "Tôi thích ăn chua",
-        ] {
-            assert!(worth_remembering(lasting), "{lasting}");
-        }
+    fn gate_frame(content: &str) -> Value {
+        json!({"done":true,"message":{"content":content}})
+    }
+    #[tokio::test]
+    async fn a_dropped_message_is_not_extracted() {
         let f = Fixture::new();
         let runtime = f.runtime();
-        let job = enqueue(&runtime, "Dùng discord_send gửi tin tới kênh Discord 123456789012345678", "Đã gửi");
-        let mut op = operation(&job);
-        op.title = "Gửi tin qua Discord".into();
-        op.category = "work".into();
-        let kept = validate_extraction(&job, Extraction { operations: vec![op] }, &[], &[]).unwrap();
-        assert!(kept.operations.is_empty(), "A one-off request is dropped without failing the job");
+        let job = enqueue(&runtime, "đổi qua perfect đi", "Đã mở Perfect.");
+        let (url, server) = mock_many(vec![gate_frame(r#"{"kind":"task_now","keep":false}"#)]);
+        let extraction = plan(&runtime, &job, &url).await.unwrap();
+        assert!(extraction.operations.is_empty());
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0]["format"]["properties"]["kind"].is_object(), "the only request is the gate");
+    }
+    #[tokio::test]
+    async fn a_kept_message_is_extracted() {
+        let f = Fixture::new();
+        let runtime = f.runtime();
+        let job = enqueue(&runtime, "Tôi thích trà xanh", "Đã hiểu sở thích của bạn.");
+        let (url, server) = mock_many(vec![
+            gate_frame(r#"{"kind":"preference","keep":true}"#),
+            json!({"done":true,"message":{"content":wire(&operation(&job)).to_string()}}),
+        ]);
+        let extraction = plan(&runtime, &job, &url).await.unwrap();
+        assert_eq!(extraction.operations.len(), 1);
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1]["options"]["num_predict"], 1024);
+    }
+    #[tokio::test]
+    async fn forget_requests_skip_the_gate() {
+        let f = Fixture::new();
+        let runtime = f.runtime();
+        let path = runtime.store.setting("vault").unwrap();
+        memory::create(&path, "Đồ uống yêu thích", "preference", "Tôi thích trà xanh", &[], "initial").unwrap();
+        let job = enqueue(&runtime, "Hãy quên ghi chú về trà xanh", "Được.");
+        let (url, server) = mock_many(vec![gate_frame(r#"{"operations":[]}"#)]);
+        let extraction = plan(&runtime, &job, &url).await.unwrap();
+        assert!(extraction.operations.is_empty());
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0]["format"]["properties"]["operations"].is_object(), "the only request is the extraction");
     }
     #[test]
     fn an_update_must_be_about_the_memory_it_changes() {
