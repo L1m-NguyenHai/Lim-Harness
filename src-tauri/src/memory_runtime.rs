@@ -1530,7 +1530,7 @@ mod tests {
         let f = Fixture::new();
         let runtime = f.runtime();
         let job = enqueue(&runtime, "đổi qua perfect đi", "Đã mở Perfect.");
-        let (url, server) = mock_many(vec![gate_frame(r#"{"kind":"task_now","keep":false}"#)]);
+        let (url, server) = mock_many(vec![gate_frame(r#"{"kind":"task_now","save":false}"#)]);
         let extraction = plan(&runtime, &job, &url).await.unwrap();
         assert!(extraction.operations.is_empty());
         let requests = server.join().unwrap();
@@ -1543,7 +1543,7 @@ mod tests {
         let runtime = f.runtime();
         let job = enqueue(&runtime, "Tôi thích trà xanh", "Đã hiểu sở thích của bạn.");
         let (url, server) = mock_many(vec![
-            gate_frame(r#"{"kind":"preference","keep":true}"#),
+            gate_frame(r#"{"kind":"preference","save":true}"#),
             json!({"done":true,"message":{"content":wire(&operation(&job)).to_string()}}),
         ]);
         let extraction = plan(&runtime, &job, &url).await.unwrap();
