@@ -45,10 +45,10 @@ nào đáng nhớ, thay cho từ khoá.
 3. Đầu vào và đầu ra:
    - Đầu vào: lời user mới nhất, kèm tối đa 2 lượt trước, mỗi lượt cắt còn khoảng 300 ký tự, để
      hiểu những câu như "đúng rồi, tôi thích vậy".
-   - Đầu ra theo JSON schema: `{"kind": …, "keep": bool}`.
+   - Đầu ra theo JSON schema: `{"kind": …, "save": bool}`. Trường viết là `save` để đứng sau `kind`, vì serde_json xếp khoá theo bảng chữ cái và model viết theo thứ tự đó.
    - `kind` gồm `preference`, `personal_fact`, `work_decision`, `task_now`, `question`,
      `small_talk`, `feedback_on_last_turn`, `other`.
-   - Chỉ giữ khi `keep` là true **và** `kind` thuộc 3 loại đầu.
+   - Chỉ giữ khi `save` là true **và** `kind` thuộc 3 loại đầu.
    - Prompt viết tiếng Anh, kèm ví dụ tiếng Việt cho mỗi loại. Prompt có hai quy tắc riêng:
      - Dặn dò cho lần sau ("luôn…", "lần sau…", "từ giờ…", "mỗi khi…", "khi tôi … thì …",
        "đừng … khi") là `preference`, dù viết như câu ra lệnh.

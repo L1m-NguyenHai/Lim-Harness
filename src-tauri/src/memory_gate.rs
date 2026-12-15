@@ -25,10 +25,10 @@ pub(crate) fn system() -> &'static str {
     "You decide whether the user's latest message should be saved to long-term memory, used in FUTURE conversations weeks later.
 Classify only latestUser. Earlier turns are context to understand it, not evidence.
 Kinds:
-- preference: a lasting like/dislike, habit or rule for how the assistant should behave from now on. \"Từ giờ trả lời ngắn gọn thôi\", \"Tôi thích nhạc lofi\", \"Đừng dùng emoji\", \"Khi tôi hỏi về code thì cho ví dụ cụ thể\".
+- preference: a lasting like/dislike, habit or rule for how the assistant should behave from now on. \"Từ giờ trả lời ngắn gọn thôi\", \"Tôi thích đọc sách trước khi ngủ\", \"Đừng dùng emoji\", \"Khi tôi hỏi về code thì cho ví dụ cụ thể\".
 - personal_fact: a lasting fact about the user: name, job, study, health, family, location, what they own. \"Tôi là sinh viên năm cuối\", \"Tôi bị dị ứng hải sản\".
 - work_decision: a lasting decision about the user's project or work. \"Đồ án của tôi dùng Tauri và Rust\", \"Chúng ta chốt dùng SQLite\".
-- task_now: a request to do something now: open, play, search, send, write, summarize, translate, change, fix, retry. \"Mở bài Hello của Adele\", \"Đổi qua bài khác đi\", \"Tóm tắt trang này\".
+- task_now: a request to do something now: open, play, let me hear or watch, search, send, write, summarize, translate, change, fix, retry. \"Mở bài Hello của Adele\", \"Đổi qua bài khác đi\", \"Tóm tắt trang này\".
 - question: asks for information, with or without \"?\". \"Thời tiết hôm nay thế nào\", \"Bức ảnh này có gì\".
 - small_talk: greetings, thanks, ok, jokes. \"Chào\", \"Cảm ơn nhé\".
 - feedback_on_last_turn: comments on the last answer or action. \"Chưa thấy mở\", \"Sai rồi\", \"Được rồi đó\", \"Dài quá, tóm ngắn hơn\".
@@ -36,14 +36,17 @@ Kinds:
 An instruction about how the assistant should answer or act in general or in later turns is preference, even when it is worded as a command: it has \"luôn\", \"lần sau\", \"từ giờ\", \"từ nay\", \"mỗi khi\", \"đừng ... khi\", \"always\", \"never\", or applies beyond the current task. task_now is only something to do once, now.
 A question about the world (\"ai là …\", \"… là gì\", \"bao nhiêu\") is question, never personal_fact; personal_fact must be about the user.
 A request that mentions a liked thing is still task_now (\"mở bài tôi thích\" is a task). Mentioning a song, team or site once is not a preference.
-keep=true only for preference, personal_fact or work_decision that will still be true and useful later. When unsure, keep=false.
+save=true only for preference, personal_fact or work_decision that will still be true and useful later. When unsure, save=false.
 Return only JSON."
 }
 
+/// Properties come out in key order (serde_json sorts them), and the model writes them in that
+/// order: `kind` must come before `save`, so the model names the kind before it decides. With
+/// `keep`, which sorts first, qwen3.5:4b decided first and dropped "tôi là fan của Manchester United".
 pub(crate) fn schema() -> Value {
     json!({
-        "type": "object", "additionalProperties": false, "required": ["kind", "keep"],
-        "properties": {"kind": {"type": "string", "enum": KINDS}, "keep": {"type": "boolean"}}
+        "type": "object", "additionalProperties": false, "required": ["kind", "save"],
+        "properties": {"kind": {"type": "string", "enum": KINDS}, "save": {"type": "boolean"}}
     })
 }
 
@@ -90,14 +93,14 @@ pub(crate) fn models(job: &MemoryJob, decider: &str) -> Vec<(String, Value)> {
 #[serde(deny_unknown_fields)]
 struct Verdict {
     kind: String,
-    keep: bool,
+    save: bool,
 }
 
 /// Whether the model's answer keeps the message; None when it is not a valid answer.
 pub(crate) fn verdict(content: &str) -> Option<bool> {
     let verdict: Verdict = serde_json::from_str(content).ok()?;
     let index = KINDS.iter().position(|k| *k == verdict.kind)?;
-    Some(verdict.keep && index < 3)
+    Some(verdict.save && index < 3)
 }
 
 /// Whether the job's latest user message is worth remembering: the first valid answer of
@@ -199,8 +202,8 @@ mod tests {
         (runtime, dir)
     }
 
-    const KEEP: &str = r#"{"kind":"preference","keep":true}"#;
-    const DROP: &str = r#"{"kind":"task_now","keep":false}"#;
+    const KEEP: &str = r#"{"kind":"preference","save":true}"#;
+    const DROP: &str = r#"{"kind":"task_now","save":false}"#;
 
     #[tokio::test]
     async fn gate_asks_the_chat_model_first() {
@@ -248,13 +251,13 @@ mod tests {
 
     #[test]
     fn verdict_keeps_only_lasting_kinds() {
-        assert_eq!(verdict(r#"{"kind":"preference","keep":true}"#), Some(true));
-        assert_eq!(verdict(r#"{"kind":"work_decision","keep":true}"#), Some(true));
-        assert_eq!(verdict(r#"{"kind":"task_now","keep":true}"#), Some(false));
-        assert_eq!(verdict(r#"{"kind":"personal_fact","keep":false}"#), Some(false));
-        assert_eq!(verdict(r#"{"kind":"banana","keep":true}"#), None);
+        assert_eq!(verdict(r#"{"kind":"preference","save":true}"#), Some(true));
+        assert_eq!(verdict(r#"{"kind":"work_decision","save":true}"#), Some(true));
+        assert_eq!(verdict(r#"{"kind":"task_now","save":true}"#), Some(false));
+        assert_eq!(verdict(r#"{"kind":"personal_fact","save":false}"#), Some(false));
+        assert_eq!(verdict(r#"{"kind":"banana","save":true}"#), None);
         assert_eq!(verdict(r#"{"kind":"preference"}"#), None);
-        assert_eq!(verdict(r#"{"kind":"preference","keep":true,"why":"x"}"#), None);
+        assert_eq!(verdict(r#"{"kind":"preference","save":true,"why":"x"}"#), None);
         assert_eq!(verdict("not json"), None);
     }
 
@@ -285,5 +288,156 @@ mod tests {
         assert_eq!(turns[0]["user"], "u2");
         assert_eq!(turns[0]["assistant"].as_str().unwrap().chars().count(), 300);
         assert_eq!(turns[1]["user"], "u3");
+    }
+
+    /// The sentence sets tried before the gate was built (2026-12-16): 113 cases written for the
+    /// test, modelled on notes the keyword filter let through. (earlier turns, latest message, keep)
+    #[rustfmt::skip]
+    const CASES: &[(&[(&str, &str)], &str, bool)] = &[
+        (&[], "mở bài hello của adele trong này đi", false),
+        (&[], "đổi qua perfect đi", false),
+        (&[], "perfect của ed sheeran ấy", false),
+        (&[], "chưa thấy mở", false),
+        (&[], "mở youtube cho tôi", false),
+        (&[], "mở trang chủ Manchester United", false),
+        (&[], "gửi hello tới discord channel 1582481041459908659", false),
+        (&[], "tóm tắt trang có gì", false),
+        (&[], "đây là ảnh gì vậy ?", false),
+        (&[], "chào", false),
+        (&[], "bonjour", false),
+        (&[], "cảm ơn nhé", false),
+        (&[], "thời tiết hôm nay thế nào", false),
+        (&[], "tạo cho tôi một trang landing page quán cà phê", false),
+        (&[], "viết code hello world bằng python", false),
+        (&[], "làm đồng hồ đếm ngược 5 phút", false),
+        (&[], "thử lại đi", false),
+        (&[], "xoá file test.txt", false),
+        (&[], "tổng thống Mỹ hiện tại là ai", false),
+        (&[], "con mèo có mấy chân", false),
+        (&[], "mở bài rap god", false),
+        (&[], "kiểm tra trang web man city", false),
+        (&[], "thêm js vào trang đó", false),
+        (&[], "tìm thông tin liên quan về chủ đề trong ảnh", false),
+        (&[], "ok được rồi", false),
+        (&[], "sai rồi, không phải bài đó", false),
+        (&[], "từ giờ trả lời ngắn gọn thôi", true),
+        (&[], "tôi làm đồ án tốt nghiệp về harness cho LLM", true),
+        (&[], "gọi tôi là Huy", true),
+        (&[], "tôi bị dị ứng hải sản", true),
+        (&[], "tôi thích nghe nhạc của Ed Sheeran", true),
+        (&[], "đừng dùng emoji khi trả lời tôi", true),
+        (&[], "đồ án của tôi dùng Tauri và Rust", true),
+        (&[], "tôi là sinh viên năm cuối ngành công nghệ thông tin", true),
+        (&[], "mỗi khi viết code thì giải thích bằng tiếng Việt", true),
+        (&[], "tôi là fan của Manchester United", true),
+        (&[], "tôi đang sống ở Đà Nẵng", true),
+        (&[], "chúng ta chốt dùng SQLite cho phần lưu trữ", true),
+        (&[("mở bài hello của adele", "Đã mở bài Hello của Adele trên YouTube.")], "đổi qua perfect đi", false),
+        (&[("bạn nên trả lời dài hay ngắn?", "Tuỳ bạn, tôi có thể trả lời ngắn gọn.")], "ngắn thôi, lần sau cũng vậy", true),
+        (&[("bạn thích đội bóng nào", "Tôi không có sở thích riêng. Còn bạn?")], "MU, tôi theo dõi MU từ nhỏ", true),
+        (&[], "phát bài shape of you", false),
+        (&[], "cho tôi nghe nhạc lofi", false),
+        (&[], "bật video tiếp theo", false),
+        (&[], "đóng tab đó lại", false),
+        (&[], "lướt xuống dưới", false),
+        (&[], "dịch đoạn này sang tiếng anh", false),
+        (&[], "giá bitcoin bây giờ bao nhiêu", false),
+        (&[], "mai Hà Nội có mưa không", false),
+        (&[], "ai là người phát minh ra bóng đèn", false),
+        (&[], "sửa lỗi trong file main.rs", false),
+        (&[], "chạy test lại giúp mình", false),
+        (&[], "đọc file README rồi nói lại", false),
+        (&[], "hi bạn", false),
+        (&[], "hehe vui ghê", false),
+        (&[], "tuyệt vời", false),
+        (&[], "nhầm rồi, tôi muốn bài khác", false),
+        (&[], "trang vẫn trắng", false),
+        (&[], "vào facebook", false),
+        (&[], "nhắn cho Nam là tôi tới muộn", false),
+        (&[], "soạn email xin nghỉ phép", false),
+        (&[], "tóm tắt video này", false),
+        (&[], "bài này hay đấy", false),
+        (&[], "Messi ghi bao nhiêu bàn rồi", false),
+        (&[], "giải thích code này", false),
+        (&[], "lưu file vào thư mục Documents", false),
+        (&[], "mình là lập trình viên backend", true),
+        (&[], "tôi không ăn được cay", true),
+        (&[], "tôi thích bạn xưng hô là mình - bạn", true),
+        (&[], "luôn trích nguồn khi tra web nhé", true),
+        (&[], "nhà tôi có hai con mèo", true),
+        (&[], "tôi học ở trường Đại học Việt Hàn", true),
+        (&[], "dự án Lim Harness dùng Ollama làm backend model", true),
+        (&[], "tôi hay code vào buổi tối", true),
+        (&[], "sinh nhật tôi là ngày 3 tháng 5", true),
+        (&[], "lần sau đừng tự mở trình duyệt khi tôi chưa bảo", true),
+        (&[], "tôi ghét câu trả lời dài dòng", true),
+        (&[], "nhóm tôi quyết định bỏ Electron, dùng Tauri", true),
+        (&[("phát bài see you again", "Đã mở See You Again trên YouTube.")], "bài khác đi", false),
+        (&[("bạn muốn tôi gọi bạn là gì", "Bạn muốn tôi xưng hô thế nào?")], "cứ gọi tôi là anh Huy", true),
+        (&[("tôi nên dùng ngôn ngữ nào cho backend", "Rust hoặc Go đều phù hợp.")], "ok vậy dự án này chọn Rust", true),
+        (&[("thời tiết Đà Nẵng hôm nay", "Đà Nẵng hôm nay nắng, 30 độ.")], "còn ngày mai", false),
+        (&[], "mở spotify", false),
+        (&[], "tua tới phút thứ 2", false),
+        (&[], "tăng âm lượng lên", false),
+        (&[], "tìm quán phở gần đây", false),
+        (&[], "viết hàm sắp xếp mảng", false),
+        (&[], "kể chuyện cười đi", false),
+        (&[], "cái này nghĩa là gì", false),
+        (&[], "tại sao trời màu xanh", false),
+        (&[], "xem giúp tôi tin tức hôm nay", false),
+        (&[], "đúng rồi đó", false),
+        (&[], "không phải cái này", false),
+        (&[], "ừ", false),
+        (&[], "good morning", false),
+        (&[], "mở lại trang lúc nãy", false),
+        (&[], "nhanh lên", false),
+        (&[], "có bản nào hay hơn không", false),
+        (&[], "chép đoạn này vào file notes.md", false),
+        (&[], "Python với Rust cái nào nhanh hơn", false),
+        (&[], "tôi dùng Windows 11", true),
+        (&[], "mình bị cận 3 độ", true),
+        (&[], "trả lời tôi bằng tiếng Việt nhé, kể cả khi tôi hỏi tiếng Anh", true),
+        (&[], "đừng bao giờ tự xoá file của tôi", true),
+        (&[], "tôi làm part-time ở quán cà phê", true),
+        (&[], "con tôi năm nay 5 tuổi", true),
+        (&[], "tôi chỉ có GPU 6GB nên ưu tiên model nhỏ", true),
+        (&[], "chúng tôi dùng GitHub để quản lý mã nguồn", true),
+        (&[], "khi tôi hỏi về code thì cho ví dụ cụ thể", true),
+        (&[], "tôi ăn chay", true),
+        (&[("tóm tắt bài báo này", "Bài báo nói về giá xăng tăng 2%.")], "dài quá, tóm ngắn hơn", false),
+        (&[("tóm tắt bài báo này", "Bài báo nói về giá xăng tăng... (10 đoạn)")], "sau này tóm tắt gì cũng chỉ 3 ý thôi", true),
+        (&[("bạn biết tôi làm nghề gì không", "Tôi chưa biết, bạn làm nghề gì?")], "giáo viên toán", true),
+    ];
+
+    #[tokio::test]
+    #[ignore = "Requires local Ollama; LIM_GATE_MODEL (default qwen3.5:4b), LIM_GATE_CPU=1 for the CPU"]
+    async fn gate_live_sentence_sets() {
+        let model = std::env::var("LIM_GATE_MODEL").unwrap_or_else(|_| "qwen3.5:4b".into());
+        let mut options = json!({"temperature": 0, "num_ctx": 2048, "num_predict": 60});
+        if std::env::var("LIM_GATE_CPU").is_ok() {
+            options["num_gpu"] = json!(0);
+        }
+        let client = reqwest::Client::new();
+        let mut wrong = Vec::new();
+        for (earlier, latest, expected) in CASES {
+            let mut turns: Vec<(&str, &str)> = earlier.to_vec();
+            turns.push((latest, ""));
+            let job = job_with(&model, 2048, &turns);
+            let body = json!({
+                "model": model, "stream": false, "think": false, "format": schema(),
+                "messages": [{"role": "system", "content": system()}, {"role": "user", "content": input(&job)}],
+                "options": options
+            });
+            let frame: Value = client.post("http://127.0.0.1:11434/api/chat").json(&body).send().await.unwrap().json().await.unwrap();
+            let content = frame["message"]["content"].as_str().unwrap_or_default();
+            let got = verdict(content);
+            let mark = if got == Some(*expected) { "OK " } else { "SAI" };
+            println!("{mark} {} {content} {latest}", if *expected { "giữ" } else { "bỏ " });
+            if got != Some(*expected) {
+                wrong.push(*latest);
+            }
+        }
+        println!("{model}: đúng {}/{}", CASES.len() - wrong.len(), CASES.len());
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
