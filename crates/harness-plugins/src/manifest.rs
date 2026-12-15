@@ -7,6 +7,9 @@ use serde_json::Value;
 pub const SUPPORTED_API: &[u32] = &[1];
 const MAX_TOOLS: usize = 32;
 const MAX_SETTINGS: usize = 24;
+const MAX_AGENTS: usize = 8;
+/// Engines an agent can be built on; each sets what the agent may do at most.
+pub const AGENT_BASES: &[&str] = &["chat", "agent", "code"];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +39,9 @@ pub struct Manifest {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub tools: Vec<Tool>,
+    /// Agents (modes next to the chat input) built on one of the app's engines.
+    #[serde(default)]
+    pub agents: Vec<Agent>,
 }
 
 fn default_entry() -> String {
@@ -103,6 +109,99 @@ pub struct Tool {
     /// Step title, `{arg}` placeholders are filled from the call arguments.
     #[serde(default)]
     pub title: String,
+}
+
+/// An agent as configuration: a base engine plus what this agent narrows or adds.
+///
+/// The base (`chat`, `agent`, `code`) decides what the agent may do at most: which tools exist,
+/// the permission rules, the engine behaviour. A plugin's agent can only narrow that: a subset of
+/// the tools, stricter rules, fewer rounds, its own instructions added to the base's.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub base: String,
+    /// Added to the base's instructions.
+    #[serde(default)]
+    pub instructions: String,
+    /// Tool names this agent keeps (built-in or plugin tools); all of the base's when absent.
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    /// Offer the tools of enabled plugins; by default only the `agent` base does.
+    #[serde(default)]
+    pub plugin_tools: Option<bool>,
+    /// Permission rules; the last match wins. A plugin's rules can only make the base stricter.
+    #[serde(default)]
+    pub permission: Vec<AgentRule>,
+    #[serde(default)]
+    pub max_rounds: Option<u32>,
+    #[serde(default)]
+    pub turn_minutes: Option<u32>,
+    /// Extract memories from the turn afterwards (only where the base does).
+    #[serde(default)]
+    pub memory: Option<bool>,
+    /// The small-model checks of the `agent` base.
+    #[serde(default)]
+    pub guards: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentRule {
+    /// What a tool does: `read`, `edit`, `shell`, `web`, `browser`, `browser_act`, … or `*`.
+    pub action: String,
+    /// Path or URL pattern with `*` wildcards.
+    #[serde(default = "any")]
+    pub resource: String,
+    /// `allow`, `ask` or `deny`.
+    pub effect: String,
+}
+
+fn any() -> String {
+    "*".into()
+}
+
+impl Agent {
+    /// Checks shape and limits. Plugin agents' ids start with `<plugin id>_` like their tools;
+    /// the app's own agents pass no prefix.
+    pub fn validate(&self, prefix: Option<&str>) -> Result<(), String> {
+        let id_ok = simple_id(&self.id, 64) && prefix.is_none_or(|p| self.id.starts_with(p));
+        if !id_ok {
+            return Err(format!("id agent phải bắt đầu bằng {}, chỉ gồm chữ thường, số và gạch dưới: {}", prefix.unwrap_or(""), self.id));
+        }
+        if self.name.trim().is_empty() || self.name.len() > 40 {
+            return Err(format!("Tên agent {} cần từ 1 đến 40 byte.", self.id));
+        }
+        if self.description.len() > 200 || self.instructions.len() > 4000 {
+            return Err(format!("Agent {}: mô tả tối đa 200 byte, instructions tối đa 4000 byte.", self.id));
+        }
+        if !AGENT_BASES.contains(&self.base.as_str()) {
+            return Err(format!("Agent {}: base là chat, agent hoặc code.", self.id));
+        }
+        if let Some(tools) = &self.tools {
+            if tools.len() > 64 || tools.iter().any(|t| !simple_id(t, 64)) {
+                return Err(format!("Agent {}: tools là danh sách tên tool (tối đa 64).", self.id));
+            }
+        }
+        if self.permission.len() > 32 {
+            return Err(format!("Agent {}: tối đa 32 luật quyền.", self.id));
+        }
+        for rule in &self.permission {
+            let action_ok = !rule.action.is_empty()
+                && rule.action.len() <= 40
+                && rule.action.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b'*');
+            if !action_ok || rule.resource.is_empty() || rule.resource.len() > 200 || !["allow", "ask", "deny"].contains(&rule.effect.as_str()) {
+                return Err(format!("Agent {}: luật quyền cần action, resource và effect allow/ask/deny.", self.id));
+            }
+        }
+        if self.max_rounds.is_some_and(|n| !(1..=50).contains(&n)) || self.turn_minutes.is_some_and(|n| !(1..=60).contains(&n)) {
+            return Err(format!("Agent {}: maxRounds từ 1 đến 50, turnMinutes từ 1 đến 60.", self.id));
+        }
+        Ok(())
+    }
 }
 
 /// MIME type of a valid icon path: relative, inside the package, a known image type.
@@ -187,7 +286,7 @@ impl Manifest {
                 return Err(format!("Quyền http chỉ nhận origin HTTPS, ví dụ https://example.com: {origin}"));
             }
         }
-        if self.settings.len() > MAX_SETTINGS || self.tools.len() > MAX_TOOLS || self.actions.len() > MAX_SETTINGS {
+        if self.settings.len() > MAX_SETTINGS || self.tools.len() > MAX_TOOLS || self.actions.len() > MAX_SETTINGS || self.agents.len() > MAX_AGENTS {
             return Err("Plugin khai báo quá nhiều cài đặt, hành động hoặc tool.".into());
         }
         let mut keys = std::collections::HashSet::new();
@@ -222,6 +321,13 @@ impl Manifest {
             }
             if tool.description.trim().is_empty() || tool.parameters["type"] != "object" {
                 return Err(format!("Tool {} cần mô tả và parameters kiểu object.", tool.name));
+            }
+        }
+        let mut agents = std::collections::HashSet::new();
+        for agent in &self.agents {
+            agent.validate(Some(&prefix))?;
+            if !agents.insert(agent.id.as_str()) {
+                return Err(format!("Agent bị trùng: {}", agent.id));
             }
         }
         Ok(())
@@ -279,6 +385,29 @@ impl Tool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_are_checked_like_tools() {
+        let mut ok = sample();
+        ok["agents"] = serde_json::json!([{"id": "demo_review", "name": "Review", "base": "code",
+            "tools": ["read_file", "grep"], "permission": [{"action": "edit", "effect": "deny"}], "maxRounds": 8}]);
+        let manifest = Manifest::parse(&ok.to_string()).unwrap();
+        assert_eq!(manifest.agents[0].permission[0].resource, "*");
+        for (field, value) in [
+            ("id", serde_json::json!("review")),
+            ("base", serde_json::json!("root")),
+            ("maxRounds", serde_json::json!(500)),
+            ("permission", serde_json::json!([{"action": "shell", "effect": "always"}])),
+            ("tools", serde_json::json!(["Run Command"])),
+        ] {
+            let mut bad = ok.clone();
+            bad["agents"][0][field] = value;
+            assert!(Manifest::parse(&bad.to_string()).is_err(), "{field} should be refused");
+        }
+        let mut twice = ok.clone();
+        twice["agents"] = serde_json::json!([ok["agents"][0], ok["agents"][0]]);
+        assert!(Manifest::parse(&twice.to_string()).is_err());
+    }
 
     fn sample() -> serde_json::Value {
         serde_json::json!({

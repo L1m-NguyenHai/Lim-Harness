@@ -487,6 +487,17 @@ impl PluginHost {
         Ok(tool_text(value.unwrap_or(Value::Null)))
     }
 
+    /// Agents of enabled plugins, with the id of the plugin that declares each.
+    pub fn agents(&self) -> Vec<(String, manifest::Agent)> {
+        let state = self.state();
+        self.installed_ids()
+            .into_iter()
+            .filter(|id| !state.disabled.contains(id))
+            .filter_map(|id| self.load(&id).ok())
+            .flat_map(|(manifest, _)| manifest.agents.into_iter().map(move |agent| (manifest.id.clone(), agent)))
+            .collect()
+    }
+
     /// Specs of the tools of enabled plugins, for the model.
     pub fn tool_specs(&self) -> Vec<Value> {
         let state = self.state();

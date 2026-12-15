@@ -9,18 +9,22 @@ use uuid::Uuid;
 /// Debug smoke test of whole agent turns in the running app (real browser, real model):
 /// `LIM_AGENT_SMOKE=<output file>`, `LIM_AGENT_SMOKE_PROMPTS="first|second|…"` (one session, so later
 /// prompts see the earlier turns), `LIM_AGENT_MODEL` (default qwen3.5:2b), `LIM_DECISION_MODEL`
-/// (stored as the decision_model setting of the test data), LIM_AGENT_SMOKE_AGENT=code and
-/// LIM_AGENT_SMOKE_WORKSPACE (Code turns), LIM_AGENT_SMOKE_APPROVE=1 (allow instead of deny).
+/// (stored as the decision_model setting of the test data), LIM_AGENT_SMOKE_AGENT=<agent id>
+/// (`code`, or a plugin's agent; default `agent`) and LIM_AGENT_SMOKE_WORKSPACE (the project
+/// folder), LIM_AGENT_SMOKE_APPROVE=1 (allow instead of deny).
 #[cfg(debug_assertions)]
 pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(6)).await;
         let prompts = std::env::var("LIM_AGENT_SMOKE_PROMPTS").unwrap_or_default();
         let model = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:2b".into());
-        // LIM_AGENT_SMOKE_AGENT=code with LIM_AGENT_SMOKE_WORKSPACE=<folder>: Code turns in that folder.
-        let code = std::env::var("LIM_AGENT_SMOKE_AGENT").is_ok_and(|a| a == "code");
+        // LIM_AGENT_SMOKE_AGENT=<id> with LIM_AGENT_SMOKE_WORKSPACE=<folder>: that agent's turns there.
+        let picked = std::env::var("LIM_AGENT_SMOKE_AGENT").unwrap_or_else(|_| "agent".into());
+        let base = crate::agent::agents::by_id(&picked).base;
+        let code = base == "code";
         let settings = InferenceSettings {
-            agent_mode: !code,
+            agent: picked.clone(),
+            agent_mode: base == "agent",
             code_mode: code,
             web_search: !code,
             agent_workspace: std::env::var("LIM_AGENT_SMOKE_WORKSPACE").unwrap_or_default(),
@@ -33,7 +37,7 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
         let (context, settings) = crate::agent::agents::select(&settings).fit(context, settings);
         // LIM_AGENT_SMOKE_APPROVE=1 allows every step that asks; otherwise they are denied.
         let approve = std::env::var("LIM_AGENT_SMOKE_APPROVE").is_ok_and(|a| a == "1");
-        let mut log = format!("model {model}\n");
+        let mut log = format!("model {model}\nagent {}\n", crate::agent::agents::select(&settings).id);
         if let Ok(decider) = std::env::var("LIM_DECISION_MODEL") {
             let _ = runtime.store.set_setting("decision_model", &decider);
             log.push_str(&format!("decision model {decider}

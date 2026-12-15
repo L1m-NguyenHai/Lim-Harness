@@ -22,18 +22,12 @@ pub fn rule(action: &str, resource: &str, effect: Effect) -> Rule {
 }
 
 pub fn evaluate(rules: &[Rule], action: &str, resource: &str) -> Effect {
-    rules.iter().rev().find(|r| wildcard(&r.action, action) && wildcard(&r.resource, resource)).map_or(Effect::Ask, |r| r.effect)
+    last_match(rules, action, resource).unwrap_or(Effect::Ask)
 }
 
-/// What the app asked before this module existed: changing files, and acting on the page the user
-/// sees (clicking, typing, opening a link by its number) need approval; the rest runs.
-pub fn defaults() -> Vec<Rule> {
-    vec![rule("*", "*", Effect::Allow), rule("edit", "*", Effect::Ask), rule("browser_act", "*", Effect::Ask)]
-}
-
-/// The code agent also asks before every command.
-pub fn code_defaults() -> Vec<Rule> {
-    vec![rule("*", "*", Effect::Allow), rule("edit", "*", Effect::Ask), rule("shell", "*", Effect::Ask)]
+/// The effect of the last rule that matches, if any.
+pub fn last_match(rules: &[Rule], action: &str, resource: &str) -> Option<Effect> {
+    rules.iter().rev().find(|r| wildcard(&r.action, action) && wildcard(&r.resource, resource)).map(|r| r.effect)
 }
 
 /// `*` matches any run of characters (also none); everything else literally, ignoring case.
@@ -73,7 +67,8 @@ mod tests {
 
     fn asks(name: &str, args: Value) -> bool {
         let tool = crate::agent::tool::Registry::builtin().get(name).unwrap();
-        evaluate(&defaults(), tool.permission(&args), &tool.resource(&args)) == Effect::Ask
+        // The agent pack's rules (agents/agent.json): what the app asked before packs existed.
+        evaluate(&crate::agent::agents::by_id("agent").rules, tool.permission(&args), &tool.resource(&args)) == Effect::Ask
     }
 
     #[test]

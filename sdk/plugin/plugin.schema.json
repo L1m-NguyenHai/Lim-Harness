@@ -73,6 +73,44 @@
           "title": { "type": "string", "description": "Step title; {arg} is filled from the call arguments." }
         }
       }
+    },
+    "agents": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "Agents for the mode select, each built on one of the app's engines. They can only narrow their base.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "base"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "Must start with <id>_" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "description": { "type": "string", "maxLength": 200 },
+          "base": { "enum": ["chat", "agent", "code"], "description": "chat: talk (clock, web lookup). agent: web, in-app browser, files, plugin tools. code: files and commands in the project folder." },
+          "instructions": { "type": "string", "maxLength": 4000, "description": "Added to the base's instructions." },
+          "tools": { "type": "array", "maxItems": 64, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }, "description": "Tools to keep, out of those the base offers. All when absent." },
+          "pluginTools": { "type": "boolean", "description": "Offer the tools of enabled plugins. Default: only on the agent base." },
+          "permission": {
+            "type": "array",
+            "maxItems": 32,
+            "description": "Rules; the last match wins. They can only make the base stricter.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["action", "effect"],
+              "properties": {
+                "action": { "type": "string", "pattern": "^[a-z_*]{1,40}$", "description": "time, read, edit, shell, web, browser, browser_act, plugin, or *" },
+                "resource": { "type": "string", "maxLength": 200, "description": "Path, command, URL or plugin tool name; * wildcards. Default *." },
+                "effect": { "enum": ["allow", "ask", "deny"] }
+              }
+            }
+          },
+          "maxRounds": { "type": "integer", "minimum": 1, "maximum": 50, "description": "At most the base's." },
+          "turnMinutes": { "type": "integer", "minimum": 1, "maximum": 60, "description": "At most the base's." },
+          "memory": { "type": "boolean", "description": "Extract memories afterwards; only where the base does." },
+          "guards": { "type": "boolean", "description": "The agent base's small-model checks; false turns them off." }
+        }
+      }
     }
   }
 }

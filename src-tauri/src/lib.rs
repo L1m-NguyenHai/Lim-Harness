@@ -99,6 +99,7 @@ pub fn run() {
             images::message_image,
             ner::ner_configure,
             ner::privacy_log,
+            agent::agents::agent_list,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,
