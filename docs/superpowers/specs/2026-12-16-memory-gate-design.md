@@ -39,7 +39,8 @@ nào đáng nhớ, thay cho từ khoá.
      GPU sau lượt chat, nên không phải nạp lại.
    - Nếu model chat là model online (`crate::privacy::online`) hoặc lỗi, dùng model quyết định:
      setting `decision_model`, mặc định `granite4:3b`, chạy CPU (`num_gpu: 0`), `temperature 0`,
-     `num_ctx 2048`.
+     `num_ctx 4096` (đổi từ 2048 sau review: tiếng Việt tốn nhiều token hơn số ký tự). Câu trả lời
+     cho một prompt đã chạm giới hạn cửa sổ (`prompt_eval_count`) bị coi là không hợp lệ.
    - Không bao giờ gọi model online.
    - Cả hai đều `think: false`, `temperature 0`, `num_predict` khoảng 60.
 3. Đầu vào và đầu ra:

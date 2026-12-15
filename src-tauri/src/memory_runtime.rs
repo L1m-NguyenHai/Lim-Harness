@@ -613,7 +613,13 @@ fn validate_extraction(
     if extraction.operations.len() > 3 {
         return Err("Extractor trả quá 3 thao tác".into());
     }
-    // An update over a note about something else is dropped too; an unknown ID still fails below.
+    // A request to forget skips the gate (memory_gate): only its retraction may come through, never
+    // the request saved as a new note or written over the note it names.
+    let latest = job.messages.iter().rev().find(|m| m.role == "user").map_or("", |m| m.text.as_str());
+    if forget_request(latest) {
+        extraction.operations.retain(|op| op.op == "retract");
+    }
+    // An update over a note about something else is dropped; an unknown ID still fails below.
     extraction.operations.retain(|op| {
         op.op != "update"
             || op.id.as_deref().and_then(|id| provided.iter().find(|r| r.id == id)).is_none_or(|target| same_subject(&op.quote, target))
@@ -1565,6 +1571,24 @@ mod tests {
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 1);
         assert!(requests[0]["format"]["properties"]["operations"].is_object(), "the only request is the extraction");
+    }
+    #[tokio::test]
+    async fn a_forget_request_only_retracts() {
+        let f = Fixture::new();
+        let runtime = f.runtime();
+        let path = runtime.store.setting("vault").unwrap();
+        let drink = memory::create(&path, "Đồ uống yêu thích", "preference", "Tôi thích trà xanh", &[], "initial").unwrap().record;
+        let job = enqueue(&runtime, "Hãy quên ghi chú về trà xanh", "Được.");
+        // A small model writes the request over the note, or saves it as a new note.
+        let mut update = operation(&job);
+        update.op = "update".into();
+        update.id = Some(drink.id.clone());
+        let create = operation(&job);
+        let frame = json!({"done":true,"message":{"content":json!({"operations":[wire(&update)["operations"][0], wire(&create)["operations"][0]]}).to_string()}});
+        let (url, server) = mock_many(vec![frame]);
+        let extraction = plan(&runtime, &job, &url).await.unwrap();
+        server.join().unwrap();
+        assert!(extraction.operations.is_empty(), "a forget request created or updated a note");
     }
     #[test]
     fn an_update_must_be_about_the_memory_it_changes() {

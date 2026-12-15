@@ -15,8 +15,10 @@ use std::time::Duration;
 /// What a message is. Only the first three are kept.
 pub(crate) const KINDS: [&str; 8] = ["preference", "personal_fact", "work_decision", "task_now", "question", "small_talk", "feedback_on_last_turn", "other"];
 
-/// Characters of the latest message, and of each side of an earlier turn, the gate reads: the
-/// decision model runs with a 2048-token window.
+/// Characters of the latest message, and of each side of an earlier turn, the gate reads. Counted
+/// in characters, not tokens: Vietnamese and CJK text take more tokens per character, so the
+/// decision model gets a 4096-token window and an answer to a prompt that filled the window is
+/// not used (`keep`).
 const LATEST_CHARS: usize = 1500;
 const EARLIER_CHARS: usize = 300;
 const EARLIER_TURNS: usize = 2;
@@ -84,7 +86,7 @@ pub(crate) fn models(job: &MemoryJob, decider: &str) -> Vec<(String, Value)> {
         models.push((job.model.clone(), json!({"temperature": 0, "num_ctx": job.context_size, "num_predict": 60})));
     }
     if !crate::privacy::online(decider) && decider != job.model {
-        models.push((decider.to_string(), json!({"temperature": 0, "num_ctx": 2048, "num_predict": 60, "num_gpu": 0})));
+        models.push((decider.to_string(), json!({"temperature": 0, "num_ctx": 4096, "num_predict": 60, "num_gpu": 0})));
     }
     models
 }
@@ -117,11 +119,17 @@ pub(crate) async fn keep(runtime: &Runtime, job: &MemoryJob, url: &str) -> Resul
             "options": options
         });
         let reply = async {
-            let response = runtime.client.post(url).timeout(Duration::from_secs(90)).json(&body).send().await.map_err(|e| e.to_string())?;
+            let response = runtime.client.post(url).timeout(Duration::from_secs(90)).json(&body).send().await.map_err(|e| format!("{model}: {e}"))?;
             if !response.status().is_success() {
                 return Err(format!("{model}: HTTP {}", response.status()));
             }
-            let frame: Value = response.json().await.map_err(|e| e.to_string())?;
+            let frame: Value = response.json().await.map_err(|e| format!("{model}: {e}"))?;
+            // Ollama cuts a prompt longer than num_ctx and still answers; that answer read a
+            // prompt missing its start (the instructions), so the next model is asked.
+            let window = options["num_ctx"].as_u64().unwrap_or(0);
+            if frame["prompt_eval_count"].as_u64().is_some_and(|used| used + 60 >= window) {
+                return Err(format!("{model}: lời nhắn quá dài cho cửa sổ ngữ cảnh"));
+            }
             frame["message"]["content"].as_str().and_then(verdict).ok_or_else(|| format!("{model}: câu trả lời không đúng schema"))
         }
         .await;
@@ -239,6 +247,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answer_to_a_prompt_that_filled_the_window_is_not_used() {
+        let (runtime, dir) = runtime();
+        // A 2048-token chat window filled by the prompt: Ollama cut it, the verdict is a guess.
+        let job = job_with("test-model", 2048, &[("từ giờ trả lời ngắn gọn", "ok")]);
+        let full = (200, json!({"done": true, "prompt_eval_count": 2000, "message": {"content": KEEP}}));
+        let fits = (200, json!({"done": true, "prompt_eval_count": 900, "message": {"content": DROP}}));
+        let (url, server) = mock_many(vec![full, fits]);
+        assert_eq!(keep(&runtime, &job, &url).await, Ok(false));
+        assert_eq!(server.join().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn gate_fails_when_no_model_answers() {
         let (runtime, dir) = runtime();
         let job = job_with("test-model", 8192, &[("tôi ăn chay", "ok")]);
@@ -269,7 +290,7 @@ mod tests {
         let (_, chat) = &models(&local, "granite4:3b")[0];
         assert_eq!(chat["num_ctx"], 8192);
         let (_, decider) = &models(&local, "granite4:3b")[1];
-        assert_eq!((decider["num_ctx"].clone(), decider["num_gpu"].clone()), (json!(2048), json!(0)));
+        assert_eq!((decider["num_ctx"].clone(), decider["num_gpu"].clone()), (json!(4096), json!(0)));
         let online = job_with("gpt-oss:120b-cloud", 8192, &[("tôi ăn chay", "")]);
         assert_eq!(models(&online, "granite4:3b").into_iter().map(|(m, _)| m).collect::<Vec<_>>(), ["granite4:3b"]);
         assert!(models(&online, "qwen3:cloud").is_empty());
