@@ -750,14 +750,18 @@ dependencies = [
 name = "harness-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
  "pdf-extract",
  "quick-xml",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-util",
+ "uuid",
  "zip",
 ]
 

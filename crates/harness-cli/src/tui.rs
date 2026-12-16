@@ -34,10 +34,11 @@ const ORANGE: Color = Color::Rgb(255, 164, 99);
 const MUTED: Color = Color::Rgb(162, 177, 197);
 const MENU_SIZE: usize = 7;
 
-const SLASH: [(&str, &str); 5] = [
+const SLASH: [(&str, &str); 6] = [
     ("/new", "Tạo phiên"),
     ("/sessions", "Mở lại phiên"),
-    ("/models", "Chọn model Ollama"),
+    ("/connect", "Kết nối ChatGPT, OpenCode Zen, OpenRouter…"),
+    ("/models", "Chọn model (Ollama và nhà cung cấp đã kết nối)"),
     ("/cookbook", "Gợi ý model vừa máy, tải và dùng"),
     ("/mode", "Đổi chế độ Plan / Build"),
 ];
@@ -52,6 +53,15 @@ pub enum Command {
     SwitchSession(String),
     Models,
     SetModel(String),
+    /// `/connect`: list the providers.
+    Providers,
+    /// Start connecting: the browser for ChatGPT, a key prompt for the others.
+    Connect(String),
+    /// A key typed into the hidden prompt.
+    ConnectKey { provider: String, key: String },
+    ProviderModels(String),
+    ProviderTest(String),
+    ProviderLogout(String),
     /// Cookbook: list catalog models that fit this machine.
     Cookbook,
     /// Download if missing, load and use this model.
@@ -78,7 +88,12 @@ pub enum Update {
         history: Vec<(String, String)>,
     },
     Sessions(Vec<(String, String)>),
-    Models(Vec<String>),
+    /// Model picker rows: (model id, label).
+    Models(Vec<(String, String)>),
+    /// `/connect` rows: (provider id, label, connected).
+    Providers(Vec<(String, String, bool)>),
+    /// Ask for a provider's API key in the hidden prompt.
+    AskKey { provider: String, title: String },
     /// Cookbook menu rows: (model id, formatted label).
     Cookbook(Vec<(String, String)>),
     /// A non-chat job (download, load) is running; the text replaces "model is answering".
@@ -103,6 +118,10 @@ enum MenuKind {
     Models,
     Modes,
     Cookbook,
+    /// `/connect`: providers.
+    Providers,
+    /// What to do with a connected provider.
+    ProviderActions,
     /// Ctrl+P: every command, filtered by what is typed.
     Palette,
 }
@@ -117,6 +136,8 @@ struct Menu {
     query: String,
     items: Vec<Choice>,
     selected: usize,
+    /// Every row of a filterable picker (models, providers); `items` is what matches `query`.
+    all: Vec<Choice>,
 }
 
 impl Menu {
@@ -126,8 +147,32 @@ impl Menu {
             query,
             items,
             selected: 0,
+            all: Vec::new(),
         }
     }
+
+    /// A picker narrowed by what is typed (long model lists: OpenRouter has hundreds).
+    fn filtered(kind: MenuKind, items: Vec<Choice>) -> Self {
+        let mut menu = Self::new(kind, String::new(), items);
+        menu.all = menu.items.iter().map(|c| Choice { id: c.id.clone(), label: c.label.clone() }).collect();
+        menu
+    }
+
+    fn refilter(&mut self) {
+        let words: Vec<String> = self.query.to_lowercase().split_whitespace().map(str::to_string).collect();
+        self.items = self.all.iter()
+            .filter(|c| { let text = format!("{} {}", c.label, c.id).to_lowercase(); words.iter().all(|w| text.contains(w.as_str())) })
+            .map(|c| Choice { id: c.id.clone(), label: c.label.clone() })
+            .collect();
+        self.selected = 0;
+    }
+}
+
+/// The hidden prompt for an API key: typed characters show as dots, never in the prompt or history.
+struct Secret {
+    provider: String,
+    title: String,
+    value: String,
 }
 
 struct Approval {
@@ -181,6 +226,10 @@ pub struct UiState {
     turn_started: Option<Instant>,
     /// What a running non-chat job is doing, e.g. download progress.
     working: Option<String>,
+    /// An API key being typed for `/connect`.
+    secret: Option<Secret>,
+    /// Providers connected, from the last `/connect` list.
+    connected: std::collections::HashSet<String>,
     /// Footer of answers finished in this window ("model · mode · time"), by history index.
     /// Answers loaded from storage show only the current model.
     answer_meta: std::collections::HashMap<usize, String>,
@@ -237,6 +286,8 @@ impl UiState {
             cancel_at: None,
             turn_started: None,
             working: None,
+            secret: None,
+            connected: Default::default(),
             answer_meta: std::collections::HashMap::new(),
         }
     }
@@ -328,14 +379,20 @@ impl UiState {
                 self.menu = Some(Menu::new(MenuKind::Sessions, String::new(), items));
             }
             Update::Models(models) => {
-                let items = models
-                    .into_iter()
-                    .map(|id| Choice {
-                        label: safe(&id),
-                        id,
-                    })
-                    .collect();
-                self.menu = Some(Menu::new(MenuKind::Models, String::new(), items));
+                let items = models.into_iter().map(|(id, label)| Choice { label: safe(&label), id }).collect();
+                self.notice.clear();
+                self.menu = Some(Menu::filtered(MenuKind::Models, items));
+            }
+            Update::Providers(rows) => {
+                self.connected = rows.iter().filter(|(_, _, on)| *on).map(|(id, _, _)| id.clone()).collect();
+                let items = rows.into_iter().map(|(id, label, _)| Choice { label: safe(&label), id }).collect();
+                self.notice.clear();
+                self.menu = Some(Menu::filtered(MenuKind::Providers, items));
+            }
+            Update::AskKey { provider, title } => {
+                self.menu = None;
+                self.notice = "Dán hoặc gõ API key rồi Enter · Esc huỷ · key không hiện trên màn hình".into();
+                self.secret = Some(Secret { provider, title: safe(&title), value: String::new() });
             }
             Update::Cookbook(rows) => {
                 let items: Vec<Choice> = rows.into_iter().map(|(id, label)| Choice { id, label: safe(&label) }).collect();
@@ -499,7 +556,11 @@ impl UiState {
         match cmd.trim() {
             "/new" => self.dispatch(commands, Command::New),
             "/sessions" => self.dispatch(commands, Command::Sessions),
-            "/models" => self.dispatch(commands, Command::Models),
+            "/models" => {
+                self.notice = "Đang tải danh sách model…".into();
+                self.dispatch(commands, Command::Models)
+            }
+            "/connect" => self.dispatch(commands, Command::Providers),
             "/cookbook" => {
                 self.notice = "Đang đọc máy và danh mục model…".into();
                 self.dispatch(commands, Command::Cookbook)
@@ -528,6 +589,11 @@ impl UiState {
                 false
             }
         }
+    }
+
+    /// The label of a row in the providers list (before the menu closed), for submenu titles.
+    fn menu_label_of(&self, id: &str) -> String {
+        crate::connect::provider_name(id)
     }
 
     fn set_mode(&mut self, commands: &mpsc::Sender<Command>, build: bool) -> bool {
@@ -569,6 +635,26 @@ impl UiState {
                 }
                 MenuKind::Cookbook => {
                     self.dispatch(commands, Command::CookbookLoad(id));
+                }
+                MenuKind::Providers if self.connected.contains(&id) => {
+                    let name = self.menu_label_of(&id);
+                    let actions = [("models", "Chọn model"), ("test", "Kiểm tra kết nối"), ("connect", "Kết nối lại"), ("logout", "Ngắt kết nối")];
+                    let items = actions.iter().map(|(action, label)| Choice { id: format!("{action}:{id}"), label: format!("{label} · {name}") }).collect();
+                    self.menu = Some(Menu::new(MenuKind::ProviderActions, String::new(), items));
+                }
+                MenuKind::Providers => {
+                    self.dispatch(commands, Command::Connect(id));
+                }
+                MenuKind::ProviderActions => {
+                    let (action, provider) = id.split_once(':').unwrap_or(("", ""));
+                    let provider = provider.to_string();
+                    let command = match action {
+                        "models" => Command::ProviderModels(provider),
+                        "test" => Command::ProviderTest(provider),
+                        "logout" => Command::ProviderLogout(provider),
+                        _ => Command::Connect(provider),
+                    };
+                    self.dispatch(commands, command);
                 }
                 MenuKind::Modes => {
                     self.set_mode(commands, id == "build");
@@ -697,6 +783,28 @@ impl UiState {
         if self.busy {
             return true;
         }
+        if let Some(secret) = self.secret.as_mut() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.secret = None;
+                    self.notice = "Đã huỷ nhập API key.".into();
+                }
+                KeyCode::Enter => {
+                    if let Some(secret) = self.secret.take() {
+                        self.notice = "Đang kiểm tra API key…".into();
+                        self.dispatch(commands, Command::ConnectKey { provider: secret.provider, key: secret.value });
+                    }
+                }
+                KeyCode::Backspace => {
+                    secret.value.pop();
+                }
+                KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) && secret.value.len() < 400 => {
+                    secret.value.push(c);
+                }
+                _ => {}
+            }
+            return true;
+        }
         if matches!(key.code, KeyCode::Char('p' | 'P')) && key.modifiers.contains(KeyModifiers::CONTROL) {
             if self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Palette) {
                 self.menu = None;
@@ -717,6 +825,20 @@ impl UiState {
             if typed {
                 menu.items = palette_items(&menu.query);
                 menu.selected = 0;
+                return true;
+            }
+        }
+        if let Some(menu) = self.menu.as_mut().filter(|m| matches!(m.kind, MenuKind::Models | MenuKind::Providers)) {
+            let typed = match key.code {
+                KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) => {
+                    menu.query.push(c);
+                    true
+                }
+                KeyCode::Backspace => menu.query.pop().is_some(),
+                _ => false,
+            };
+            if typed {
+                menu.refilter();
                 return true;
             }
         }
@@ -742,7 +864,7 @@ impl UiState {
                 // the picker and the keys go to the prompt.
                 _ if matches!(
                     menu.kind,
-                    MenuKind::Sessions | MenuKind::Models | MenuKind::Modes
+                    MenuKind::Sessions | MenuKind::Modes | MenuKind::ProviderActions
                 ) =>
                 {
                     self.menu = None;
@@ -1039,14 +1161,21 @@ impl UiState {
             MenuKind::Slash => "Lệnh",
             MenuKind::Files => "Tệp trong workspace",
             MenuKind::Sessions => "Phiên · ↑↓ chọn · Enter mở · Esc đóng",
-            MenuKind::Models => "Model Ollama · ↑↓ chọn · Enter dùng · Esc đóng",
+            MenuKind::Models => "Model · gõ để lọc · ↑↓ chọn · Enter dùng · Esc đóng",
+            MenuKind::Providers => "Kết nối nhà cung cấp · ↑↓ chọn · Enter · Esc đóng",
+            MenuKind::ProviderActions => "Nhà cung cấp đã kết nối · Enter chọn · Esc đóng",
             MenuKind::Cookbook => "Cookbook · model vừa máy · Enter tải (nếu thiếu), nạp và dùng · Esc đóng",
             MenuKind::Modes => "Chế độ · ↑↓ chọn · Enter đổi · Esc đóng",
             MenuKind::Palette => "Bảng lệnh",
         };
+        let title = if menu.query.is_empty() || !matches!(menu.kind, MenuKind::Models | MenuKind::Providers) {
+            help.to_string()
+        } else {
+            format!("{help} · lọc: {} ({})", menu.query, menu.items.len())
+        };
         frame.render_widget(
             Paragraph::new(menu_lines(menu, MENU_SIZE, blue, muted))
-                .block(Block::default().title(help).borders(Borders::ALL).border_style(muted)),
+                .block(Block::default().title(title).borders(Borders::ALL).border_style(muted)),
             area,
         );
     }
@@ -1161,7 +1290,10 @@ impl UiState {
         let width = usize::from(inner.width).max(1);
         let (wrapped, x, y) = wrap_at(&self.prompt, width, self.cursor);
         let top = y.saturating_sub(rows - 1);
-        if self.prompt.is_empty() {
+        if let Some(secret) = &self.secret {
+            let dots = "•".repeat(secret.value.chars().count().min(48));
+            lines.push(Line::from(vec![Span::styled(format!("API key {}: ", secret.title), muted), Span::raw(dots)]));
+        } else if self.prompt.is_empty() {
             lines.push(Line::styled("Hỏi về mã, gõ @ để đính kèm tệp hoặc / để xem lệnh", muted));
         } else {
             lines.extend(wrapped.into_iter().skip(top).take(rows).map(Line::raw));
@@ -1189,7 +1321,7 @@ impl UiState {
             Rect { y: area.y + area.height - 1, height: 1, ..inner },
         );
         let used = usize::from(attach);
-        if !self.busy && self.menu.as_ref().is_none_or(|m| m.kind != MenuKind::Palette) && x < width && used + y - top < usize::from(inner.height) {
+        if self.secret.is_none() && !self.busy && self.menu.as_ref().is_none_or(|m| m.kind != MenuKind::Palette) && x < width && used + y - top < usize::from(inner.height) {
             frame.set_cursor_position((inner.x + x as u16, inner.y + (used + y - top) as u16));
         }
     }
@@ -1202,10 +1334,11 @@ impl UiState {
 }
 
 fn palette_items(query: &str) -> Vec<Choice> {
-    const ITEMS: [(&str, &str); 7] = [
+    const ITEMS: [(&str, &str); 8] = [
         ("/new", "Phiên mới"),
         ("/sessions", "Mở lại phiên"),
-        ("/models", "Chọn model Ollama"),
+        ("/connect", "Kết nối ChatGPT, OpenCode Zen…"),
+        ("/models", "Chọn model"),
         ("/cookbook", "Cookbook · model vừa máy"),
         ("/mode plan", "Chuyển sang Plan · chỉ đọc"),
         ("/mode build", "Chuyển sang Build · sửa và chạy kiểm tra"),
@@ -1696,8 +1829,13 @@ fn loop_events(
                 }
                 Event::Resize(_, _) => dirty = true,
                 Event::Paste(text) if !ui.busy && ui.approval.is_none() => {
-                    ui.insert(&text);
-                    ui.edit_picker();
+                    if let Some(secret) = ui.secret.as_mut() {
+                        let room = 400usize.saturating_sub(secret.value.len());
+                        secret.value.extend(text.trim().chars().filter(|c| !c.is_control()).take(room));
+                    } else {
+                        ui.insert(&text);
+                        ui.edit_picker();
+                    }
                     dirty = true;
                 }
                 _ => {}
@@ -1777,13 +1915,68 @@ mod tests {
     }
 
     #[test]
+    fn connect_asks_for_a_key_without_showing_it() {
+        let mut ui = UiState::new("repo".into(), "m".into(), "one".into(), Vec::new());
+        let (commands, mut rx) = mpsc::channel(8);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(ui.slash(&commands, "/connect"));
+        assert!(matches!(rx.try_recv(), Ok(Command::Providers)));
+        ui.update(Update::Providers(vec![
+            ("chatgpt".into(), "✓ ChatGPT".into(), true),
+            ("opencode".into(), "  OpenCode Zen".into(), false),
+        ]));
+        ui.key(key(KeyCode::Down), &commands);
+        ui.key(key(KeyCode::Enter), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::Connect(id)) if id == "opencode"));
+        ui.update(Update::AskKey { provider: "opencode".into(), title: "OpenCode Zen".into() });
+        for c in "sk-secret-9".chars() {
+            ui.key(key(KeyCode::Char(c)), &commands);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        ui.tick(&mut terminal).unwrap();
+        let screen = render(&terminal);
+        assert!(!screen.contains("sk-secret"), "the key never reaches the screen");
+        assert!(screen.contains("•••••••••••"));
+        assert!(ui.prompt.is_empty(), "the key never reaches the prompt");
+        ui.key(key(KeyCode::Enter), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::ConnectKey { provider, key }) if provider == "opencode" && key == "sk-secret-9"));
+        assert!(ui.secret.is_none());
+
+        // A connected provider opens its actions instead of connecting again.
+        ui.update(Update::Providers(vec![("chatgpt".into(), "✓ ChatGPT".into(), true)]));
+        ui.key(key(KeyCode::Enter), &commands);
+        assert!(matches!(ui.menu.as_ref().map(|m| m.kind), Some(MenuKind::ProviderActions)));
+        ui.key(key(KeyCode::Down), &commands);
+        ui.key(key(KeyCode::Enter), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::ProviderTest(id)) if id == "chatgpt"));
+    }
+
+    #[test]
+    fn long_model_lists_filter_as_you_type() {
+        let mut ui = UiState::new("repo".into(), "m".into(), "one".into(), Vec::new());
+        let (commands, mut rx) = mpsc::channel(8);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        ui.update(Update::Models(vec![
+            ("qwen3.5:4b".into(), "Ollama · qwen3.5:4b".into()),
+            ("opencode:big-pickle".into(), "OpenCode Zen · Big Pickle · miễn phí".into()),
+            ("openrouter:x/coder".into(), "OpenRouter · X Coder".into()),
+        ]));
+        for c in "zen free".chars().filter(|c| *c != ' ').take(3) {
+            ui.key(key(KeyCode::Char(c)), &commands);
+        }
+        assert_eq!(ui.menu.as_ref().unwrap().items.len(), 1);
+        ui.key(key(KeyCode::Enter), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::SetModel(id)) if id == "opencode:big-pickle"));
+    }
+
+    #[test]
     fn palette_filters_and_runs_and_tab_switches_mode() {
         let mut ui = UiState::new("repo".into(), "m".into(), "one".into(), Vec::new());
         let (commands, mut rx) = mpsc::channel(8);
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         ui.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL), &commands);
         assert!(matches!(ui.menu.as_ref().map(|m| m.kind), Some(MenuKind::Palette)));
-        for c in "ollama".chars() {
+        for c in "chọn model".chars() {
             ui.key(key(KeyCode::Char(c)), &commands);
         }
         assert_eq!(ui.menu.as_ref().unwrap().items.len(), 1);

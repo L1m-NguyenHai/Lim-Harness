@@ -70,6 +70,22 @@ open-harness memory use off
 
 Model Ollama cloud (tag `-cloud`) chạy ngoài máy. Với model này, mỗi request được che dữ liệu nhạy cảm trước khi gửi, còn câu trả lời được đổi lại trên máy. Dòng trạng thái của TUI ghi `online · lọc riêng tư`. Lệnh `open-harness privacy` xem trạng thái, thử bộ lọc, cài và bật NER, và xem nhật ký. Chi tiết ở [privacy.md](privacy.md).
 
+## Nhà cung cấp model (/connect)
+
+Ngoài Ollama, CLI chat được với model của nhà cung cấp khác. Gõ **/connect** trong TUI (hoặc `open-harness connect`), chọn nhà cung cấp:
+
+| Nhà cung cấp | Kết nối | Ghi chú |
+| --- | --- | --- |
+| ChatGPT | Đăng nhập trên trình duyệt | Cần tài khoản ChatGPT **Plus/Pro** còn hạn; tài khoản Free bị OpenAI từ chối (`invalid_grant`). |
+| OpenCode Zen | API key (opencode.ai/console) | Có model miễn phí như Big Pickle. Model Claude/Gemini trên Zen chưa hỗ trợ. |
+| OpenAI API | API key | Dùng Responses API. |
+| OpenRouter | API key | Model có đuôi `:free` dùng được với key miễn phí. |
+
+- Key và phiên ChatGPT lưu trong Windows Credential Manager, không ghi ra tệp. Ô nhập key hiện dấu chấm.
+- Model ghi dạng `<nhà cung cấp>:<model>`, ví dụ `opencode:big-pickle`. **/models** gộp model Ollama với model của các nhà cung cấp đã kết nối; gõ để lọc.
+- Mọi model ngoài máy đi qua bộ lọc riêng tư như model Ollama cloud, và vẫn dùng được tool.
+- Ngoài TUI: `open-harness providers` (danh sách), `providers models ID`, `providers test ID`, `providers logout ID`.
+
 ## Plugin
 
 CLI dùng chung plugin với Desktop: `open-harness plugins list|install|remove|restore|enable|disable|config|action|call|audit`. Trong Build, model thấy tool của plugin đang bật và tool gửi ra ngoài đi qua màn duyệt Y/N; Plan và **run** chỉ có tool đọc. Xem [Plugin API](plugins.md).
