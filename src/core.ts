@@ -28,11 +28,19 @@ export type VaultSearchResult = {
   skippedFiles: number;
   truncated: boolean;
 };
-export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; codeMode: boolean; webSearch: boolean; agentWorkspace: string };
+export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; codeMode: boolean; webSearch: boolean; agentWorkspace: string; agent: string };
+/** An agent of the mode select (src-tauri/src/agent/agents.rs): the app's own or a plugin's. */
+export type AgentOption = { id: string; name: string; description: string; base: "chat" | "agent" | "code"; plugin: string | null };
+/** The app's own agents, until the native side lists them with the plugins' agents. */
+export const builtinAgents: AgentOption[] = [
+  { id: "chat", name: "Chat", description: "", base: "chat", plugin: null },
+  { id: "agent", name: "Agent", description: "", base: "agent", plugin: null },
+  { id: "code", name: "Code", description: "", base: "code", plugin: null },
+];
 export type RunUsage = { thinkingTokens: number; answerTokens: number; budget: number };
 export const defaultInference: InferenceSettings = {
   systemPrompt: "You are a helpful assistant.",
-  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, codeMode: false, webSearch: false, agentWorkspace: "",
+  temperature: 0.7, topP: 0.9, topK: 40, repeatPenalty: 1.1, numPredict: 2048, seed: null, autoCompact: true, agentMode: false, codeMode: false, webSearch: false, agentWorkspace: "", agent: "",
 
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
@@ -73,6 +81,7 @@ export const core = {
   /** Text of a PDF/DOCX file attached in the composer (src-tauri/src/documents.rs). */
   extractDocument: (bytes: Uint8Array, kind: "pdf" | "docx") =>
     invoke<string>("extract_document", bytes, { headers: { "x-document-kind": kind } }),
+  agents: () => invoke<AgentOption[]>("agent_list"),
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
