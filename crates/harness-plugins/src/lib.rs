@@ -38,10 +38,14 @@ pub trait Services: Send + Sync {
     }
     /// One chat answer for `host.chat`: `messages` in Ollama's shape (system, user,
     /// assistant), no tools. Returns the text and the model that answered. Requests to an
-    /// online model must go through the privacy filter.
-    fn complete(&self, _model: Option<&str>, _messages: &[Value]) -> Result<(String, String), String> {
+    /// online model must go through the privacy filter, masked in a privacy session of
+    /// `conversation` alone, so a placeholder can only be restored to text from the same
+    /// conversation (one Discord thread never gets another person's data back).
+    fn complete(&self, _conversation: &str, _model: Option<&str>, _messages: &[Value]) -> Result<(String, String), String> {
         Err("Ứng dụng này chưa hỗ trợ host.chat.".into())
     }
+    /// `conversation` was reset or dropped: its privacy session can go.
+    fn forget(&self, _conversation: &str) {}
 }
 
 /// Plugins shipped inside the binary: installed on first run, restorable after removal.

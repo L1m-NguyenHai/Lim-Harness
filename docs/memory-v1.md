@@ -10,7 +10,7 @@ Markdown là nguồn chính của memory; SQLite giữ transcript, cấu hình v
 
 1. Chạy desktop bằng `start.ps1`, chọn vault trong Cài đặt.
 2. Mở **Bộ nhớ → Bật bộ nhớ cho vault**. Hai tùy chọn **Dùng memory khi trả lời** và **Tự ghi nhớ sau hội thoại** được bật; có thể tắt riêng từng tùy chọn.
-3. Chat hoặc bấm **Thêm memory**. Sau câu trả lời hoàn tất, Lim xử lý memory khi model rảnh. Thông báo cập nhật chỉ hiện sau khi native xác nhận ghi.
+3. Chat hoặc bấm **Thêm memory**. Sau câu trả lời hoàn tất, Lim xử lý memory khi model rảnh. Lượt chat với model online (Ollama `-cloud`/`:cloud`, ChatGPT) không được tự ghi nhớ, vì bước trích memory phải đọc hội thoại gốc chưa che. Thông báo cập nhật chỉ hiện sau khi native xác nhận ghi.
 4. Mở vault trong Obsidian, vào `LimMemory/index.md`. App có thêm/sửa/ghim/quên và xem nguồn/lịch sử.
 
 Vault đã kết nối từ bản cũ vẫn chỉ đọc đến khi bật tính năng. Cấu hình memory lưu riêng theo vault; chỉ ghi trong `LimMemory/`. Ghi chú localStorage cũ vẫn là mục riêng, không tự di chuyển.

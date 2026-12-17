@@ -23,7 +23,7 @@ impl Services for TestServices {
         "cli"
     }
     fn log(&self, _: &str, _: &str) {}
-    fn complete(&self, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+    fn complete(&self, _: &str, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
         let last = messages.last().and_then(|m| m["content"].as_str()).unwrap_or_default();
         Ok((format!("trả lời: {last}"), model.unwrap_or("test-model").to_string()))
     }

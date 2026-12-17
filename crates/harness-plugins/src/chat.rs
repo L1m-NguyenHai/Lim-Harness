@@ -48,14 +48,18 @@ struct Inner {
 }
 
 impl Inner {
-    fn touch(&mut self, key: &str) {
+    /// Marks `key` as the newest conversation; returns the ones dropped to stay in bounds.
+    fn touch(&mut self, key: &str) -> Vec<String> {
         self.order.retain(|item| item != key);
         self.order.push_back(key.to_string());
+        let mut dropped = Vec::new();
         while self.order.len() > MAX_CONVERSATIONS {
             if let Some(old) = self.order.pop_front() {
                 self.history.remove(&old);
+                dropped.push(old);
             }
         }
+        dropped
     }
 }
 
@@ -80,16 +84,19 @@ impl Chats {
         }
         let model = ask.model.as_deref().map(str::trim).filter(|m| !m.is_empty() && m.len() <= 200);
         let key = format!("{plugin}\u{1f}{conversation}");
-        let messages = {
+        let (messages, dropped) = {
             let mut inner = self.inner.lock().map_err(|_| "Bộ nhớ hội thoại không khả dụng.")?;
             if ask.reset {
                 inner.history.remove(&key);
                 inner.order.retain(|item| item != &key);
+                drop(inner);
+                services.forget(&key);
+                inner = self.inner.lock().map_err(|_| "Bộ nhớ hội thoại không khả dụng.")?;
                 if ask.text.trim().is_empty() {
                     return Ok(json!({"text": "", "reset": true}));
                 }
             }
-            inner.touch(&key);
+            let dropped = inner.touch(&key);
             let history = inner.history.entry(key.clone()).or_default();
             if ask.regenerate {
                 if history.last().is_some_and(|(role, _)| role == "assistant") {
@@ -113,9 +120,12 @@ impl Chats {
             }
             let mut messages = vec![json!({"role": "system", "content": system})];
             messages.extend(history.iter().map(|(role, content)| json!({"role": role, "content": content})));
-            messages
+            (messages, dropped)
         };
-        let result = services.complete(model, &messages);
+        for old in &dropped {
+            services.forget(old);
+        }
+        let result = services.complete(&key, model, &messages);
         let mut inner = self.inner.lock().map_err(|_| "Bộ nhớ hội thoại không khả dụng.")?;
         let history = inner.history.entry(key).or_default();
         match result {
@@ -148,6 +158,8 @@ mod tests {
     struct Echo {
         seen: StdMutex<Vec<Vec<Value>>>,
         fail: StdMutex<bool>,
+        conversations: StdMutex<Vec<String>>,
+        forgotten: StdMutex<Vec<String>>,
     }
 
     impl Services for Echo {
@@ -160,13 +172,17 @@ mod tests {
         fn surface(&self) -> &'static str {
             "cli"
         }
-        fn complete(&self, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+        fn complete(&self, conversation: &str, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+            self.conversations.lock().unwrap().push(conversation.to_string());
             if *self.fail.lock().unwrap() {
                 return Err("Ollama tắt.".into());
             }
             self.seen.lock().unwrap().push(messages.to_vec());
             let last = messages.last().unwrap()["content"].as_str().unwrap().to_string();
             Ok((format!("đáp: {last} #{}", messages.len()), model.unwrap_or("mặc định").into()))
+        }
+        fn forget(&self, conversation: &str) {
+            self.forgotten.lock().unwrap().push(conversation.to_string());
         }
     }
 
@@ -211,5 +227,26 @@ mod tests {
         assert_eq!(seen[1]["role"], "user");
         assert!(chats.ask("discord", ask("", "x"), &echo).is_err());
         assert!(chats.ask("discord", ask("c", &"x".repeat(MAX_TEXT + 1)), &echo).is_err());
+    }
+
+    #[test]
+    fn each_conversation_has_its_own_privacy_session_and_it_is_forgotten() {
+        let chats = Chats::default();
+        let echo = Echo::default();
+        chats.ask("discord", ask("thread-a", "email tôi là a@example.com"), &echo).unwrap();
+        chats.ask("discord", ask("thread-b", "chào"), &echo).unwrap();
+        chats.ask("slack", ask("thread-a", "chào"), &echo).unwrap();
+        let seen = echo.conversations.lock().unwrap().clone();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[0] != seen[1] && seen[0] != seen[2], "{seen:?}");
+        assert!(echo.forgotten.lock().unwrap().is_empty());
+        // Reset forgets the session of that conversation only.
+        chats.ask("discord", Ask { reset: true, ..ask("thread-a", "") }, &echo).unwrap();
+        assert_eq!(*echo.forgotten.lock().unwrap(), [seen[0].clone()]);
+        // Conversations dropped to stay in bounds are forgotten too.
+        for i in 0..MAX_CONVERSATIONS {
+            chats.ask("discord", ask(&format!("c{i}"), "x"), &echo).unwrap();
+        }
+        assert!(echo.forgotten.lock().unwrap().contains(&seen[1]));
     }
 }

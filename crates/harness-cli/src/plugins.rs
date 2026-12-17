@@ -77,7 +77,8 @@ impl Services for CliServices {
 
     /// `host.chat`: one answer from the plugin's model, else `--model`, else the workspace's.
     /// Runs on a plugin thread, so it gets its own small runtime.
-    fn complete(&self, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+    fn complete(&self, _conversation: &str, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+        // Each answer masks with a new shield, so no placeholder outlives its own request.
         let model = match model {
             Some(model) => model.to_string(),
             None => MODEL

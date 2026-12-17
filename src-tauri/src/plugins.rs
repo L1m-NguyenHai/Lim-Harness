@@ -84,7 +84,7 @@ impl Services for DesktopServices {
 
     /// `host.chat` on the desktop: an Ollama model (local or -cloud), through the privacy
     /// filter when it runs online. Other providers' models run from the CLI.
-    fn complete(&self, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+    fn complete(&self, conversation: &str, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
         let model = match model {
             Some(model) => model.to_string(),
             None => self.runtime.store.setting("model")?,
@@ -96,17 +96,29 @@ impl Services for DesktopServices {
             return Err("Bot trên desktop dùng model Ollama (trên máy hoặc -cloud). Model của nhà cung cấp khác chạy được với CLI: open-harness plugins listen discord.".into());
         }
         let runtime = self.runtime.clone();
+        let conversation = conversation.to_string();
         tauri::async_runtime::block_on(async move {
             let _model = runtime.model_gate.try_read().map_err(|_| "Cookbook đang chuẩn bị model. Hãy thử lại.")?;
             let request = json!({"model": model, "stream": false, "messages": messages,
                 "options": {"num_ctx": 8192, "num_predict": 1536}});
-            let reply = crate::privacy::post_chat(&runtime, "plugin", request, Duration::from_secs(300))
+            let session = privacy_session(&conversation);
+            let reply = crate::privacy::post_chat(&runtime, &session, request, Duration::from_secs(300))
                 .await
                 .map_err(|error| format!("Model chưa trả lời: {error}."))?;
             let text = draft_text(&reply)?;
             Ok((text, model))
         })
     }
+
+    fn forget(&self, conversation: &str) {
+        self.runtime.privacy.shield.forget(&privacy_session(conversation));
+    }
+}
+
+/// The privacy session of one `host.chat` conversation: placeholders are numbered and
+/// restored within it alone, never across Discord threads or people.
+fn privacy_session(conversation: &str) -> String {
+    format!("plugin-chat\u{1f}{conversation}")
 }
 
 fn draft_request(model: &str, system: &str, prompt: &str) -> Value {
