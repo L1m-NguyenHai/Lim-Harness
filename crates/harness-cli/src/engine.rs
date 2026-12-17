@@ -273,6 +273,8 @@ pub async fn generate(
         }
         let mut restore = None;
         if let Some((shield, session)) = turn.shield {
+            // Refused before anything is masked or reported (the backend checks again).
+            harness_privacy::network::allow(harness_privacy::network::Purpose::Model, turn.model, "model")?;
             let report = shield.protect_request(session, &mut request).await?;
             restore = Some(shield.restorer(session));
             let _ = events.send(Event::Masked(report)).await;
@@ -490,6 +492,7 @@ mod tests {
             }
             seen
         });
+        harness_privacy::network::isolate_for_tests();
         let backend = Backend::Remote {
             client: reqwest::Client::new(),
             route: harness_core::providers::Route { base, api: harness_core::providers::Api::ChatCompletions, model: "big-pickle".into() },
@@ -527,6 +530,7 @@ mod tests {
 
     #[tokio::test]
     async fn online_turns_send_masked_text_and_show_restored_answers() {
+        harness_privacy::network::isolate_for_tests();
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

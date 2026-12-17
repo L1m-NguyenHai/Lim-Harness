@@ -48,6 +48,27 @@ Công cụ tìm kiếm, trang web và dịch vụ của plugin cần văn bản 
 - **Plugin (`host.http`):** tool chạy không cần hỏi (tool đọc) và bước `validate`, `status` gửi giá trị như trên thì **bị chặn**. Tool đã được duyệt, hành động người dùng bấm và phần chạy nền người dùng bật thì được gửi, vì đó là chủ ý của người dùng. Mọi request đều được ghi vào `plugin-data/<id>/egress.jsonl` (200 dòng gần nhất): lúc gửi, gọi từ đâu, máy chủ, phương thức, số byte, loại giá trị riêng tư, đã gửi hay đã chặn. Không ghi giá trị. Xem trong trang plugin (**Dữ liệu gửi ra ngoài**) hoặc `open-harness plugins egress ID`. Trên CLI chỉ kiểm giá trị có cấu trúc; giá trị đã che trong hội thoại mới được kiểm trên desktop.
 - Chưa kiểm: `host.ws` (WebSocket) của plugin và link mở bằng số `[i]` trên trang đang xem.
 
+## Chỉ chạy trên máy và nhật ký kết nối
+
+Một công tắc chung cho app và CLI (`%LOCALAPPDATA%\OpenHarness\network.json`, mã ở `crates/harness-privacy/src/network.rs`). Khi bật, **không gì rời khỏi máy**; mỗi kết nối bị từ chối ngay tại chỗ nó bắt đầu:
+
+| Loại | Ở đâu |
+|---|---|
+| Model online | Ollama `-cloud`/`:cloud` và endpoint không phải máy này, ChatGPT, OpenCode Zen/OpenAI/OpenRouter (CLI) |
+| Tìm web, trang web | Tool `web_search`, `fetch_url`, `browser_*`; khung trình duyệt (cả link bấm trong trang). Bật chế độ thì các tab đang mở được đóng |
+| Danh mục, tải về | Cookbook đọc ollama.com/Hugging Face, `ollama pull`, AirLLM, cài Ollama, SearXNG, NER Python |
+| Đăng nhập | ChatGPT, OAuth của plugin |
+| Plugin | `host.http`, `host.ws`, relay OAuth |
+
+App đọc lại công tắc tối đa mỗi giây một lần, nên bật ở app thì CLI đang chạy cũng tuân theo, và ngược lại. Danh mục model vẫn dùng bản cache khi không đọc online được.
+
+Mọi kết nối được làm hoặc bị chặn đều ghi vào `%LOCALAPPDATA%\OpenHarness\outbound.jsonl` (giữ khoảng 1 000 dòng gần nhất): lúc nào, từ app hay CLI, để làm gì, tới máy chủ nào (chỉ host, không có đường dẫn hay tham số), gọi từ đâu, bao nhiêu byte, loại giá trị đã che (model) hoặc tìm thấy (plugin), đã gửi hay đã chặn. **Không ghi nội dung.**
+
+- **Desktop:** Cài đặt → **Kết nối ra ngoài**: công tắc và 50 kết nối gần nhất.
+- **CLI:** `open-harness privacy local-only [on|off]`, `open-harness privacy outbound [N]`. Thanh trạng thái TUI hiện `● chỉ trên máy`.
+
+Không tính là ra ngoài: Ollama và SearXNG chạy trên máy (`127.0.0.1`), mở link bằng trình duyệt hệ thống (người dùng bấm), MCP server của CLI (nói chuyện qua stdio với agent trên cùng máy; kết quả vẫn qua bộ lọc).
+
 ## NER
 
 Có hai engine, chọn trong cài đặt hoặc bằng `open-harness privacy engine onnx|python`. Đổi engine thì NER tắt cho tới khi cài và bật lại.
@@ -112,6 +133,8 @@ open-harness privacy install
 open-harness privacy model REPO [REVISION]
 open-harness privacy threshold 0.6
 open-harness privacy log
+open-harness privacy local-only on
+open-harness privacy outbound
 ```
 
 Trong TUI, model online được ghi `online · lọc riêng tư` ở dòng trạng thái. Mỗi lượt hiện loại và số lượng đã che. `run --jsonl` có thêm sự kiện `{"type":"masked",...}`.

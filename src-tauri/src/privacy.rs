@@ -2,7 +2,7 @@
 //! request to a model that does not run on this machine.
 use crate::runtime::Runtime;
 pub use harness_privacy::Report;
-use harness_privacy::{ner::Ner, Shield};
+use harness_privacy::{network::{self, Purpose}, ner::Ner, Shield};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
@@ -46,9 +46,24 @@ pub(crate) async fn guard(runtime: &Runtime, session: &str, model: &str, request
     if !online(model) {
         return Ok(false);
     }
+    network::allow(Purpose::Model, model, "ollama")?;
     let report = runtime.privacy.shield.protect_request(session, request).await?;
     runtime.store.log_privacy("ollama", model, &report, true)?;
+    sent_to_model(model, "ollama", request.to_string().len(), &report);
     Ok(true)
+}
+
+/// The network log line of a masked request to an online model.
+pub(crate) fn sent_to_model(model: &str, via: &str, bytes: usize, report: &harness_privacy::Report) {
+    network::record(network::Entry {
+        purpose: Some(Purpose::Model),
+        target: model.to_string(),
+        via: via.to_string(),
+        bytes: bytes as u64,
+        kinds: report.counts.keys().cloned().collect(),
+        outcome: "sent".into(),
+        ..Default::default()
+    });
 }
 
 /// A non-streamed `/api/chat` call that goes through the shield when the model is online;

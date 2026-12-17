@@ -109,6 +109,7 @@ impl Accounts {
 
     /// Browser sign-in to the ChatGPT plan; keeps the refresh token. Returns the email.
     pub async fn chatgpt_login(&self, open: impl FnOnce(&str) -> Result<(), String>) -> Result<String, String> {
+        harness_privacy::network::connect(harness_privacy::network::Purpose::SignIn, "https://auth.openai.com", "chatgpt")?;
         // The client OpenAI issued on an earlier attempt is reused, even one whose exchange failed.
         let client = self.account().map(|a| a.client_id).or_else(|| self.get("chatgpt", "client"));
         let secrets = &self.secrets;

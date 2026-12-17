@@ -211,6 +211,7 @@ async fn list(client: &reqwest::Client, all: bool) -> Result<u8, String> {
 }
 
 async fn pull(client: &reqwest::Client, model: &str) -> Result<(), String> {
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://registry.ollama.ai", model)?;
     let tty = io::stdout().is_terminal();
     let mut last = String::new();
     let result = core::pull(client, BASE, model, |event| {
@@ -291,6 +292,7 @@ async fn prepare_at(client: &reqwest::Client, base: &str, model: &str, mut progr
     core::valid_model(model)?;
     let installed = core::models(client, base, "/api/tags").await?;
     if !installed.iter().any(|m| core::same_model(m, model)) {
+        harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://registry.ollama.ai", model)?;
         let mut last = String::new();
         core::pull(client, base, model, |event| {
             let status = event["status"].as_str().unwrap_or_default();

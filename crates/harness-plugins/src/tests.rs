@@ -44,6 +44,7 @@ fn temp() -> Temp {
 }
 
 fn host(root: &Path) -> (PluginHost, Arc<secrets::MemorySecrets>) {
+    harness_privacy::network::isolate_for_tests();
     let secrets = Arc::new(secrets::MemorySecrets::default());
     (PluginHost::with_secrets(root.to_path_buf(), Arc::new(TestServices), secrets.clone()), secrets)
 }

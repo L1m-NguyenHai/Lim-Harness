@@ -142,6 +142,7 @@ fn update_tab(id: u32, change: impl FnOnce(&mut Tab)) {
 }
 
 async fn create_tab(url: Url) -> Result<u32, String> {
+    harness_privacy::network::allow(harness_privacy::network::Purpose::Page, url.as_str(), "browser")?;
     let app = app()?;
     let window = app.get_window("main").ok_or("Không tìm thấy cửa sổ chính")?;
     let (id, bounds) = {
@@ -159,6 +160,11 @@ async fn create_tab(url: Url) -> Result<u32, String> {
     // tabs while the user may be typing). Clicking into the page focuses it as usual.
     let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
         .focused(false)
+        // A link clicked inside a page: no new page loads in local-only mode.
+        .on_navigation(|url| {
+            !matches!(url.scheme(), "http" | "https")
+                || harness_privacy::network::allow(harness_privacy::network::Purpose::Page, url.as_str(), "browser").is_ok()
+        })
         .on_page_load(move |_, payload| {
             let url = payload.url().to_string();
             let loading = matches!(payload.event(), PageLoadEvent::Started);
@@ -728,6 +734,7 @@ pub async fn browser_focus_main() {
 #[tauri::command]
 pub async fn browser_open(url: String, new_tab: bool) -> Result<(), String> {
     let url = normalize_url(&url).or_else(|_| search_url(&url))?;
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Page, url.as_str(), "browser")?;
     let current = lock().active;
     match current {
         Some(id) if !new_tab => {
@@ -759,6 +766,15 @@ pub async fn browser_select(id: u32) -> Result<(), String> {
     select(id)?;
     publish(false);
     Ok(())
+}
+
+/// Closes every tab (local-only mode was turned on: open pages would keep loading).
+pub fn close_all() {
+    let ids: Vec<u32> = lock().tabs.iter().map(|t| t.id).collect();
+    for id in ids {
+        let _ = close(id);
+    }
+    publish(false);
 }
 
 #[tauri::command]
