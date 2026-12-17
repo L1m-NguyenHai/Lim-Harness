@@ -387,9 +387,12 @@ pub fn finish_turn(
     let path = memory_target(runtime)?;
     let config = settings(runtime, &path)?;
     let generation = runtime.store.setting("memory_generation")?;
+    // Extraction sends the raw transcript to the turn's model; an online model saw only the
+    // masked turn, so it never mines memories (background work stays on this machine).
     let job = if status == "completed"
         && config.enabled
         && config.auto_memory
+        && !crate::privacy::online(model)
         && target.as_ref() == Some(&(path.clone(), generation.clone()))
     {
         let mut messages = runtime.store.messages(session)?;
@@ -732,6 +735,9 @@ async fn extract_from_url(
     job: &MemoryJob,
     url: &str,
 ) -> Result<Extraction, String> {
+    if crate::privacy::online(&job.model) {
+        return Err("Không trích memory bằng model online: hội thoại gốc chưa che không rời máy.".into());
+    }
     let list = memory::list(&job.vault)?;
     if list.truncated || !list.diagnostics.is_empty() {
         return Err("Kho memory có tệp lỗi hoặc vượt giới hạn; sửa trước khi tự ghi.".into());
@@ -1477,6 +1483,25 @@ mod tests {
         let mut value = serde_json::to_value(op).unwrap();
         value.as_object_mut().unwrap().remove("revision");
         json!({"operations":[value]})
+    }
+
+    #[tokio::test]
+    async fn online_models_never_get_the_raw_transcript_for_memories() {
+        let f = Fixture::new();
+        let runtime = f.runtime();
+        let session = runtime.store.create_session().unwrap();
+        let run = Uuid::new_v4().to_string();
+        let cloud = "gpt-oss:120b-cloud";
+        let (_, mut assistant) = runtime.store.begin(&session.id, &run, cloud, "Email của tôi là an@example.com").unwrap();
+        assistant.text = "Đã ghi nhận.".into();
+        assistant.status = Some("completed".into());
+        finish_turn(&runtime, &session.id, &assistant, "completed", None, cloud, 8192, capture_target(&runtime).unwrap()).unwrap();
+        assert!(runtime.store.memory_jobs().unwrap().iter().all(|job| job.id != run), "a job was queued for an online model");
+        // A job left from before (or written by hand) is refused before any request.
+        let mut job = enqueue(&runtime, "Tôi thích trà xanh", "ok");
+        job.model = cloud.into();
+        let Err(error) = extract_from_url(&runtime, &job, "http://127.0.0.1:9/api/chat").await else { panic!("extraction ran with an online model") };
+        assert!(error.contains("model online"), "{error}");
     }
 
     #[tokio::test]

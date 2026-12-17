@@ -1,17 +1,22 @@
 {
   "id": "discord",
   "name": "Discord",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "api": 1,
   "entry": "main.js",
-  "description": "Đọc và gửi tin trong kênh văn bản Discord qua bot của cậu.",
+  "description": "Bot Discord hai chiều: trả lời khi được mention hoặc nhắn riêng, slash command, nút bấm và thread riêng; kèm tool đọc và gửi tin.",
   "author": "Open Harness",
   "icon": "icon.svg",
   "permissions": {
     "http": [
       "https://discord.com"
     ],
-    "secrets": true
+    "ws": [
+      "wss://gateway.discord.gg",
+      "wss://*.discord.gg"
+    ],
+    "secrets": true,
+    "chat": true
   },
   "settings": [
     {
@@ -19,7 +24,28 @@
       "label": "Bot token",
       "type": "secret",
       "required": true,
-      "help": "Tạo bot trong Discord Developer Portal, mời bot vào máy chủ. Bật Message Content Intent nếu muốn đọc tin."
+      "help": "Tạo bot trong Discord Developer Portal, mời bot vào máy chủ với scope bot và applications.commands. Bật Message Content Intent để bot đọc tin trong thread của nó."
+    },
+    {
+      "key": "allowedUsers",
+      "label": "Người được dùng bot",
+      "type": "text",
+      "help": "ID người dùng Discord, cách nhau bằng dấu phẩy. Để trống: chỉ chủ ứng dụng bot.",
+      "placeholder": "123456789012345678, 234567890123456789"
+    },
+    {
+      "key": "allowedChannels",
+      "label": "Kênh được trả lời",
+      "type": "text",
+      "help": "ID kênh, cách nhau bằng dấu phẩy. Để trống: mọi kênh bot thấy. Tin nhắn riêng luôn được trả lời nếu người gửi được phép.",
+      "placeholder": "345678901234567890"
+    },
+    {
+      "key": "model",
+      "label": "Model trả lời",
+      "type": "text",
+      "help": "Ví dụ qwen3:8b hoặc opencode:big-pickle. Để trống: model đang chọn trong app. Đổi nhanh bằng /model trong Discord.",
+      "placeholder": "qwen3:8b"
     }
   ],
   "actions": [
@@ -32,6 +58,10 @@
       "label": "Ngắt kết nối"
     }
   ],
+  "listener": {
+    "label": "Chạy bot",
+    "help": "Bot trả lời trong Discord khi Open Harness đang mở. Chỉ trò chuyện: bot không đọc tệp hay chạy tool trên máy."
+  },
   "tools": [
     {
       "name": "discord_read",

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Puzzle, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Play, Puzzle, Search, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./plugins.css";
 
@@ -10,9 +10,13 @@ type Action = { id: string; label: string; help: string };
 type Tool = { name: string; description: string; approval: boolean; title: string };
 type Manifest = {
   id: string; name: string; version: string; description: string; author: string; icon: string;
-  permissions: { http: string[]; secrets: boolean; oauth: boolean; llm: boolean };
+  permissions: { http: string[]; secrets: boolean; oauth: boolean; llm: boolean; ws?: string[]; chat?: boolean };
   settings: Setting[]; actions: Action[]; tools: Tool[];
+  listener?: { label: string; help: string };
 };
+/** What the plugin writes about its background part (plugins/discord: setListener). */
+type ListenerReport = { state?: "connecting" | "running" | "stopped" | "error"; bot?: string | null; guilds?: number; error?: string | null } | null;
+type Background = { running: boolean; error: string | null; logs: string[]; listener: ListenerReport };
 type Plugin = {
   id: string; manifest: Manifest | null; enabled: boolean; bundled: boolean;
   config: Record<string, string>; secretsSet: string[];
@@ -39,6 +43,8 @@ function permissionText(permissions: Manifest["permissions"]) {
   if (permissions.secrets) parts.push("lưu bí mật");
   if (permissions.oauth) parts.push("đăng nhập OAuth");
   if (permissions.llm) parts.push("dùng model cục bộ");
+  for (const origin of permissions.ws ?? []) parts.push(origin.replace(/^wss:\/\//, "kết nối "));
+  if (permissions.chat) parts.push("trả lời bằng model (chỉ trò chuyện)");
   return parts.length ? parts.join(" · ") : "Không cần quyền nào";
 }
 
@@ -289,6 +295,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
           </button>)}
         </div>}
         <Message feedback={feedback} target={plugin.id} />
+        {manifest.listener && <ListenerPanel plugin={plugin} listener={manifest.listener} session={session} working={working} />}
         {manifest.tools.length > 0 && <div>
           <h4>Tool cho Agent</h4>
           <ul className="plugin-tools">
@@ -323,4 +330,65 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
       </div>
     </div>
   </section>;
+}
+
+const listenerText: Record<string, string> = { connecting: "Đang kết nối", running: "Đang chạy", stopped: "Đã dừng", error: "Lỗi" };
+
+/** Start/stop for a plugin's background part (the Discord bot), with its last log lines. */
+function ListenerPanel({ plugin, listener, session, working }: {
+  plugin: Plugin; listener: { label: string; help: string }; session: string; working: boolean;
+}) {
+  const [state, setState] = useState<Background | null>(null);
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      const all = await invoke<Record<string, Background>>("plugin_listen_status");
+      setState(all[plugin.id] ?? null);
+    } catch (reason) {
+      setProblem(String(reason));
+    }
+  }, [plugin.id]);
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 2000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const running = !!state?.running;
+  const phase = running ? state?.listener?.state ?? "connecting" : state?.error ? "error" : "stopped";
+  const toggle = async () => {
+    setPending(true);
+    setProblem("");
+    try {
+      await invoke(running ? "plugin_listen_stop" : "plugin_listen_start", running ? { id: plugin.id } : { id: plugin.id, session });
+    } catch (reason) {
+      setProblem(String(reason));
+    } finally {
+      setPending(false);
+      void refresh();
+    }
+  };
+  const detail = running && state?.listener?.bot
+    ? `${state.listener.bot}${state.listener.guilds !== undefined ? ` · ${state.listener.guilds} máy chủ` : ""}`
+    : "";
+
+  return <div className="plugin-listener">
+    <h4>Chạy nền</h4>
+    <div className="plugin-listener-row">
+      <span className={`plugin-listener-state ${phase}`} role="status">
+        <span className="dot" aria-hidden="true" /> {listenerText[phase] ?? phase}{detail ? ` · ${detail}` : ""}
+      </span>
+      <button type="button" className={running ? "secondary-button" : "primary-button"} disabled={pending || working || !plugin.enabled} onClick={() => void toggle()}>
+        {running ? <><Square size={13} aria-hidden="true" /> Dừng</> : <><Play size={13} aria-hidden="true" /> {listener.label}</>}
+      </button>
+    </div>
+    {listener.help && <p className="plugin-muted">{listener.help}</p>}
+    {(problem || state?.error) && <p className="plugin-message error" role="alert">{problem || state?.error}</p>}
+    {state && state.logs.length > 0 && <ol className="plugin-listener-log" aria-label="Nhật ký chạy nền">
+      {state.logs.slice(-20).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+    </ol>}
+  </div>;
 }

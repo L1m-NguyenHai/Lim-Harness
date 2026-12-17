@@ -85,6 +85,9 @@ pub fn run() {
             plugins::plugin_configure,
             plugins::plugin_action,
             plugins::plugin_audit,
+            plugins::plugin_listen_start,
+            plugins::plugin_listen_stop,
+            plugins::plugin_listen_status,
             report::report_search,
             report::report_draft,
             report::report_preview,
@@ -162,6 +165,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 airllm::airllm_stop();
                 searxng::stop();
+                plugins::stop_listeners();
             }
         });
 }

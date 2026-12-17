@@ -495,3 +495,18 @@ button.plugin-row:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+.plugin-listener { display: grid; gap: 8px; }
+.plugin-listener h4 { margin: 0; }
+.plugin-listener-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.plugin-listener-row button { display: inline-flex; align-items: center; gap: 6px; }
+.plugin-listener-state { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.plugin-listener-state .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.plugin-listener-state.running .dot { background: #2f9e44; box-shadow: 0 0 0 3px rgba(47, 158, 68, 0.18); }
+.plugin-listener-state.connecting .dot { background: #e8a317; animation: plugin-listener-pulse 1.2s ease-in-out infinite; }
+.plugin-listener-state.error .dot { background: #d64545; }
+.plugin-listener-log { margin: 0; padding: 8px 10px; list-style: none; max-height: 180px; overflow: auto; border-radius: 8px;
+  background: var(--surface); font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.plugin-listener-log li { white-space: pre-wrap; overflow-wrap: anywhere; }
+@keyframes plugin-listener-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .plugin-listener-state.connecting .dot { animation: none; } }
