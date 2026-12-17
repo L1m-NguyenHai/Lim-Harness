@@ -40,7 +40,7 @@ export function DatabaseView() {
 
 function SchemaList({ schema }: { schema: DatabaseSchema }) {
   return <>
-    <p className="db-path">{schema.path} · {schema.tables.length} bảng</p>
+    <p className="db-path">{schema.path} · {schema.tables.length} bảng · {schema.encrypted ? "mã hoá SQLCipher (AES-256), khoá trong Windows Credential Manager" : "chưa mã hoá"}</p>
     <div className="db-tables">
       {schema.tables.map((table) => <article key={table.name} className="db-table">
         <header><strong>{table.name}</strong><span>{table.rows.toLocaleString("vi-VN")} dòng</span></header>

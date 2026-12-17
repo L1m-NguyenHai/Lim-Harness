@@ -73,6 +73,22 @@ Mọi kết nối được làm hoặc bị chặn đều ghi vào `%LOCALAPPDAT
 
 Không tính là ra ngoài: Ollama và SearXNG chạy trên máy (`127.0.0.1`), mở link bằng trình duyệt hệ thống (người dùng bấm), MCP server của CLI (nói chuyện qua stdio với agent trên cùng máy; kết quả vẫn qua bộ lọc).
 
+## Dữ liệu lưu trên máy
+
+| Dữ liệu | Ở đâu | Bảo vệ |
+|---|---|---|
+| Phiên, tin nhắn, ảnh, memory (kho DB), nhật ký lọc của app | `%APPDATA%\dev.lim.harness\harness.sqlite3` | Mã hoá SQLCipher |
+| Phiên và lượt chat của CLI | `%LOCALAPPDATA%\OpenHarness\cli\harness.sqlite3` | Mã hoá SQLCipher |
+| Memory trong vault Obsidian | `LimMemory/` trong vault | Markdown thường, để Obsidian đọc được. Muốn mã hoá thì dùng BitLocker cho ổ đĩa |
+| Nhật ký kết nối, nhật ký plugin | `%LOCALAPPDATA%\OpenHarness\outbound.jsonl`, `plugin-data/` | Không chứa nội dung |
+| Khoá API, token plugin, khoá DB | Windows Credential Manager | DPAPI của Windows |
+
+- **Mã hoá:** SQLCipher 4 (AES-256-CBC, HMAC-SHA512 từng trang; WAL cũng được mã hoá). Khoá là 256 bit ngẫu nhiên, sinh lần đầu và cất trong Windows Credential Manager dưới tên `OpenHarness/DatabaseKey`. App và CLI dùng chung khoá này. Windows bảo vệ khoá bằng mật khẩu đăng nhập, nên ổ đĩa bị tháo ra, bản sao lưu, thư mục đồng bộ cloud hay tài khoản Windows khác đều không đọc được DB. Phần mềm độc hại chạy dưới chính tài khoản của người dùng thì vẫn đọc được: mã hoá này không chống được kiểu tấn công đó. Mã ở `crates/harness-store`.
+- **DB cũ:** DB chưa mã hoá được chuyển sang bản mã hoá ở lần mở đầu tiên. File cũ được ghi đè bằng số 0 rồi mới xoá.
+- **Mất khoá là mất dữ liệu:** khoá không được lưu ở nơi nào khác. Xoá mục `OpenHarness/DatabaseKey` trong Credential Manager thì không mở lại được DB.
+- **Xoá:** DB bật `secure_delete`, nên dòng bị xoá được ghi đè ngay trong file. Xoá một phiên thì WAL cũng được dọn. "Reset dữ liệu DB" mặc định **xoá hẳn**: xoá dữ liệu, dựng lại file (`VACUUM`), dọn WAL, và xoá cả các bản sao lưu từ lần reset trước. Bản sao lưu chỉ được tạo khi người dùng chọn, và cũng được mã hoá. Trên SSD, khối dữ liệu cũ có thể còn trong ổ ở mức phần cứng, nhưng đó là dữ liệu đã mã hoá.
+- **Xem:** Cài đặt → Kho bộ nhớ → cấu trúc DB ghi DB đã mã hoá hay chưa. `open-harness privacy status` ghi trạng thái của DB CLI.
+
 ## NER
 
 Có hai engine, chọn trong cài đặt hoặc bằng `open-harness privacy engine onnx|python`. Đổi engine thì NER tắt cho tới khi cài và bật lại.
@@ -149,3 +165,4 @@ Trong TUI, model online được ghi `online · lọc riêng tư` ở dòng tr�
 - Model online có thể không giữ đúng nhãn (viết sai, dịch nhãn). Khi đó nhãn được hiện nguyên văn.
 - Engine ONNX vẫn bỏ sót: F1 theo nhãn trên `test_fresh` thấp nhất ở địa chỉ (khoảng 0,76). Tên đăng nhập và định danh mạng có rất ít mẫu huấn luyện nên ít được bắt. Lỗi khác thường gặp là xác định sai ranh giới thực thể.
 - Bộ cài NER Python chỉ có cho Windows.
+- Vault Obsidian không được mã hoá. Mã hoá DB không chống được phần mềm chạy dưới chính tài khoản Windows của người dùng.

@@ -43,10 +43,11 @@ impl Store {
             None
         };
 
-        let db = Connection::open(directory.join("harness.sqlite3")).map_err(db_error)?;
+        // Encrypted with SQLCipher; a plain database from before is converted here.
+        let db = harness_store::open(&directory.join("harness.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(2)).map_err(db_error)?;
         db.execute_batch(
-            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;
+            "PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS workspaces (
                root TEXT PRIMARY KEY, model TEXT, active_session TEXT
              );
@@ -379,7 +380,7 @@ impl Store {
     }
 }
 
-fn data_dir() -> Result<PathBuf, String> {
+pub(crate) fn data_dir() -> Result<PathBuf, String> {
     if let Some(path) = env::var_os("OPEN_HARNESS_DATA_DIR").filter(|path| !path.is_empty()) {
         let path = PathBuf::from(path);
         return if path.is_absolute() {

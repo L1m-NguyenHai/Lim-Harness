@@ -56,6 +56,16 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
                 if ner.ready() { "đã cài" } else { "chưa cài" }
             );
             println!("Engine: {}", config.engine.name());
+            if let Ok(dir) = crate::store::data_dir() {
+                let file = dir.join("harness.sqlite3");
+                if file.exists() {
+                    println!(
+                        "DB:    {} ({})",
+                        if harness_store::is_encrypted(&file) { "mã hoá SQLCipher, khoá trong Windows Credential Manager" } else { "chưa mã hoá" },
+                        file.display()
+                    );
+                }
+            }
             if config.engine == Engine::Onnx {
                 println!("Model: XLM-R PII (bài báo NCKH), ONNX tại {}", ner.onnx_dir().display());
             } else {

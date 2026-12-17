@@ -33,7 +33,7 @@ Mở http://localhost:1420. `npm run build` kiểm tra TypeScript và build fron
 
 ## Chạy cửa sổ Tauri
 
-Máy cần Rust/Cargo, Microsoft C++ Build Tools và WebView2 theo [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows).
+Máy cần Rust/Cargo, Microsoft C++ Build Tools và WebView2 theo [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows), và Strawberry Perl để build SQLCipher (xem [docs/getting-started.md](docs/getting-started.md)).
 
 ```sh
 npm run tauri dev
