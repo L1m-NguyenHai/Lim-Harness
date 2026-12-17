@@ -17,6 +17,7 @@ export function MemoryStoreSettings({ status, available, onChange, notify }: Pro
   const [message, setMessage] = useState("");
   const [showDb, setShowDb] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [keepBackup, setKeepBackup] = useState(false);
 
   async function run(action: () => Promise<void>) {
     setBusy(true); setMessage("");
@@ -29,10 +30,10 @@ export function MemoryStoreSettings({ status, available, onChange, notify }: Pro
   });
   // Reloads the app afterwards: the open sessions no longer exist, and a fresh one is created.
   const reset = () => run(async () => {
-    const backup = await core.resetDatabase();
+    const backup = await core.resetDatabase(keepBackup);
     setConfirmReset(false);
-    setMessage(`Đã reset dữ liệu DB. Bản sao lưu: ${backup}. App sẽ tải lại…`);
-    notify("Đã reset dữ liệu DB và sao lưu file cũ.");
+    setMessage(backup ? `Đã reset dữ liệu DB. Bản sao lưu: ${backup}. App sẽ tải lại…` : "Đã xoá hẳn dữ liệu DB. App sẽ tải lại…");
+    notify(backup ? "Đã reset dữ liệu DB và sao lưu file cũ." : "Đã xoá hẳn dữ liệu DB.");
     window.setTimeout(() => window.location.reload(), 3000);
   });
   const copy = (to: "obsidian" | "database") => run(async () => {
@@ -66,13 +67,14 @@ export function MemoryStoreSettings({ status, available, onChange, notify }: Pro
       {showDb && available && <DatabaseView />}
       <div className="db-reset">
         <strong>Reset dữ liệu DB</strong>
-        <small>Xoá mọi phiên, tin nhắn, ghi nhớ trong DB của app và việc ghi nhớ đang chờ. Giữ cài đặt (model, vault, kho bộ nhớ). Không đụng tới vault Obsidian. App tự sao lưu file DB cũ trước khi xoá.</small>
+        <small>Xoá mọi phiên, tin nhắn, ghi nhớ trong DB của app và việc ghi nhớ đang chờ. Giữ cài đặt (model, vault, kho bộ nhớ). Không đụng tới vault Obsidian. Dữ liệu bị xoá được ghi đè trong file DB, không khôi phục được.</small>
         {!confirmReset
           ? <button className="secondary-button danger" disabled={!available || busy} onClick={() => setConfirmReset(true)}>Reset dữ liệu DB…</button>
           : <div className="db-reset-confirm" role="alertdialog" aria-label="Xác nhận reset dữ liệu DB">
-              <p>Xoá toàn bộ phiên và ghi nhớ trong DB? Chỉ khôi phục được bằng bản sao lưu.</p>
+              <p>{keepBackup ? "Xoá toàn bộ phiên và ghi nhớ trong DB? Chỉ khôi phục được bằng bản sao lưu." : "Xoá hẳn toàn bộ phiên và ghi nhớ trong DB, cùng các bản sao lưu từ lần reset trước? Không khôi phục được."}</p>
+              <label><input type="checkbox" checked={keepBackup} disabled={busy} onChange={(event) => setKeepBackup(event.target.checked)} /> Giữ một bản sao lưu cạnh file DB (mã hoá như DB)</label>
               <div className="vault-controls">
-                <button className="primary-button danger" disabled={busy} onClick={() => void reset()}>{busy ? "Đang reset…" : "Xoá và sao lưu"}</button>
+                <button className="primary-button danger" disabled={busy} onClick={() => void reset()}>{busy ? "Đang xoá…" : keepBackup ? "Xoá và sao lưu" : "Xoá hẳn"}</button>
                 <button className="secondary-button" disabled={busy} onClick={() => setConfirmReset(false)}>Huỷ</button>
               </div>
             </div>}

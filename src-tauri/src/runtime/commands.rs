@@ -45,14 +45,14 @@ pub fn delete_session(state: State<'_, Arc<Runtime>>, session_id: String) -> Res
 /// Settings → Reset dữ liệu DB (see Store::reset_data). Refused while a turn runs; pending
 /// memory work is cancelled first. The Obsidian vault is not touched.
 #[tauri::command]
-pub fn reset_database(state: State<'_, Arc<Runtime>>) -> Result<String, String> {
+pub fn reset_database(state: State<'_, Arc<Runtime>>, keep_backup: bool) -> Result<Option<String>, String> {
     let active = state.active.lock().map_err(|_| "Runtime không khả dụng")?;
     if !active.is_empty() {
         return Err("Đang có lượt chạy; dừng trả lời trước khi reset.".into());
     }
     let _control = state.memory_control.lock().map_err(|_| "Memory không khả dụng")?;
     crate::memory_runtime::invalidate(&state)?;
-    state.store.reset_data()
+    state.store.reset_data(keep_backup)
 }
 
 #[tauri::command]

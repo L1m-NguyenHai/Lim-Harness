@@ -1356,13 +1356,37 @@ mod tests {
         let target = memory_target(&runtime).unwrap();
         memory::create(&target, "Đồ uống", "preference", "Người dùng thích trà xanh.", &[], "op").unwrap();
 
-        let backup = runtime.store.reset_data().unwrap();
+        let backup = runtime.store.reset_data(true).unwrap().unwrap();
         let rows = |table: &str| runtime.store.schema().unwrap()["tables"].as_array().unwrap().iter().find(|t| t["name"] == table).unwrap()["rows"].as_i64().unwrap();
         assert_eq!((rows("sessions"), rows("memories")), (0, 0));
         assert_eq!(runtime.store.setting("model").unwrap(), "qwen3.5:2b", "settings stay");
         let saved = crate::storage::Store::open(std::path::Path::new(&backup)).unwrap();
         let saved_rows = |table: &str| saved.schema().unwrap()["tables"].as_array().unwrap().iter().find(|t| t["name"] == table).unwrap()["rows"].as_i64().unwrap();
         assert_eq!((saved_rows("sessions"), saved_rows("memories")), (1, 1), "backup has the old data");
+    }
+
+    /// The database is encrypted, so a memory is never readable in its files; reset without a
+    /// backup erases it from the database and takes earlier backups with it.
+    #[test]
+    fn reset_without_backup_leaves_nothing_behind() {
+        let fixture = Fixture::new();
+        let file = fixture.0.join("erase.sqlite3");
+        let runtime = Runtime::new(crate::storage::Store::open(&file).unwrap()).unwrap();
+        let target = memory_target(&runtime).unwrap();
+        memory::create(&target, "Bí mật", "fact", "Mã cửa nhà là CANARY-7Q4Z-ERASE.", &[], "op").unwrap();
+        let old = fixture.0.join("harness-backup-20260101-000000.sqlite3");
+        fs::write(&old, "bản cũ").unwrap();
+
+        let readable = |path: &std::path::Path| fs::read(path).unwrap_or_default().windows(17).any(|w| w == b"CANARY-7Q4Z-ERASE");
+        assert!(harness_store::is_encrypted(&file), "SQLCipher");
+        assert!(!readable(&file) && !readable(&fixture.0.join("erase.sqlite3-wal")), "never in plain text on disk");
+        assert_eq!(memory::list(&target).unwrap().records.len(), 1);
+        assert_eq!(runtime.store.reset_data(false).unwrap(), None);
+        assert!(memory::list(&target).unwrap().records.is_empty(), "gone from the database");
+        assert!(!old.exists(), "older backups are erased too");
+        for path in [file.clone(), fixture.0.join("erase.sqlite3-wal")] {
+            assert!(!readable(&path), "{} still has the deleted text", path.display());
+        }
     }
 
     /// No vault: the app database is the store, on from the start; choosing a store switches

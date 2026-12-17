@@ -21,7 +21,7 @@ export type MemoryStoreStatus = { choice: "" | "obsidian" | "database"; active: 
 export type DbColumn = { name: string; type: string; notNull: boolean; primaryKey: boolean };
 export type DbForeignKey = { column: string; table: string; to: string };
 export type DbTable = { name: string; columns: DbColumn[]; foreignKeys: DbForeignKey[]; indexes: string[]; rows: number };
-export type DatabaseSchema = { path: string; tables: DbTable[] };
+export type DatabaseSchema = { path: string; encrypted: boolean; tables: DbTable[] };
 export type VaultSearchResult = {
   hits: VaultHit[];
   scannedFiles: number;
@@ -94,7 +94,7 @@ export const core = {
   copyMemories: (to: "obsidian" | "database") => invoke<{ copied: number; skipped: number }>("copy_memories", { to }),
   databaseSchema: () => invoke<DatabaseSchema>("database_schema"),
   /** Deletes sessions, messages and DB memories after backing the file up; returns the backup path. */
-  resetDatabase: () => invoke<string>("reset_database"),
+  resetDatabase: (keepBackup: boolean) => invoke<string | null>("reset_database", { keepBackup }),
   configureMemory: (settings: MemorySettings) => invoke<MemorySettings>("configure_memory", { settings }),
   createMemory: (input: Pick<MemoryRecord, "title" | "category" | "content">) => invoke<MemoryRecord>("create_memory", { input }),
   updateMemory: (input: Pick<MemoryRecord, "id" | "revision" | "title" | "category" | "content" | "pinned" | "status">) => invoke<MemoryRecord>("update_memory", { input }),

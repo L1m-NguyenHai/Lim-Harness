@@ -234,8 +234,10 @@ pub struct MemoryJob {
 }
 impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(|e| e.to_string())?;
-        connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+        // Encrypted with SQLCipher; a plain database from before is converted here.
+        let connection = harness_store::open(path)?;
+        // secure_delete: deleted rows are overwritten in the file, not only marked free.
+        connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
           CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),model TEXT NOT NULL,status TEXT NOT NULL,started TEXT NOT NULL,ended TEXT,error TEXT);
@@ -332,7 +334,7 @@ impl Store {
                 .map_err(|e| e.to_string())?;
             out.push(serde_json::json!({"name": table, "columns": columns, "foreignKeys": foreign, "indexes": indexes, "rows": rows}));
         }
-        Ok(serde_json::json!({"path": self.path.display().to_string().trim_start_matches(r"\\?\").to_string(), "tables": out}))
+        Ok(serde_json::json!({"path": self.path.display().to_string().trim_start_matches(r"\\?\").to_string(), "encrypted": harness_store::is_encrypted(&self.path), "tables": out}))
     }
     fn db(&self) -> Result<MutexGuard<'_, Connection>, String> {
         self.connection
@@ -620,10 +622,12 @@ impl Store {
             .map(|_| ())
     }
     /// Deletes an idle session and returns a replacement if it was the last one.
-    /// Settings → Reset dữ liệu DB: first copies the whole database next to it
-    /// (`harness-backup-<UTC time>.sqlite3`), then deletes every session, message, run, memory
-    /// job and the memories of the built-in store. Settings stay. Returns the backup path.
-    pub fn reset_data(&self) -> Result<String, String> {
+    /// Settings → Reset dữ liệu DB: deletes every session, message, run, memory job and the
+    /// memories of the built-in store, then rebuilds the file so nothing deleted stays in it.
+    /// Settings stay. With `keep_backup` the whole database is first copied next to it
+    /// (`harness-backup-<UTC time>.sqlite3`, encrypted like the database) and its path returned;
+    /// without, older backups go too, since they hold what is being erased.
+    pub fn reset_data(&self, keep_backup: bool) -> Result<Option<String>, String> {
         let mut db = self.db()?;
         let running: i64 = db
             .query_row("SELECT COUNT(*) FROM runs WHERE status='running'", [], |r| r.get(0))
@@ -632,12 +636,18 @@ impl Store {
             return Err("Đang có lượt chạy; dừng trả lời trước khi reset.".into());
         }
         let backup = self.path.with_file_name(format!("harness-backup-{}.sqlite3", Utc::now().format("%Y%m%d-%H%M%S")));
-        if backup.exists() {
-            return Err("Bản sao lưu cùng thời điểm đã tồn tại; thử lại sau một giây.".into());
+        if keep_backup {
+            if backup.exists() {
+                return Err("Bản sao lưu cùng thời điểm đã tồn tại; thử lại sau một giây.".into());
+            }
+            // VACUUM INTO writes one consistent copy, including what is still in the WAL file.
+            db.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()])
+                .map_err(|e| format!("Không sao lưu được DB, chưa xoá gì: {e}"))?;
+        } else {
+            for old in self.backups()? {
+                std::fs::remove_file(&old).map_err(|e| format!("Không xoá được bản sao lưu cũ {}: {e}", old.display()))?;
+            }
         }
-        // VACUUM INTO writes one consistent copy, including what is still in the WAL file.
-        db.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()])
-            .map_err(|e| format!("Không sao lưu được DB, chưa xoá gì: {e}"))?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -653,7 +663,23 @@ impl Store {
             tx.execute(sql, []).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(backup.display().to_string().trim_start_matches(r"\\?\").to_string())
+        // Free pages and the WAL can still hold deleted text: rebuild, then empty the WAL.
+        db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(|e| e.to_string())?;
+        Ok(keep_backup.then(|| backup.display().to_string().trim_start_matches(r"\\?\").to_string()))
+    }
+
+    /// Backups left by earlier resets, next to the database.
+    pub fn backups(&self) -> Result<Vec<std::path::PathBuf>, String> {
+        let Some(dir) = self.path.parent() else { return Ok(Vec::new()) };
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("harness-backup-") && name.contains(".sqlite3") {
+                found.push(entry.path());
+            }
+        }
+        found.sort();
+        Ok(found)
     }
     pub fn delete_session(&self, session: &str) -> Result<Option<Session>, String> {
         let mut db = self.db()?;
@@ -679,6 +705,7 @@ impl Store {
         ] {
             tx.execute(sql, [session]).map_err(|e| e.to_string())?;
         }
+        // (secure_delete overwrites the rows; the WAL is emptied after the commit below.)
         let has_sessions: bool = tx
             .query_row("SELECT EXISTS(SELECT 1 FROM sessions)", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -688,6 +715,8 @@ impl Store {
             Some(Self::insert_session(&tx)?)
         };
         tx.commit().map_err(|e| e.to_string())?;
+        // The WAL still has the deleted pages as they were; fold it in and empty it.
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         Ok(replacement)
     }
     pub fn session_exists(&self, session: &str) -> Result<bool, String> {
