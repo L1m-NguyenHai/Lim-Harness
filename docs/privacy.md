@@ -15,7 +15,7 @@ Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyê
 ## Bộ lọc làm gì
 
 1. **Tìm giá trị nhạy cảm.**
-   - **Mẫu regex**, luôn bật: email, số điện thoại Việt Nam, CCCD/CMND, số thẻ (có kiểm tra Luhn), số tài khoản, biển số xe, ngày sinh, khoá API và JWT, mật khẩu sau từ khoá, khoá riêng PEM.
+   - **Mẫu regex**, luôn bật: email, số điện thoại Việt Nam, CCCD/CMND, số thẻ (có kiểm tra Luhn), số tài khoản, biển số xe, ngày sinh, khoá API và JWT, mật khẩu sau từ khoá, khoá riêng PEM, số nhà kèm ngõ/ngách/hẻm/kiệt hoặc phố/đường ("số 12 ngõ 34 phố Kim Mã", "45/6 hẻm 7"), IPv4 nội bộ (10.x, 172.16–31.x, 192.168.x, 100.64–127.x, 169.254.x) và mọi IPv4 sau từ "IP".
    - **NER**, bật khi người dùng muốn. Engine ONNX (mặc định): tên người, địa chỉ, ngày sinh, số định danh, URL riêng tư, tên đăng nhập, định danh mạng (IP…), khoá. Engine Python: tên người, địa danh, tổ chức.
 2. **Thay bằng nhãn.** Ví dụ `Lê Văn Tám` thành `[PERSON_1]`, `tam@example.test` thành `[EMAIL_1]`.
    - Trong một phiên, cùng một giá trị luôn nhận cùng một nhãn, kể cả ở lượt sau, nên model vẫn biết ai là ai.
@@ -42,11 +42,15 @@ Nếu model đang chọn chạy online, các tác vụ này báo lỗi hoặc d�
 
 Công cụ tìm kiếm, trang web và dịch vụ của plugin cần văn bản thật, nên không che được như request tới model. Thay vào đó, app kiểm tra trước khi gửi (`crates/harness-privacy/src/egress.rs`):
 
-- **Thứ được kiểm:** giá trị có cấu trúc mà regex bắt được (email, số điện thoại, CCCD, số thẻ, số tài khoản, biển số, ngày sinh, khoá, mật khẩu). Thêm vào đó là các giá trị bộ lọc đã che trước đó **trong cùng hội thoại** (ví dụ tên đã thành `[PERSON_1]`): model online nhận lại giá trị thật trong tham số tool, nên câu tìm dựng từ đó sẽ mang tên thật ra ngoài. NER không chạy ở đây, vì tên trong câu tìm thường chính là thứ người dùng muốn tìm.
+- **Thứ được kiểm:** giá trị có cấu trúc mà regex bắt được (email, số điện thoại, CCCD, số thẻ, số tài khoản, biển số, ngày sinh, khoá, mật khẩu, số nhà, IP sau từ "IP"). IP nội bộ đứng một mình không bị chặn, vì người ta hay tìm trang quản trị router ("192.168.1.1"). Thêm vào đó là các giá trị bộ lọc đã che trước đó **trong cùng hội thoại** (ví dụ tên đã thành `[PERSON_1]`): model online nhận lại giá trị thật trong tham số tool, nên câu tìm dựng từ đó sẽ mang tên thật ra ngoài. NER không chạy ở đây, vì tên trong câu tìm thường chính là thứ người dùng muốn tìm.
 - **URL** được giải mã (`%40`, `+`, mã hoá hai lớp trong tham số chuyển hướng) trước khi kiểm. Phần path bỏ qua các dãy số chỉ trông giống số thẻ, CCCD hay biển số, vì đó thường là ID bài viết hay video.
 - **Agent:** `web_search`, `browser_search`, `fetch_url` và `browser_open` (theo `url`) có giá trị như trên thì **không gửi**. Model nhận lỗi và được bảo viết lại; người dùng muốn tìm đúng thông tin đó thì tự tìm trong trình duyệt. Lượt tìm app tự chạy thay model cũng bị kiểm. `browser_type` vẫn hỏi duyệt như cũ, và thẻ duyệt ghi rõ nội dung có thông tin riêng tư.
 - **Plugin (`host.http`):** tool chạy không cần hỏi (tool đọc) và bước `validate`, `status` gửi giá trị như trên thì **bị chặn**. Tool đã được duyệt, hành động người dùng bấm và phần chạy nền người dùng bật thì được gửi, vì đó là chủ ý của người dùng. Mọi request đều được ghi vào `plugin-data/<id>/egress.jsonl` (200 dòng gần nhất): lúc gửi, gọi từ đâu, máy chủ, phương thức, số byte, loại giá trị riêng tư, đã gửi hay đã chặn. Không ghi giá trị. Xem trong trang plugin (**Dữ liệu gửi ra ngoài**) hoặc `open-harness plugins egress ID`. Trên CLI chỉ kiểm giá trị có cấu trúc; giá trị đã che trong hội thoại mới được kiểm trên desktop.
 - Chưa kiểm: `host.ws` (WebSocket) của plugin và link mở bằng số `[i]` trên trang đang xem.
+
+## Đánh giá rò rỉ
+
+Bộ đo canary (giá trị giả đi qua mọi đường gửi tới một máy chủ giả) và kết quả: [leak-eval.md](leak-eval.md).
 
 ## Chỉ chạy trên máy và nhật ký kết nối
 
@@ -141,7 +145,7 @@ Trong TUI, model online được ghi `online · lọc riêng tư` ở dòng tr�
 
 ## Giới hạn
 
-- Regex và NER không bắt được mọi thông tin riêng tư (ví dụ mô tả gián tiếp, địa chỉ nhà viết tự do). Hãy đọc lại trước khi gửi nội dung nhạy cảm.
+- Regex và NER không bắt được mọi thông tin riêng tư (ví dụ mô tả gián tiếp, địa chỉ nhà không có số và ngõ hay phố, tên tổ chức khi dùng model ONNX). Hãy đọc lại trước khi gửi nội dung nhạy cảm.
 - Model online có thể không giữ đúng nhãn (viết sai, dịch nhãn). Khi đó nhãn được hiện nguyên văn.
 - Engine ONNX vẫn bỏ sót: F1 theo nhãn trên `test_fresh` thấp nhất ở địa chỉ (khoảng 0,76). Tên đăng nhập và định danh mạng có rất ít mẫu huấn luyện nên ít được bắt. Lỗi khác thường gặp là xác định sai ranh giới thực thể.
 - Bộ cài NER Python chỉ có cho Windows.

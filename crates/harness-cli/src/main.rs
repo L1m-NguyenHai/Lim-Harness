@@ -2,6 +2,7 @@ mod connect;
 mod cookbook;
 mod privacy;
 mod engine;
+mod leak_eval;
 mod memory;
 mod mcp;
 mod plugins;
