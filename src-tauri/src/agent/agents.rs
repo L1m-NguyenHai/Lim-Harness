@@ -116,7 +116,8 @@ pub fn from_plugin(plugin: &str, pack: &Pack) -> AgentInfo {
         extract_memory: base.extract_memory && pack.memory.unwrap_or(true),
         notes: pack.instructions.clone(),
         keep: pack.tools.clone(),
-        plugin_tools: pack.plugin_tools.unwrap_or(base.plugin_tools),
+        // Only where the base offers them: a chat-based agent cannot add other plugins' tools.
+        plugin_tools: base.plugin_tools && pack.plugin_tools.unwrap_or(true),
         ..base
     }
 }
@@ -336,6 +337,10 @@ mod tests {
         let short = from_plugin("demo", &pack(json!({"id": "demo_quick", "name": "Nhanh", "base": "agent", "maxRounds": 3, "turnMinutes": 1, "guards": false})));
         assert_eq!((short.max_rounds, short.turn_limit.as_secs(), short.guards), (3, 60, false));
         assert!(short.plugin_tools, "the agent base offers plugin tools");
+        let narrowed = from_plugin("demo", &pack(json!({"id": "demo_plain", "name": "Thuần", "base": "agent", "pluginTools": false})));
+        assert!(!narrowed.plugin_tools, "an agent can leave plugin tools out");
+        let chat = from_plugin("demo", &pack(json!({"id": "demo_chat", "name": "Chat", "base": "chat", "pluginTools": true})));
+        assert!(!chat.plugin_tools, "a chat-based agent cannot add plugin tools its base lacks");
     }
 
     #[test]

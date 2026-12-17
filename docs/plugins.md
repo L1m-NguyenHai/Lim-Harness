@@ -125,8 +125,9 @@ Agent chỉ được **thu hẹp** base, không được nới rộng:
 - `tools`: chọn một phần các tool mà base có.
 - `permission`: thêm luật chặt hơn. Luật `allow` không bỏ được bước hỏi duyệt của base. Tool của plugin dùng action `plugin`, resource là tên tool.
 - `maxRounds` và `turnMinutes`: không vượt giới hạn của base.
+- `pluginTools: false`: bỏ tool của các plugin đang bật. Chỉ base `agent` có tool plugin; `true` không thêm chúng vào base khác.
 - `memory: false`: không ghi memory từ lượt đó.
-- `instructions`: lời dặn riêng, được thêm vào sau lời dặn của base.
+- `instructions`: lời dặn riêng, được thêm vào sau lời dặn của base. Đây chỉ là lời dặn cho model, không phải ranh giới an toàn: những gì agent được làm do `tools` và `permission` quyết định.
 
 ~~~json
 "agents": [
