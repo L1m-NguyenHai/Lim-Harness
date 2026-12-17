@@ -467,6 +467,19 @@ pub(crate) async fn run_turn(
                     Err(error) => blocked = Some(error),
                 }
             }
+            // A search or address carrying a private value does not leave; text typed into a page
+            // says so on its approval card (crate::privacy::outbound).
+            if blocked.is_none() {
+                let known = |text: &str| runtime.privacy.shield.known(session, text);
+                if let Err(error) = crate::privacy::outbound(&tool, &args, known) {
+                    blocked = Some(error);
+                } else if tool == "browser_type" {
+                    let text = args["text"].as_str().unwrap_or_default().to_string();
+                    if let Some(warning) = crate::privacy::typed_warning(&text, runtime.privacy.shield.known(session, &text)) {
+                        args["warning"] = json!(warning);
+                    }
+                }
+            }
             // What the approval card needs (an edit's diff), or why the call cannot run at all.
             if blocked.is_none() {
                 match crate::agent::tool::Registry::builtin().get(&tool).map(|t| t.prepare(&args, workspace.as_deref())) {

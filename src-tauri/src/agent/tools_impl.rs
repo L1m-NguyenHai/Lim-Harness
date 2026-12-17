@@ -14,7 +14,10 @@ pub fn client() -> Result<reqwest::Client, String> {
 }
 
 /// Runs one tool through the registry. `cap` bounds the text returned to the model (in bytes).
+/// Every path to a tool comes here (the model's calls, and the searches the app makes for it), so
+/// a search or address carrying a private value stops here at the latest.
 pub async fn run(client: &reqwest::Client, tool: &str, args: &Value, cap: usize, workspace: Option<&Path>, agent: &str) -> Result<String, String> {
+    crate::privacy::outbound(tool, args, |_| Vec::new())?;
     tool::Registry::builtin().run(tool, args, &tool::ToolContext { client, cap, workspace, agent }).await
 }
 

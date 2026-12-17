@@ -169,6 +169,15 @@ impl Shield {
     }
 
     /// Drops the session's table, e.g. when the session is deleted.
+    /// Kinds of the values masked earlier in `session` that `text` contains: a model that saw
+    /// `[PERSON_1]` gets the real name back in its tool arguments, so a search or address built
+    /// from them would carry it out.
+    pub fn known(&self, session: &str, text: &str) -> Vec<Kind> {
+        let text = normalize(text);
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.get(session).map(|s| s.masker.found_in(&text)).unwrap_or_default()
+    }
+
     pub fn forget(&self, session: &str) {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
     }
@@ -273,6 +282,19 @@ mod tests {
     fn shield(broken: bool) -> (Shield, Arc<FakeNer>) {
         let ner = Arc::new(FakeNer { names: vec![("Nguyễn Văn An", Kind::Person), ("Hà Nội", Kind::Location)], broken, calls: AtomicUsize::new(0) });
         (Shield::new(Some(ner.clone() as Arc<dyn Entities>)), ner)
+    }
+
+    #[tokio::test]
+    async fn values_masked_in_a_chat_are_known_there_only() {
+        let (shield, _) = shield(false);
+        let mut report = Report::default();
+        shield.protect_text("chat", "Nguyễn Văn An ở Hà Nội", false, &mut report).await.unwrap();
+        assert_eq!(shield.known("chat", "tìm nguyễn văn an trên facebook"), [Kind::Person]);
+        assert_eq!(shield.known("chat", "thời tiết Hà Nội và Nguyễn Văn An"), [Kind::Person, Kind::Location]);
+        assert!(shield.known("chat", "giá vàng hôm nay").is_empty());
+        assert!(shield.known("other", "Nguyễn Văn An").is_empty());
+        shield.forget("chat");
+        assert!(shield.known("chat", "Nguyễn Văn An").is_empty());
     }
 
     #[tokio::test]

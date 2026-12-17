@@ -84,6 +84,7 @@ pub fn run() {
             plugins::plugin_configure,
             plugins::plugin_action,
             plugins::plugin_audit,
+            plugins::plugin_egress,
             plugins::plugin_listen_start,
             plugins::plugin_listen_stop,
             plugins::plugin_listen_status,

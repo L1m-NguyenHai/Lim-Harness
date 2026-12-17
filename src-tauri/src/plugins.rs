@@ -110,6 +110,10 @@ impl Services for DesktopServices {
         })
     }
 
+    fn known(&self, session: &str, text: &str) -> Vec<harness_privacy::Kind> {
+        self.runtime.privacy.shield.known(session, text)
+    }
+
     fn forget(&self, conversation: &str) {
         self.runtime.privacy.shield.forget(&privacy_session(conversation));
     }
@@ -376,6 +380,12 @@ pub fn stop_listeners() {
     for mut listening in running {
         let _ = listening.stop(Duration::from_secs(3));
     }
+}
+
+#[tauri::command]
+pub async fn plugin_egress(window: Webview, id: String) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| Ok(json!(host.egress(&id)))).await
 }
 
 #[tauri::command]

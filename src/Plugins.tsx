@@ -25,6 +25,8 @@ type Plugin = {
 type Available = { id: string; name: string; version: string; description: string; author: string; icon: string | null };
 type Listing = { installed: Plugin[]; available: Available[]; root: string };
 type AuditEntry = { at: number; tool: string; title: string; outcome: string; detail: string };
+/** One request the plugin sent out (host.http); values are never kept. */
+type EgressEntry = { at: number; via: string; origin: string; method: string; bytes: number; kinds: string[]; outcome: "sent" | "blocked" };
 /** Where a message shows: "" for the list, otherwise on that plugin's page. */
 type Feedback = { target: string; text: string; error: boolean };
 type Run = (label: string, target: string, work: () => Promise<unknown>, done?: (result: unknown) => string) => Promise<void>;
@@ -214,6 +216,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
   const [values, setValues] = useState<Record<string, string>>({});
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [egress, setEgress] = useState<EgressEntry[] | null>(null);
   const working = busy !== "";
   const title = manifest?.name ?? plugin.id;
   const account = plugin.status?.connected ? plugin.status.account : "";
@@ -221,6 +224,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
   useEffect(() => {
     let cancelled = false;
     invoke<AuditEntry[]>("plugin_audit", { id: plugin.id }).then((entries) => { if (!cancelled) setAudit(entries); }).catch(() => { if (!cancelled) setAudit([]); });
+    invoke<EgressEntry[]>("plugin_egress", { id: plugin.id }).then((entries) => { if (!cancelled) setEgress(entries); }).catch(() => { if (!cancelled) setEgress([]); });
     return () => { cancelled = true; };
   }, [plugin]);
 
@@ -314,6 +318,16 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
             <span>{dateFormat.format(new Date(entry.at * 1000))} · {outcomeText[entry.outcome] ?? entry.outcome}</span>
             <span>{entry.title}</span>
             {entry.detail && <small>{entry.detail}</small>}
+          </li>)}
+        </ul>
+      </details>}
+      {egress && egress.length > 0 && <details>
+        <summary>Dữ liệu gửi ra ngoài ({egress.length}{egress.some((e) => e.outcome === "blocked") ? `, ${egress.filter((e) => e.outcome === "blocked").length} lần chặn` : ""})</summary>
+        <ul className="connection-audit">
+          {egress.slice(0, 30).map((entry, index) => <li key={`${entry.at}-${index}`}>
+            <span>{dateFormat.format(new Date(entry.at * 1000))} · {entry.outcome === "blocked" ? "Đã chặn" : "Đã gửi"} · {entry.via}</span>
+            <span>{entry.method} {entry.origin} · {entry.bytes} byte</span>
+            {entry.kinds.length > 0 && <small>Có thông tin riêng tư: {entry.kinds.join(", ")}</small>}
           </li>)}
         </ul>
       </details>}

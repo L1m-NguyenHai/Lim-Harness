@@ -38,7 +38,15 @@ Desktop không gửi các tác vụ nền sau tới model online, vì các lời
 
 Nếu model đang chọn chạy online, các tác vụ này báo lỗi hoặc dùng model quyết định chạy trên máy.
 
-Plugin gửi dữ liệu tới chính dịch vụ của nó (Discord, Slack, Jira…) bằng `host.http` **không** đi qua bộ lọc, vì nội dung gửi đi là chủ ý của người dùng. Các tool ghi của plugin luôn hỏi duyệt trước.
+## Tìm web, mở trang và plugin
+
+Công cụ tìm kiếm, trang web và dịch vụ của plugin cần văn bản thật, nên không che được như request tới model. Thay vào đó, app kiểm tra trước khi gửi (`crates/harness-privacy/src/egress.rs`):
+
+- **Thứ được kiểm:** giá trị có cấu trúc mà regex bắt được (email, số điện thoại, CCCD, số thẻ, số tài khoản, biển số, ngày sinh, khoá, mật khẩu). Thêm vào đó là các giá trị bộ lọc đã che trước đó **trong cùng hội thoại** (ví dụ tên đã thành `[PERSON_1]`): model online nhận lại giá trị thật trong tham số tool, nên câu tìm dựng từ đó sẽ mang tên thật ra ngoài. NER không chạy ở đây, vì tên trong câu tìm thường chính là thứ người dùng muốn tìm.
+- **URL** được giải mã (`%40`, `+`, mã hoá hai lớp trong tham số chuyển hướng) trước khi kiểm. Phần path bỏ qua các dãy số chỉ trông giống số thẻ, CCCD hay biển số, vì đó thường là ID bài viết hay video.
+- **Agent:** `web_search`, `browser_search`, `fetch_url` và `browser_open` (theo `url`) có giá trị như trên thì **không gửi**. Model nhận lỗi và được bảo viết lại; người dùng muốn tìm đúng thông tin đó thì tự tìm trong trình duyệt. Lượt tìm app tự chạy thay model cũng bị kiểm. `browser_type` vẫn hỏi duyệt như cũ, và thẻ duyệt ghi rõ nội dung có thông tin riêng tư.
+- **Plugin (`host.http`):** tool chạy không cần hỏi (tool đọc) và bước `validate`, `status` gửi giá trị như trên thì **bị chặn**. Tool đã được duyệt, hành động người dùng bấm và phần chạy nền người dùng bật thì được gửi, vì đó là chủ ý của người dùng. Mọi request đều được ghi vào `plugin-data/<id>/egress.jsonl` (200 dòng gần nhất): lúc gửi, gọi từ đâu, máy chủ, phương thức, số byte, loại giá trị riêng tư, đã gửi hay đã chặn. Không ghi giá trị. Xem trong trang plugin (**Dữ liệu gửi ra ngoài**) hoặc `open-harness plugins egress ID`. Trên CLI chỉ kiểm giá trị có cấu trúc; giá trị đã che trong hội thoại mới được kiểm trên desktop.
+- Chưa kiểm: `host.ws` (WebSocket) của plugin và link mở bằng số `[i]` trên trang đang xem.
 
 ## NER
 
