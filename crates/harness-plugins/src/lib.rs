@@ -46,6 +46,11 @@ pub trait Services: Send + Sync {
     }
     /// `conversation` was reset or dropped: its privacy session can go.
     fn forget(&self, _conversation: &str) {}
+    /// Kinds of the values the privacy filter masked earlier in chat `session` that `text`
+    /// contains (an online model gets them back in a tool's arguments).
+    fn known(&self, _session: &str, _text: &str) -> Vec<harness_privacy::Kind> {
+        Vec::new()
+    }
 }
 
 /// Plugins shipped inside the binary: installed on first run, restorable after removal.
@@ -131,7 +136,7 @@ fn icon_url(dir: &Path, icon: &str) -> Option<String> {
     Some(data_url(mime, &std::fs::read(path).ok()?))
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
 }
 
@@ -255,6 +260,7 @@ impl PluginHost {
 
     fn env(&self, manifest: Manifest, source: String) -> runtime::Env {
         runtime::Env {
+            egress: runtime::Egress::default(),
             data_dir: self.data_dir(&manifest.id),
             manifest,
             source,
@@ -347,7 +353,7 @@ impl PluginHost {
                             }
                         }
                         let (status, error) =
-                            match runtime::invoke(self.env(manifest.clone(), source), "status", vec![self.ctx(&Context::default())], true) {
+                            match runtime::invoke(self.env(manifest.clone(), source).via("status", false, ""), "status", vec![self.ctx(&Context::default())], true) {
                                 Ok(value) => (value.unwrap_or(Value::Null), None),
                                 Err(error) => (Value::Null, Some(error)),
                             };
@@ -501,7 +507,9 @@ impl PluginHost {
         if !manifest.actions.iter().any(|item| item.id == action) {
             return Err(format!("Plugin {} không có hành động {action}.", manifest.name));
         }
-        let value = runtime::invoke(self.env(manifest, source), "action", vec![json!(action), self.ctx(ctx)], false)?;
+        // The person clicked it: what it sends is theirs to send (logged in egress.jsonl).
+        let env = self.env(manifest, source).via(&format!("action {action}"), true, &ctx.session);
+        let value = runtime::invoke(env, "action", vec![json!(action), self.ctx(ctx)], false)?;
         Ok(tool_text(value.unwrap_or(Value::Null)))
     }
 
@@ -535,7 +543,7 @@ impl PluginHost {
         if manifest.listener.is_none() {
             return Err(format!("Plugin {} không có phần chạy nền.", manifest.name));
         }
-        let mut env = self.env(manifest, source);
+        let mut env = self.env(manifest, source).via("listen", true, &ctx.session);
         env.stop = Some(stop.clone());
         self.record(id, json!({"at": now(), "tool": "listen", "title": "Bắt đầu chạy nền", "outcome": "started", "detail": "", "session": ctx.session}));
         let thread = runtime::spawn(env, "listen", vec![self.ctx(ctx)])?;
@@ -579,7 +587,8 @@ impl PluginHost {
     pub fn validate(&self, name: &str, args: &Value, ctx: &Context) -> Result<(), String> {
         let (manifest, _) = self.tool(name).ok_or_else(|| format!("Công cụ {name} không tồn tại"))?;
         let (manifest, source) = self.load(&manifest.id)?;
-        runtime::invoke(self.env(manifest, source), "validate", vec![json!(name), args.clone(), self.ctx(ctx)], true)?;
+        let env = self.env(manifest, source).via(&format!("validate {name}"), false, &ctx.session);
+        runtime::invoke(env, "validate", vec![json!(name), args.clone(), self.ctx(ctx)], true)?;
         Ok(())
     }
 
@@ -596,7 +605,9 @@ impl PluginHost {
         let (manifest, source) = self.load(&manifest.id)?;
         let id = manifest.id.clone();
         let title = tool.render_title(args);
-        let result = runtime::invoke(self.env(manifest, source), "tool", vec![json!(name), args.clone(), self.ctx(ctx)], false)
+        // A tool that runs without asking may not send private values; an approved one may.
+        let env = self.env(manifest, source).via(name, tool.approval, &ctx.session);
+        let result = runtime::invoke(env, "tool", vec![json!(name), args.clone(), self.ctx(ctx)], false)
             .map(|value| tool_text(value.unwrap_or(Value::Null)));
         if tool.approval {
             let (outcome, detail) = match &result {
@@ -620,6 +631,21 @@ impl PluginHost {
         record_at(&self.data_dir(id).join("audit.jsonl"), entry);
     }
 
+    /// What the plugin sent out (`host.http`), newest first: where, how much, which kinds of
+    /// private values, and whether it was blocked. Values are never kept.
+    pub fn egress(&self, id: &str) -> Vec<Value> {
+        if Self::valid_id(id).is_err() {
+            return Vec::new();
+        }
+        let mut entries: Vec<Value> = std::fs::read_to_string(self.data_dir(id).join("egress.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        entries.reverse();
+        entries
+    }
+
     /// Newest first.
     pub fn audit(&self, id: &str) -> Vec<Value> {
         if Self::valid_id(id).is_err() {
@@ -635,7 +661,7 @@ impl PluginHost {
     }
 }
 
-fn record_at(path: &Path, entry: Value) {
+pub(crate) fn record_at(path: &Path, entry: Value) {
     let mut lines: Vec<String> = std::fs::read_to_string(path)
         .unwrap_or_default()
         .lines()

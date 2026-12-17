@@ -4,8 +4,10 @@
 //! - `ner`: named entities: the paper's PII model via ONNX (`onnx`), or a Python worker.
 //! - `mask`: reversible placeholders, per session, kept only in memory.
 //! - `shield`: the checkpoint every online request and answer goes through.
+//! - `egress`: checks a search query, a URL or a plugin request before it leaves.
 //! - `locality`: which models are online.
 pub mod detect;
+pub mod egress;
 pub mod locality;
 pub mod mask;
 pub mod ner;

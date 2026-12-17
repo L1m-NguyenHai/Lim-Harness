@@ -53,6 +53,21 @@ impl Masker {
             .into_owned()
     }
 
+    /// Kinds of the values masked in this session that `text` contains (case and accents as
+    /// written after NFC; values shorter than 3 characters are ignored).
+    pub fn found_in(&self, text: &str) -> Vec<Kind> {
+        let text = text.to_lowercase();
+        let mut kinds: Vec<Kind> = self
+            .forward
+            .keys()
+            .filter(|(_, value)| value.chars().count() >= 3 && text.contains(&value.to_lowercase()))
+            .map(|(kind, _)| *kind)
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
     /// Number of distinct values masked so far in this session.
     pub fn len(&self) -> usize {
         self.back.len()

@@ -107,7 +107,7 @@ Một plugin là một thư mục (hoặc `.zip` chứa thư mục đó) có `pl
 - `id`: bắt đầu bằng chữ thường, chỉ gồm chữ thường và số, tối đa 32 ký tự. Tên tool phải bắt đầu bằng `<id>_`.
 - `author` và `icon` (tuỳ chọn) hiện trong danh sách plugin. `icon` là đường dẫn tương đối tới tệp `.svg`, `.png`, `.jpg` hoặc `.webp` trong gói, tối đa 256 KB; thiếu hoặc lỗi thì app dùng icon mặc định.
 - `api`: host hiện hỗ trợ `1`. Trường lạ trong manifest bị từ chối.
-- `permissions.http`: danh sách origin **https** được gọi. Mọi URL khác bị chặn; host không tự theo chuyển hướng.
+- `permissions.http`: danh sách origin **https** được gọi. Mọi URL khác bị chặn; host không tự theo chuyển hướng. Request từ tool không cần duyệt mà mang email, số điện thoại, CCCD, khoá… bị chặn; mọi request được ghi nhật ký (xem [docs/privacy.md](privacy.md#tìm-web-mở-trang-và-plugin)).
 - `settings[].type`: `text`, `secret` (cần quyền `secrets`, lưu vào Credential Manager), `url` (chỉ nhận https), `select` (kèm `options`).
 - `tools[].approval`: `true` cho mọi thao tác ghi hoặc gửi ra ngoài. `title` là tiêu đề thẻ duyệt; `{tên_tham_số}` được thay bằng giá trị.
 
