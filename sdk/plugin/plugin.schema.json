@@ -101,7 +101,7 @@
           "base": { "enum": ["chat", "agent", "code"], "description": "chat: talk (clock, web lookup). agent: web, in-app browser, files, plugin tools. code: files and commands in the project folder." },
           "instructions": { "type": "string", "maxLength": 4000, "description": "Added to the base's instructions." },
           "tools": { "type": "array", "maxItems": 64, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }, "description": "Tools to keep, out of those the base offers. All when absent." },
-          "pluginTools": { "type": "boolean", "description": "Offer the tools of enabled plugins. Default: only on the agent base." },
+          "pluginTools": { "type": "boolean", "description": "Set false to leave out the tools of enabled plugins. Only the agent base offers them; true cannot add them to another base." },
           "permission": {
             "type": "array",
             "maxItems": 32,
