@@ -159,6 +159,7 @@ pub async fn start_searxng() -> Result<(), String> {
 /// -Start, whose process would outlive the app). Ends with `done` or `failed`.
 #[tauri::command]
 pub async fn install_searxng(on_event: tauri::ipc::Channel<serde_json::Value>) -> Result<(), String> {
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://pypi.org", "searxng")?;
     use std::sync::atomic::Ordering;
     if INSTALLING.swap(true, Ordering::SeqCst) {
         return Err("SearXNG đang được cài".into());

@@ -1546,7 +1546,9 @@ impl UiState {
             Span::styled("  ·  ", muted),
             Span::styled(model, Style::default().add_modifier(Modifier::BOLD)),
         ];
-        if crate::privacy::online(&self.model) {
+        if harness_privacy::network::local_only() {
+            left.push(Span::styled("  ● chỉ trên máy", muted));
+        } else if crate::privacy::online(&self.model) {
             left.push(Span::styled("  ● online · lọc riêng tư", orange));
         } else if !self.model.is_empty() {
             left.push(Span::styled("  Ollama", muted));
@@ -2514,6 +2516,7 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
 
     #[test]
     fn online_models_say_their_text_is_filtered() {
+        harness_privacy::network::isolate_for_tests();
         let mut ui = UiState::new("repo".into(), "gpt-oss:120b-cloud".into(), "t".into(), Vec::new());
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
         ui.tick(&mut terminal).unwrap();

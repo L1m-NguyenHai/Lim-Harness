@@ -26,6 +26,11 @@ impl Ollama {
     }
 
     /// Another Ollama on this machine (e.g. a test server on `http://127.0.0.1:PORT`).
+    /// The Ollama address this client talks to.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     pub fn with_base(base: &str) -> Result<Self, String> {
         if !base.starts_with("http://127.0.0.1:") {
             return Err("Ollama phải chạy trên máy này (http://127.0.0.1:PORT).".into());

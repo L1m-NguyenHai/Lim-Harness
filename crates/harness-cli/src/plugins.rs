@@ -661,6 +661,7 @@ mod tests {
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             String::from_utf8_lossy(&data).to_string()
         });
+        harness_privacy::network::isolate_for_tests();
         let backend = harness_core::providers::Backend::Remote {
             client: reqwest::Client::new(),
             route: harness_core::providers::Route { base, api: harness_core::providers::Api::ChatCompletions, model: "big-pickle".into() },

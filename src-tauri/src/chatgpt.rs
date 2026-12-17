@@ -76,6 +76,7 @@ pub async fn chatgpt_status(view: Webview, state: State<'_, ChatGpt>) -> Result<
 #[tauri::command]
 pub async fn chatgpt_sign_in(view: Webview, state: State<'_, ChatGpt>) -> Result<Connection, String> {
     main_view(&view)?;
+    harness_privacy::network::connect(harness_privacy::network::Purpose::SignIn, "https://auth.openai.com", "chatgpt")?;
     // ponytail: keep one verified session in native memory for the pilot.
     let mut session = state.session.try_lock().map_err(|_| "Đang xử lý kết nối ChatGPT.")?;
     let host_id = state.host_id.as_ref().map_err(Clone::clone)?;
@@ -140,6 +141,15 @@ impl PlanAccess {
     }
 
     pub(crate) async fn respond(&self, model: &str, input: &str, effort: Option<&str>, on_text: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+        harness_privacy::network::allow(harness_privacy::network::Purpose::Model, &format!("chatgpt:{model}"), "chatgpt")?;
+        harness_privacy::network::record(harness_privacy::network::Entry {
+            purpose: Some(harness_privacy::network::Purpose::Model),
+            target: format!("chatgpt:{model}"),
+            via: "chatgpt".into(),
+            bytes: input.len() as u64,
+            outcome: "sent".into(),
+            ..Default::default()
+        });
         core::respond(&self.client, &self.token, model, input, effort, on_text).await
     }
 }
@@ -147,6 +157,7 @@ impl PlanAccess {
 #[tauri::command]
 pub async fn chatgpt_models(view: Webview, state: State<'_, ChatGpt>) -> Result<Vec<PlanModel>, String> {
     main_view(&view)?;
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Model, "https://chatgpt.com", "chatgpt models")?;
     match state.plan_access()? {
         Some(access) => access.models().await,
         None => Ok(Vec::new()),

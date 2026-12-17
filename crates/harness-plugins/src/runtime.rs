@@ -6,6 +6,7 @@
 //! prelude turns them into the frozen `globalThis.host` object.
 
 use crate::{chat, http, manifest::Manifest, oauth, secrets, ws, Services};
+use harness_privacy::network::{self, Purpose};
 use rquickjs::{Context, Function, Module, Object, Promise, Runtime};
 use serde_json::{json, Map, Value};
 use std::{
@@ -66,7 +67,17 @@ impl Env {
             let text = format!("{}\n{body}", egress::url_text(&request.url));
             found.extend(self.services.known(&self.egress.session, &text));
         }
+        network::allow(Purpose::Plugin, &request.url, &self.manifest.id)?;
         let blocked = !found.is_empty() && !self.egress.reviewed;
+        network::record(network::Entry {
+            purpose: Some(Purpose::Plugin),
+            target: network::host(&request.url),
+            via: format!("{} · {}", self.manifest.id, self.egress.via),
+            bytes: (request.url.len() + body.len()) as u64,
+            kinds: found.iter().map(|k| k.label().to_string()).collect(),
+            outcome: if blocked { "blocked" } else { "sent" }.into(),
+            ..Default::default()
+        });
         let origin = url::Url::parse(&request.url).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
         crate::record_at(
             &self.data_dir.join("egress.jsonl"),
@@ -160,6 +171,14 @@ impl Shared {
     fn call(&self, name: &str, input: Value) -> Result<Value, String> {
         let permissions = &self.env.manifest.permissions;
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        // Calls that reach another machine: none in local-only mode (harness_privacy::network).
+        let plugin = &self.env.manifest.id;
+        match name {
+            "pkce" | "relayLogin" => network::allow(Purpose::SignIn, &format!("plugin {plugin}"), plugin)?,
+            "relayPost" => network::allow(Purpose::Plugin, &format!("relay {plugin}"), plugin)?,
+            "wsConnect" => network::connect(Purpose::Plugin, &text(&input), plugin)?,
+            _ => {}
+        }
         let result = match name {
             "fetch" => {
                 let request: http::Request = serde_json::from_value(input).map_err(|e| e.to_string())?;

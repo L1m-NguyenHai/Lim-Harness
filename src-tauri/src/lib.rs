@@ -25,6 +25,7 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            harness_privacy::network::set_surface("desktop");
             browser::init(app.handle().clone());
             #[cfg(debug_assertions)]
             if let Some(path) = std::env::var_os("LIM_BROWSER_SMOKE") {
@@ -85,6 +86,8 @@ pub fn run() {
             plugins::plugin_action,
             plugins::plugin_audit,
             plugins::plugin_egress,
+            ner::network_state,
+            ner::set_local_only,
             plugins::plugin_listen_start,
             plugins::plugin_listen_stop,
             plugins::plugin_listen_status,

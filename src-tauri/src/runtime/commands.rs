@@ -136,6 +136,7 @@ pub(crate) fn ollama_installer() -> Option<std::path::PathBuf> {
 
 #[tauri::command]
 pub async fn install_ollama() -> Result<(), String> {
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://ollama.com", "ollama")?;
     #[cfg(windows)]
     {
         static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

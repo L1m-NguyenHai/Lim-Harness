@@ -510,3 +510,24 @@ button.plugin-row:focus-visible {
 .plugin-listener-log li { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes plugin-listener-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .plugin-listener-state.connecting .dot { animation: none; } }
+
+/* Settings → Kết nối ra ngoài (NetworkSettings.tsx) */
+.network-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 6px 4px;
+}
+
+.network-switch input {
+  width: auto;
+}
+
+.network-log {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.network-log li.blocked > span:first-child {
+  color: var(--ochre);
+}

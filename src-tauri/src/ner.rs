@@ -180,6 +180,7 @@ pub async fn ner_install_onnx(view: Webview, runtime: State<'_, Arc<Runtime>>, n
 pub async fn ner_install(view: Webview, runtime: State<'_, Arc<Runtime>>, ner: State<'_, Ner>) -> Result<(), String> {
     chatgpt::main_view(&view)?;
     ner.approvals.lock().await.clear();
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://huggingface.co", "ner")?;
     runtime.privacy.ner.install().await
 }
 
@@ -232,4 +233,23 @@ mod tests {
         // Keys are never sent, not even masked.
         assert!(ner.preview(&runtime, session, "chatgpt:model-a".into(), None, "mật khẩu: fictional-pass").await.is_err());
     }
+}
+
+/// Whether nothing may leave this machine (shared with the CLI), and the latest connections.
+#[tauri::command]
+pub async fn network_state(view: Webview, limit: Option<usize>) -> Result<Value, String> {
+    chatgpt::main_view(&view)?;
+    let log = harness_privacy::network::recent(limit.unwrap_or(100).min(1000));
+    Ok(serde_json::json!({"localOnly": harness_privacy::network::local_only(), "log": log}))
+}
+
+/// Turns local-only mode on or off; on closes the browser's tabs, whose pages would keep loading.
+#[tauri::command]
+pub async fn set_local_only(view: Webview, on: bool) -> Result<(), String> {
+    chatgpt::main_view(&view)?;
+    harness_privacy::network::set_local_only(on)?;
+    if on {
+        crate::browser::close_all();
+    }
+    Ok(())
 }

@@ -99,6 +99,7 @@ pub async fn start_model_setup(
     on_event: Channel<Value>,
 ) -> Result<String, String> {
     let model = model.trim();
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://registry.ollama.ai", model)?;
     let model = if model
         .get(..8)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("library/"))
