@@ -302,7 +302,7 @@ pub(crate) async fn run_turn(
                 }
                 match &text {
                     Some(text) => generate(&runtime,&session,&run,&model,text,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
-                    None if agent.id == "code" => continue_code(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
+                    None if agent.base == "code" => continue_code(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                     None => continue_generate(&runtime,&session,&run,&model,context_size,&settings,&mut assistant,&channel,&mut sequence,&mut content,&mut thinking,&mut metrics).await,
                 }
             })=>result.unwrap_or_else(||Err(format!("Lượt chạy vượt quá {} phút và đã dừng.", agent.turn_limit.as_secs() / 60))),
@@ -629,10 +629,10 @@ async fn generate_with(
     options["num_predict"] = json!(settings.num_predict);
     agent.sampling(&mut options);
     let tools_capable = info.as_ref().is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "tools")));
-    if agent.id == "code" && settings.agent_workspace.trim().is_empty() {
+    if agent.base == "code" && settings.agent_workspace.trim().is_empty() {
         return Err("Chế độ Code cần thư mục dự án. Chọn thư mục làm việc trong Cài đặt.".into());
     }
-    if agent.id == "code" && !tools_capable {
+    if agent.base == "code" && !tools_capable {
         let models = tool_models(runtime).await;
         return Err(if models.is_empty() {
             format!("Model {model} chưa hỗ trợ gọi công cụ nên không dùng được chế độ Code. Hãy cài một model hỗ trợ gọi công cụ, ví dụ qwen3.5:4b.")
@@ -640,14 +640,11 @@ async fn generate_with(
             format!("Model {model} chưa hỗ trợ gọi công cụ nên không dùng được chế độ Code. Hãy đổi sang model hỗ trợ: {}.", models.join(", "))
         });
     }
-    if agent.id == "agent" && !tools_capable {
+    if agent.base == "agent" && !tools_capable {
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let mut tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
-        if agent.id == "agent" {
-            crate::plugins::extend_tools(&mut tools);
-        }
+        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
         if let Some(note) = continuation {
             history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
             history.push(json!({"role":"user","content":note}));

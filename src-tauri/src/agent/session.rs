@@ -6,7 +6,7 @@
 //! for every agent (repairing calls written as text, permissions, approvals, the context budget).
 use crate::agent::agents::AgentInfo;
 use crate::agent::guards::{self, Check, Flow, Reply, Turn};
-use crate::agent::permission::{self, Effect};
+use crate::agent::permission::Effect;
 use crate::agent::decide;
 use crate::runtime::{completed, emit, input_budget, stream_chat, Counts, Runtime, Step};
 use crate::storage::{ChatMetrics, InferenceSettings, Message};
@@ -180,7 +180,7 @@ pub(crate) async fn run_turn(
     let thinks = info.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let _ = emit(channel, run, session, sequence, counts.usage());
     let question = question.to_string();
-    let workspace = if agent.id != "chat" && !settings.agent_workspace.is_empty() {
+    let workspace = if agent.base != "chat" && !settings.agent_workspace.is_empty() {
         crate::agent::workspace_root(&settings.agent_workspace).ok()
     } else { None };
     let setup = needs_setup(&steps, agent);
@@ -209,7 +209,7 @@ pub(crate) async fn run_turn(
         // Agent mode starts every new turn by checking the clock, so questions about "current"
         // facts are searched and dated against today rather than the model's training cutoff.
         let args = json!({});
-        let now = crate::agent::run(&client, "current_time", &args, cap, None, agent.id).await?;
+        let now = crate::agent::run(&client, "current_time", &args, cap, None, agent.base).await?;
         let step = json!({"id":Uuid::new_v4().to_string(),"tool":"current_time","title":crate::agent::title("current_time", &args),"args":args,"status":"done","output":now});
         let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
         steps.push(step);
@@ -231,7 +231,7 @@ pub(crate) async fn run_turn(
     }
     // A code turn starts from the project's folders and files: small models rarely look around
     // on their own before editing.
-    if agent.id == "code" && steps.is_empty() {
+    if agent.base == "code" && steps.is_empty() {
         if let Some(root) = &workspace {
             let args = json!({});
             let tree = crate::agent::tool::code::tree(root, 2, 100);
@@ -436,7 +436,7 @@ pub(crate) async fn run_turn(
             }
             let raw = crate::agent::arguments(&call);
             // Coder model families name and nest arguments differently (agent/repair.rs).
-            let raw = if agent.id == "code" { crate::agent::lenient_args(raw) } else { raw };
+            let raw = if agent.base == "code" { crate::agent::lenient_args(raw) } else { raw };
             let (tool, mut args, _repaired) = crate::agent::repair_call(&tool, raw, &turn.intent.query(&turn.question));
             if !crate::agent::tool_enabled(&tools, &tool) {
                 turn.messages.push(json!({"role":"tool","tool_name":tool,"content":"Công cụ này không khả dụng cho lượt hiện tại."}));
@@ -504,9 +504,9 @@ pub(crate) async fn run_turn(
                         blocked = Some(error);
                     }
                 }
-                if crate::plugins::needs_approval(&tool) { Effect::Ask } else { Effect::Allow }
+                agent.tighten(if crate::plugins::needs_approval(&tool) { Effect::Ask } else { Effect::Allow }, "plugin", &tool)
             } else {
-                found.map_or(Effect::Ask, |t| permission::evaluate(&agent.rules, action, &t.resource(&args)))
+                found.map_or(Effect::Ask, |t| agent.effect(action, &t.resource(&args)))
             };
             if effect == Effect::Deny && blocked.is_none() {
                 blocked = Some("Thao tác này bị chặn theo luật quyền.".into());
@@ -520,7 +520,7 @@ pub(crate) async fn run_turn(
                 blocked = Some("Mở trang trong trình duyệt trước khi thao tác.".into());
             }
             let approval = blocked.is_none() && effect == Effect::Ask;
-            let shown = |text: String| match &workspace { Some(root) if agent.id == "code" => crate::agent::relative_display(root, &text), _ => text };
+            let shown = |text: String| match &workspace { Some(root) if agent.base == "code" => crate::agent::relative_display(root, &text), _ => text };
             let mut entry = json!({"id":id,"tool":tool,"title":shown(crate::agent::title(&tool, &args)),"args":args,"status":if approval { "waiting" } else { "running" },"output":""});
             turn.steps.push(entry.clone());
             let index = turn.steps.len() - 1;
@@ -558,7 +558,7 @@ pub(crate) async fn run_turn(
                         .await
                         .map(|text| crate::agent::truncate(&text, cap))
                 } else {
-                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref(), agent.id).await
+                    crate::agent::run(&turn.client, &tool, &args, cap, workspace.as_deref(), agent.base).await
                 };
                 match ran {
                     Ok(text) => ("done", text),
@@ -566,7 +566,7 @@ pub(crate) async fn run_turn(
                 }
             };
             entry["status"] = json!(status);
-            let result = match &workspace { Some(root) if agent.id == "code" => crate::agent::relative_header(root, &result), _ => result };
+            let result = match &workspace { Some(root) if agent.base == "code" => crate::agent::relative_header(root, &result), _ => result };
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
             entry.as_object_mut().map(|o| o.remove("approvalId"));
             turn.steps[index] = entry.clone();
