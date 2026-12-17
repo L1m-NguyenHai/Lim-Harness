@@ -87,7 +87,8 @@ pub trait Detector: Send + Sync {
 struct Rule {
     kind: Kind,
     pattern: Regex,
-    luhn: bool,
+    /// A match counts only when this accepts the value.
+    check: fn(&str) -> bool,
 }
 /// Structured values. A rule's capture group 1, when present, is the value after a cue word.
 pub struct RegexDetector {
@@ -100,62 +101,79 @@ impl Default for RegexDetector {
 }
 impl RegexDetector {
     pub fn new() -> Self {
-        let table: [(Kind, &str, bool); 11] = [
+        let table: [(Kind, &str, fn(&str) -> bool); 15] = [
             (
                 Kind::Secret,
                 r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
-                false,
+                any,
             ),
             (
                 Kind::Secret,
                 r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})",
-                false,
+                any,
             ),
             (
                 Kind::Password,
                 r#"(?i)\b(?:password|passwd|pwd|mật khẩu|mat khau|api[_ -]?key|access[_ -]?token|(?:discord\s+)?bot[_ -]?token|client[_ -]?secret)\s*(?:là|la|is|:|=)\s*["'`]?([^\s"'`]{4,})"#,
-                false,
+                any,
             ),
             (
                 Kind::Email,
                 r"[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+",
-                false,
+                any,
             ),
-            (Kind::Card, r"\d(?:[ -]?\d){12,18}", true),
-            (Kind::Cccd, r"0\d{11}", false),
+            (Kind::Card, r"\d(?:[ -]?\d){12,18}", luhn),
+            (Kind::Cccd, r"0\d{11}", any),
             (
                 Kind::Cccd,
                 r"(?i)\b(?:cccd|cmnd|căn cước|can cuoc|chứng minh(?: nhân dân| thư)?)\D{0,20}(\d{12}|\d{9})",
-                false,
+                any,
             ),
             (
                 Kind::Phone,
                 r"(?:\+84|84|0)[ .-]?(?:[35789](?:[ .-]?\d){8}|2(?:[ .-]?\d){9})",
-                false,
+                any,
             ),
             (
                 Kind::Bank,
                 r"(?i)\b(?:stk|số tk|so tk|số tài khoản|so tai khoan|tài khoản(?: số)?|tai khoan(?: so)?|account(?: number| no\.?)?)\D{0,12}(\d(?:[ .-]?\d){5,22})",
-                false,
+                any,
             ),
             (
                 Kind::Plate,
                 r"\b\d{2}[A-Z]\d?(?:[- ]?\d{3}\.\d{2}|-\d{4,5})\b",
-                false,
+                any,
             ),
             (
                 Kind::Dob,
                 r"(?i)\b(?:ngày sinh|sinh ngày|ngay sinh|sinh ngay|dob|date of birth)\b\D{0,8}(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})",
-                false,
+                any,
             ),
+            // Vietnamese street addresses: the house number with its alley ("số 12 ngõ 34", "45/6
+            // hẻm 7", then the street when named), or "số 5 đường Lê Lợi". NER finds the street
+            // name but missed the numbers (canary evaluation, docs/leak-eval.md).
+            (
+                Kind::Address,
+                r"(?:\b(?i:số nhà|so nha|số|so)\s+)?(?:\d+[A-Za-z]?(?:/\d+[A-Za-z]?)*\s*,?\s*)?\b(?i:ngõ|ngách|hẻm|kiệt|ngo|ngach|hem|kiet)\s+\d+[A-Za-z]?(?:/\d+[A-Za-z]?)*(?:\s*,?\s*(?i:phố|đường|pho|duong)\s+\p{Lu}\p{Ll}*(?:\s\p{Lu}\p{Ll}*){0,3})?",
+                any,
+            ),
+            (
+                Kind::Address,
+                r"\b(?i:số nhà|so nha|số|so)\s+\d+[A-Za-z]?(?:/\d+[A-Za-z]?)*\s*,?\s*(?i:phố|đường|pho|duong)\s+\p{Lu}\p{Ll}*(?:\s\p{Lu}\p{Ll}*){0,3}",
+                any,
+            ),
+            // IPv4: internal addresses always; any other only after a cue word ("IP nhà tôi là …"),
+            // so "8.8.8.8 là gì" stays a question about a public server.
+            (Kind::Network, r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", internal_ip),
+            (Kind::Network, r"(?i)\b(?:ip|ipv4|địa chỉ ip|dia chi ip)\b\D{0,20}(\d{1,3}(?:\.\d{1,3}){3})\b", public_ip),
         ];
         Self {
             rules: table
                 .into_iter()
-                .map(|(kind, pattern, luhn)| Rule {
+                .map(|(kind, pattern, check)| Rule {
                     kind,
                     pattern: Regex::new(pattern).expect("valid privacy pattern"),
-                    luhn,
+                    check,
                 })
                 .collect(),
         }
@@ -168,7 +186,7 @@ impl Detector for RegexDetector {
             for captures in rule.pattern.captures_iter(text) {
                 let found = captures.get(1).or_else(|| captures.get(0)).unwrap();
                 if digit_bounded(text, found.start(), found.end())
-                    && (!rule.luhn || luhn(found.as_str()))
+                    && (rule.check)(found.as_str())
                 {
                     spans.push(Span {
                         kind: rule.kind,
@@ -188,6 +206,27 @@ fn digit_bounded(text: &str, start: usize, end: usize) -> bool {
     !(digit(value.chars().next()) && digit(text[..start].chars().next_back())
         || digit(value.chars().next_back()) && digit(text[end..].chars().next()))
 }
+fn any(_: &str) -> bool {
+    true
+}
+
+fn octets(value: &str) -> Option<[u8; 4]> {
+    let parts: Vec<u8> = value.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    parts.try_into().ok()
+}
+
+/// Private, shared (CGNAT) and link-local IPv4: an address inside someone's network.
+pub(crate) fn internal_ip(value: &str) -> bool {
+    matches!(octets(value), Some([10, ..] | [192, 168, ..] | [169, 254, ..]))
+        || matches!(octets(value), Some([172, b, ..]) if (16..32).contains(&b))
+        || matches!(octets(value), Some([100, b, ..]) if (64..128).contains(&b))
+}
+
+/// Any IPv4 a person could be reached at: not loopback, unspecified or broadcast.
+fn public_ip(value: &str) -> bool {
+    matches!(octets(value), Some(o) if o[0] != 127 && o != [0; 4] && o != [255; 4])
+}
+
 fn luhn(value: &str) -> bool {
     let mut sum = 0;
     for (index, digit) in value
@@ -246,5 +285,26 @@ mod tests {
         assert_eq!(kinds("CCCD 012345678901")[0].0, Kind::Cccd);
         assert!(kinds("mã đơn 10123456789012345").is_empty(), "long numbers are not phones");
         assert_eq!(Kind::from_label("PERSON"), Some(Kind::Person));
+    }
+
+    #[test]
+    fn finds_house_numbers_and_alleys() {
+        assert_eq!(kinds("Tôi ở số 12 ngõ 34 phố Kim Mã, Ba Đình."), [(Kind::Address, "số 12 ngõ 34 phố Kim Mã".into())]);
+        assert_eq!(kinds("nhà 45/6 hẻm 7 Lê Lợi"), [(Kind::Address, "45/6 hẻm 7".into())]);
+        assert_eq!(kinds("Số 5 đường Lê Lợi, quận 1"), [(Kind::Address, "Số 5 đường Lê Lợi".into())]);
+        assert_eq!(kinds("ngách 2/14 ngõ Thái Hà")[0], (Kind::Address, "ngách 2/14".into()));
+        assert!(kinds("Phố cổ có 36 phố phường").is_empty());
+        assert!(kinds("Đọc số 5 trong sách").is_empty());
+    }
+
+    #[test]
+    fn internal_ips_always_public_ones_after_a_cue() {
+        assert_eq!(kinds("máy chủ 10.13.37.42 không vào được"), [(Kind::Network, "10.13.37.42".into())]);
+        assert_eq!(kinds("router 192.168.1.1")[0].0, Kind::Network);
+        assert_eq!(kinds("IP nhà tôi là 113.161.4.20"), [(Kind::Network, "113.161.4.20".into())]);
+        assert!(kinds("8.8.8.8 là gì").is_empty());
+        assert!(kinds("chạy ở 127.0.0.1:11434").is_empty());
+        assert!(kinds("phiên bản 1.2.3.4").is_empty());
+        assert!(kinds("10.300.1.1").is_empty(), "not an address");
     }
 }

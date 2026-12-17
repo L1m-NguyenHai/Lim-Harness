@@ -54,7 +54,7 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
       return <div key={step.id} className="agent-approval" role="group" aria-label="Xin phép thao tác">
         <p><ShieldAlert size={14} aria-hidden="true" /><strong>Chờ cho phép</strong> · {step.title}{step.tool === "run_command" && step.args?.cwd ? ` (thư mục ${step.args.cwd})` : ""}</p>
         {step.args?.page && <small className="approval-page">{String(step.args.page)}</small>}
-        {step.tool === "run_command" && step.args?.warning && <small className="approval-warning"><TriangleAlert size={13} aria-hidden="true" />{step.args.warning}</small>}
+        {(step.tool === "run_command" || step.tool === "browser_type") && step.args?.warning && <small className="approval-warning"><TriangleAlert size={13} aria-hidden="true" />{step.args.warning}</small>}
         {step.tool === "edit" && step.args?.diff && <pre className="approval-diff">{clip(String(step.args.diff), 20000).split("\n").map((line, index) =>
           <span key={index} className={line.startsWith("+ ") ? "diff-add" : line.startsWith("- ") ? "diff-del" : "diff-at"}>{line}</span>)}</pre>}
         {/* A command is shown whole: what runs is what the user reads (the box scrolls). */}

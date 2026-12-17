@@ -41,7 +41,7 @@ export function NerSettings({ available, visible, onChanged }: { available: bool
   return <section className="settings-section connection-settings">
     <h2><ShieldCheck size={17} aria-hidden="true" /> Bộ lọc cho model online</h2>
     <p>Mọi thứ gửi tới model không chạy trên máy (ChatGPT, model Ollama <code>-cloud</code>) đều qua bộ lọc: tin nhắn, lịch sử, memory, tệp đính kèm và kết quả tool. Giá trị nhạy cảm được thay bằng nhãn như <code>[EMAIL_1]</code>, và câu trả lời được đổi lại giá trị thật ngay trên máy. Khoá và mật khẩu trong tin mới thì chặn hẳn.</p>
-    <p>Bộ lọc mẫu (luôn bật) che email, số điện thoại, CCCD, thẻ, tài khoản, biển số, ngày sinh và khoá. NER bổ sung những gì mẫu không bắt được.</p>
+    <p>Bộ lọc mẫu (luôn bật) che email, số điện thoại, CCCD, thẻ, tài khoản, biển số, ngày sinh, khoá, số nhà kèm ngõ/phố và địa chỉ IP. NER bổ sung những gì mẫu không bắt được.</p>
     <fieldset className="ner-engine" disabled={!available || !!busy}>
       <legend>Engine NER</legend>
       <label><input type="radio" name="ner-engine" checked={status?.engine === "onnx"} onChange={() => {

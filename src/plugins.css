@@ -513,3 +513,24 @@ button.plugin-row:focus-visible {
 
 /* Plugin panels (PluginPanels.tsx): the plugin's sandboxed page fills its window. */
 .plugin-panel-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+
+/* Settings → Kết nối ra ngoài (NetworkSettings.tsx) */
+.network-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 6px 4px;
+}
+
+.network-switch input {
+  width: auto;
+}
+
+.network-log {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.network-log li.blocked > span:first-child {
+  color: var(--ochre);
+}

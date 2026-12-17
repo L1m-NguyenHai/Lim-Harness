@@ -21,7 +21,7 @@ export type MemoryStoreStatus = { choice: "" | "obsidian" | "database"; active: 
 export type DbColumn = { name: string; type: string; notNull: boolean; primaryKey: boolean };
 export type DbForeignKey = { column: string; table: string; to: string };
 export type DbTable = { name: string; columns: DbColumn[]; foreignKeys: DbForeignKey[]; indexes: string[]; rows: number };
-export type DatabaseSchema = { path: string; tables: DbTable[] };
+export type DatabaseSchema = { path: string; encrypted: boolean; tables: DbTable[] };
 export type VaultSearchResult = {
   hits: VaultHit[];
   scannedFiles: number;
@@ -45,6 +45,8 @@ export const defaultInference: InferenceSettings = {
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
 export type ChatGptModel = { slug: string; display_name: string; reasoning_efforts: string[] };
+/** A model of OpenCode Zen, OpenAI API or OpenRouter: `id` is `<provider>:<model>`. */
+export type ProviderModel = { id: string; name: string; provider: string; free: boolean; tools: boolean };
 export type CloudSend = { cloudApprovalId: string; reasoningEffort?: string };
 export type RunEvent = {
   type: "started" | "text_delta" | "text_reset" | "thinking_delta" | "metrics" | "memory_sources" | "usage" | "compacting" | "compacted" | "notice" | "agent_step" | "completed" | "truncated" | "cancelled" | "failed";
@@ -83,6 +85,7 @@ export const core = {
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
+  providerModels: () => invoke<{ models: ProviderModel[]; errors: string[] }>("provider_models"),
   chatGptPreview: (session: string, model: string, text: string, effort?: string) =>
     invoke<{ approvalId: string; text: string; masked: Record<string, number> }>("chatgpt_preview", { session, model, text, effort }),
   setModel: (model: string) => invoke<void>("set_model", { model }),
@@ -103,7 +106,7 @@ export const core = {
   copyMemories: (to: "obsidian" | "database") => invoke<{ copied: number; skipped: number }>("copy_memories", { to }),
   databaseSchema: () => invoke<DatabaseSchema>("database_schema"),
   /** Deletes sessions, messages and DB memories after backing the file up; returns the backup path. */
-  resetDatabase: () => invoke<string>("reset_database"),
+  resetDatabase: (keepBackup: boolean) => invoke<string | null>("reset_database", { keepBackup }),
   configureMemory: (settings: MemorySettings) => invoke<MemorySettings>("configure_memory", { settings }),
   createMemory: (input: Pick<MemoryRecord, "title" | "category" | "content">) => invoke<MemoryRecord>("create_memory", { input }),
   updateMemory: (input: Pick<MemoryRecord, "id" | "revision" | "title" | "category" | "content" | "pinned" | "status">) => invoke<MemoryRecord>("update_memory", { input }),

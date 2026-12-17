@@ -26,6 +26,9 @@ Bộ lọc cho model online (Ollama -cloud, ChatGPT…)
   open-harness privacy enable | disable      Bật/tắt NER (regex luôn bật)
   open-harness privacy model REPO [REV]      Engine python: đổi model Hugging Face (cần cài lại)
   open-harness privacy threshold 0..1        Bỏ thực thể có độ tin cậy thấp hơn
+  open-harness privacy local-only [on|off]   Chỉ chạy trên máy: không kết nối ra ngoài
+                                              (dùng chung với app desktop)
+  open-harness privacy outbound [N]          Các kết nối ra ngoài gần đây (app và CLI)
 ";
 
 pub fn online(model: &str) -> bool {
@@ -46,13 +49,23 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
     match args {
         [] | ["status"] => {
             let config = ner.config();
-            println!("Regex: luôn bật (email, điện thoại, CCCD, thẻ, tài khoản, biển số, ngày sinh, khoá)");
+            println!("Regex: luôn bật (email, điện thoại, CCCD, thẻ, tài khoản, biển số, ngày sinh, khoá, số nhà, IP)");
             println!(
                 "NER:   {} · {}",
                 if config.enabled { "bật" } else { "tắt" },
                 if ner.ready() { "đã cài" } else { "chưa cài" }
             );
             println!("Engine: {}", config.engine.name());
+            if let Ok(dir) = crate::store::data_dir() {
+                let file = dir.join("harness.sqlite3");
+                if file.exists() {
+                    println!(
+                        "DB:    {} ({})",
+                        if harness_store::is_encrypted(&file) { "mã hoá SQLCipher, khoá trong Windows Credential Manager" } else { "chưa mã hoá" },
+                        file.display()
+                    );
+                }
+            }
             if config.engine == Engine::Onnx {
                 println!("Model: XLM-R PII (bài báo NCKH), ONNX tại {}", ner.onnx_dir().display());
             } else {
@@ -73,6 +86,45 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
             let masked = shield.protect_text("test", &text.join(" "), true, &mut report).await?;
             println!("{masked}");
             eprintln!("Đã che: {}{}", report.summary(), if report.ner { " · có NER" } else { " · chỉ regex" });
+            Ok(0)
+        }
+        ["local-only"] => {
+            let on = harness_privacy::network::local_only();
+            println!("Chỉ chạy trên máy: {}", if on { "bật (không kết nối ra ngoài)" } else { "tắt" });
+            Ok(0)
+        }
+        ["local-only", value @ ("on" | "off")] => {
+            harness_privacy::network::set_local_only(*value == "on")?;
+            println!("{}", if *value == "on" {
+                "Đã bật chỉ chạy trên máy: model online, tìm web, tải model, đăng nhập và plugin không kết nối ra ngoài. Áp dụng cho cả app desktop."
+            } else {
+                "Đã tắt chỉ chạy trên máy."
+            });
+            Ok(0)
+        }
+        ["outbound"] | ["outbound", _] => {
+            let limit = args.get(1).map(|n| n.parse::<usize>().map_err(|_| "Số dòng không hợp lệ.")).transpose()?.unwrap_or(30);
+            let rows = harness_privacy::network::recent(limit.min(1000));
+            if harness_privacy::network::local_only() {
+                println!("Đang bật chỉ chạy trên máy.");
+            }
+            if rows.is_empty() {
+                println!("Chưa có kết nối ra ngoài nào.");
+            }
+            for entry in rows {
+                let purpose = entry.purpose.map_or("?", |p| p.label());
+                let kinds = if entry.kinds.is_empty() { String::new() } else { format!(" · {}", entry.kinds.join(", ")) };
+                let size = if entry.bytes > 0 { format!(" · {} byte", entry.bytes) } else { String::new() };
+                println!(
+                    "{}  {:<7} {:<8} {} · {}{size}{kinds} · {}",
+                    when(entry.at as i64),
+                    entry.surface,
+                    if entry.outcome == "blocked" { "đã chặn" } else { "đã gửi" },
+                    purpose,
+                    crate::safe_terminal(&entry.target),
+                    crate::safe_terminal(&entry.via),
+                );
+            }
             Ok(0)
         }
         ["log"] | ["log", _] => {
@@ -122,6 +174,7 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
             if args.len() == 1 && !confirm("Tiếp tục?")? {
                 return Ok(1);
             }
+            harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://huggingface.co", "ner")?;
             println!("Đang cài, có thể mất vài phút…");
             ner.install().await?;
             println!("Đã cài. Bật bằng: open-harness privacy enable");

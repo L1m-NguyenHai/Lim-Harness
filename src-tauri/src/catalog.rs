@@ -149,7 +149,8 @@ async fn tag_metadata(client:&reqwest::Client,tag:Tag)->Result<CatalogModel,Stri
     let digest=digest.or_else(||Some(format!("sha256:{:x}",Sha256::digest(&bytes))));
     Ok(CatalogModel{id:id.clone(),name:id.clone(),download_bytes:download,weight_bytes:Some(weights),quantization,parameter_count:parameter_size.as_deref().and_then(parameter_count),parameter_size,max_context:tag.context,capabilities,description:format!("Tag thực {id} trong thư viện Ollama."),source,verified_at:Utc::now().to_rfc3339(),digest,metadata_status:if verified{"verified"}else{"partial"}.into(),provider:Some("ollama".into()),downloads:None})
 }
-fn client()->Result<reqwest::Client,String>{reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).connect_timeout(Duration::from_secs(3)).user_agent("LimHarness/0.1 catalog-metadata").build().map_err(|e|e.to_string())}
+/// Every catalog read starts here: refused in local-only mode (the cached catalog is used).
+fn client()->Result<reqwest::Client,String>{harness_privacy::network::connect(harness_privacy::network::Purpose::Catalog,"ollama.com · huggingface.co","cookbook")?;reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).connect_timeout(Duration::from_secs(3)).user_agent("LimHarness/0.1 catalog-metadata").build().map_err(|e|e.to_string())}
 fn family_links(html:&str,limit:usize)->Vec<String>{
     let links=Regex::new(r#"href="/library/([a-zA-Z0-9._-]+)""#).unwrap();
     let mut seen=HashSet::new();links.captures_iter(html).map(|m|m[1].to_string()).filter(|family|part(family) && seen.insert(family.clone())).take(limit).collect()

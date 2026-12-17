@@ -335,6 +335,8 @@ pub async fn airllm_task(
     prompt: Option<String>,
     on_event: Channel<Value>,
 ) -> Result<(), String> {
+    // AirLLM installs packages and downloads models from Hugging Face.
+    harness_privacy::network::connect(harness_privacy::network::Purpose::Download, "https://huggingface.co", &format!("airllm {action}"))?;
     #[cfg(windows)]
     {
         let root = windows::root(&app)?;

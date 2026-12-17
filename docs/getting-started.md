@@ -5,6 +5,7 @@
 - PowerShell 5.1 hoặc PowerShell 7.
 - Node.js **22.18 trở lên**, npm và Git. Ưu tiên Node LTS.
 - Với desktop/build: Rust dùng toolchain **Windows MSVC**, Microsoft Visual Studio Build Tools với workload **Desktop development with C++**, Windows 10/11 SDK.
+- [Strawberry Perl](https://strawberryperl.com/) (`winget install StrawberryPerl.StrawberryPerl`) để build desktop và CLI: DB được mã hoá bằng SQLCipher, mà OpenSSL của nó build từ mã nguồn bằng Perl. Perl đi kèm Git không dùng được. Lần build đầu lâu thêm khoảng 7 phút.
 - Microsoft Edge WebView2 Evergreen Runtime để mở cửa sổ desktop.
 - Ollama chỉ cần khi chạy inference, không cần để build hoặc xem frontend. Mỗi máy tự tải model và tự chọn vault Obsidian.
 - Python 3.10+ từ python.org (không dùng bản Microsoft Store) nếu muốn Agent tra web qua SearXNG cục bộ. Không cần Docker hay WSL.

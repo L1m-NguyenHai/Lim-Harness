@@ -115,7 +115,7 @@ pub async fn answer(model: &str, messages: &[Value]) -> Result<String, String> {
     answer_with(&backend, model, messages, shield.as_ref()).await
 }
 
-async fn answer_with(
+pub(crate) async fn answer_with(
     backend: &harness_core::providers::Backend<'_>,
     model: &str,
     messages: &[Value],
@@ -364,6 +364,7 @@ pub const HELP: &str = "  open-harness plugins list                        Xem p
   open-harness plugins call <TOOL> [--args JSON]   Gọi tool; tool ghi sẽ hỏi Y/N
   open-harness plugins listen <ID> [--model M]     Chạy phần nền của plugin (bot Discord), Ctrl+C dừng
   open-harness plugins audit <ID>                  Xem lịch sử thao tác
+  open-harness plugins egress <ID>                 Xem dữ liệu plugin đã gửi ra ngoài
   open-harness plugins new <ID> [THƯ MỤC]          Tạo plugin mới từ mẫu
   open-harness plugins validate <THƯ MỤC|ZIP>      Kiểm tra plugin như lúc cài
   open-harness plugins pack <THƯ MỤC> [-o ZIP]     Kiểm tra rồi đóng gói .zip
@@ -531,6 +532,21 @@ pub fn command(args: &[&str], root: &Path, model: Option<&str>) -> Result<u8, St
                 );
             }
         }
+        ["egress", id] => {
+            for entry in host.egress(id).into_iter().take(30) {
+                let kinds: Vec<&str> = entry["kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                println!(
+                    "{} · {} · {} {} · {} byte{} · {}",
+                    entry["at"],
+                    if entry["outcome"] == "blocked" { "đã chặn" } else { "đã gửi" },
+                    safe_terminal(entry["method"].as_str().unwrap_or_default()),
+                    safe_terminal(entry["origin"].as_str().unwrap_or_default()),
+                    entry["bytes"],
+                    if kinds.is_empty() { String::new() } else { format!(" · có {}", kinds.join(", ")) },
+                    safe_terminal(entry["via"].as_str().unwrap_or_default()),
+                );
+            }
+        }
         _ => return Err(format!("Lệnh plugins không hợp lệ.\n{HELP}")),
     }
     Ok(0)
@@ -648,6 +664,7 @@ mod tests {
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             String::from_utf8_lossy(&data).to_string()
         });
+        harness_privacy::network::isolate_for_tests();
         let backend = harness_core::providers::Backend::Remote {
             client: reqwest::Client::new(),
             route: harness_core::providers::Route { base, api: harness_core::providers::Api::ChatCompletions, model: "big-pickle".into() },

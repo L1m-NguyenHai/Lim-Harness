@@ -33,6 +33,13 @@
 .chatgpt-connection p { margin: 0; color: var(--muted); line-height: 1.55; }
 .chatgpt-connection p:empty { display: none; }
 .chatgpt-connection a { color: var(--accent); }
+.cookbook-subscriptions { gap: 16px; align-content: start; }
+.provider-connections { text-align: left; justify-items: stretch; }
+.provider-row { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.provider-row small { color: var(--muted); }
+.provider-row .chatgpt-connection-actions { justify-content: flex-start; }
+.provider-key { display: flex; gap: 7px; }
+.provider-key input { height: 36px; min-width: 0; flex: 1; padding: 0 10px; border: 1px solid var(--border); border-radius: 5px; color: var(--text); background: var(--surface); }
 .chatgpt-connection-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .cookbook .chatgpt-connection-actions button { min-height: 36px; padding-inline: 12px; white-space: normal; }
 .cookbook-direct { padding: 14px 16px 16px; background: var(--background); border-bottom: 1px solid var(--border); }

@@ -115,7 +115,14 @@ pub(crate) async fn stream_from(
     let mut masked = request.clone();
     let online = crate::privacy::guard(runtime, session, model, &mut masked).await?;
     let mut restore = online.then(|| runtime.privacy.shield.restorer(session));
-    let frames = runtime.ollama.stream_idle(path, if online { &masked } else { request }, counts.silence).await?;
+    let frames: harness_core::providers::Frames = if crate::providers::is_provider_model(model) {
+        if path != "/api/chat" {
+            return Err("Model của nhà cung cấp chỉ nhận hội thoại dạng chat.".into());
+        }
+        crate::providers::backend(model).await?.stream(&masked).await?
+    } else {
+        Box::pin(runtime.ollama.stream_idle(path, if online { &masked } else { request }, counts.silence).await?)
+    };
     pin_mut!(frames);
     while let Some(frame) = frames.next().await {
         let mut frame = frame?;

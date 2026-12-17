@@ -14,6 +14,7 @@ mod ner;
 mod panels;
 mod plugins;
 mod privacy;
+mod providers;
 mod report;
 mod runtime;
 mod searxng;
@@ -29,6 +30,7 @@ pub fn run() {
         // Plugin panels' own files, sandboxed (panels.rs).
         .register_uri_scheme_protocol("plugin", |_ctx, request| panels::protocol(&request))
         .setup(|app| {
+            harness_privacy::network::set_surface("desktop");
             browser::init(app.handle().clone());
             #[cfg(debug_assertions)]
             if let Some(path) = std::env::var_os("LIM_BROWSER_SMOKE") {
@@ -88,6 +90,14 @@ pub fn run() {
             plugins::plugin_configure,
             plugins::plugin_action,
             plugins::plugin_audit,
+            plugins::plugin_egress,
+            providers::provider_list,
+            providers::provider_connect,
+            providers::provider_logout,
+            providers::provider_models,
+            providers::provider_test,
+            ner::network_state,
+            ner::set_local_only,
             plugins::plugin_listen_start,
             plugins::plugin_listen_stop,
             plugins::plugin_listen_status,

@@ -14,7 +14,19 @@ pub fn client() -> Result<reqwest::Client, String> {
 }
 
 /// Runs one tool through the registry. `cap` bounds the text returned to the model (in bytes).
+/// Every path to a tool comes here (the model's calls, and the searches the app makes for it), so
+/// a search or address carrying a private value stops here at the latest.
 pub async fn run(client: &reqwest::Client, tool: &str, args: &Value, cap: usize, workspace: Option<&Path>, agent: &str) -> Result<String, String> {
+    crate::privacy::outbound(tool, args, |_| Vec::new())?;
+    // Search and pages reach other machines: refused in local-only mode, logged otherwise.
+    match tool {
+        "web_search" => harness_privacy::network::connect(harness_privacy::network::Purpose::Search, "web search", tool)?,
+        "fetch_url" | "browser_open" | "browser_search" | "browser_click" | "browser_type" | "browser_back" => {
+            let target = args["url"].as_str().filter(|u| !u.is_empty()).unwrap_or("trang đang mở");
+            harness_privacy::network::connect(harness_privacy::network::Purpose::Page, target, tool)?
+        }
+        _ => {}
+    }
     tool::Registry::builtin().run(tool, args, &tool::ToolContext { client, cap, workspace, agent }).await
 }
 

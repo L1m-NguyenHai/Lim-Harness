@@ -159,7 +159,7 @@ fn open_database(file: &str) -> Result<rusqlite::Connection, String> {
     if !Path::new(file).is_file() {
         return Err("Không tìm thấy cơ sở dữ liệu của app.".into());
     }
-    let connection = rusqlite::Connection::open(file).map_err(|e| e.to_string())?;
+    let connection = harness_store::open(Path::new(file))?;
     connection.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
     connection.execute_batch(MEMORY_TABLE).map_err(|e| e.to_string())?;
     Ok(connection)

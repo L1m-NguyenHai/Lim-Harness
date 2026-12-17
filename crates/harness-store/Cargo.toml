@@ -1,0 +1,14 @@
+[package]
+name = "harness-store"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# SQLCipher (AES-256) instead of plain SQLite. Building its OpenSSL needs a native Perl on
+# Windows (Strawberry Perl), see docs/privacy.md.
+rusqlite = { version = "0.38", features = ["bundled-sqlcipher-vendored-openssl"] }
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }

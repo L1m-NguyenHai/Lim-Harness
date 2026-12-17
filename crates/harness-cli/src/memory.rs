@@ -8,7 +8,7 @@ use harness_memory::{
     recall::{self, select_hits},
     vault::VaultHit,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
 pub const HELP: &str = "\
@@ -62,7 +62,7 @@ fn desktop_db() -> Option<PathBuf> {
 
 /// The desktop app's memory target and whether it lets chats use memory, read-only.
 fn desktop_target(db: &Path) -> Option<String> {
-    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let db = harness_store::open_read_only(db).ok()?;
     let setting = |key: &str| -> String {
         db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional().ok().flatten().unwrap_or_default()
     };
@@ -268,7 +268,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oh-cli-memory-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("harness.sqlite3");
-        let conn = Connection::open(&db).unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
         conn.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
         assert_eq!(desktop_target(&db), Some(memory::database_target(&db)));
         conn.execute("INSERT INTO settings VALUES('vault', ?1)", ["C:\\Vault"]).unwrap();

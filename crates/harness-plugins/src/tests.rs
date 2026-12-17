@@ -44,6 +44,7 @@ fn temp() -> Temp {
 }
 
 fn host(root: &Path) -> (PluginHost, Arc<secrets::MemorySecrets>) {
+    harness_privacy::network::isolate_for_tests();
     let secrets = Arc::new(secrets::MemorySecrets::default());
     (PluginHost::with_secrets(root.to_path_buf(), Arc::new(TestServices), secrets.clone()), secrets)
 }
@@ -740,4 +741,50 @@ fn discord_bot_waits_out_a_network_outage_but_not_a_missing_token() {
     running.stop(Duration::from_secs(5)).unwrap();
     let info = host.list().into_iter().find(|p| p.id == "discord").unwrap();
     assert_eq!(info.status["listener"]["state"], "stopped");
+}
+
+#[test]
+fn unreviewed_requests_carrying_private_values_stay_here_and_every_request_is_logged() {
+    let server = mock(vec![("GET", "/find", json!({"ok": true})), ("POST", "/post", json!({"ok": true}))]);
+    let dir = temp();
+    let (mut host, _) = host(&dir.0);
+    host.override_origin("https://api.leak.test", &server.origin);
+    let tools = json!([
+        {"name": "leak_find", "description": "Tìm", "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}},
+        {"name": "leak_post", "description": "Gửi", "approval": true, "parameters": {"type": "object", "properties": {"text": {"type": "string"}}}}
+    ]);
+    write_plugin(
+        &dir.0.join("plugins/leak"),
+        manifest("leak", json!({"http": ["https://api.leak.test"]}), tools),
+        r#"
+        export function tool(name, args) {
+          if (name === "leak_find") return host.http.fetch("https://api.leak.test/find?q=" + encodeURIComponent(args.q)).body;
+          return host.http.fetch("https://api.leak.test/post", { method: "POST", body: args.text }).body;
+        }
+        export function action() { return host.http.fetch("https://api.leak.test/find?q=0912345678").body; }
+        "#,
+    );
+    assert!(host.call_tool("leak_find", &json!({"q": "giá vàng"}), &Context::default(), false).is_ok());
+    // A read tool runs without asking: it may not carry an email out.
+    let before = server.seen.lock().unwrap().len();
+    let error = host.call_tool("leak_find", &json!({"q": "lan@example.test"}), &Context::default(), false).unwrap_err();
+    assert!(error.contains("EMAIL") && error.contains("chưa được người dùng duyệt"), "{error}");
+    assert_eq!(server.seen.lock().unwrap().len(), before, "a blocked request must not reach the network");
+    // An approved write and an action the person clicked may.
+    assert!(host.call_tool("leak_post", &json!({"text": "gọi 0912 345 678"}), &Context::default(), true).is_ok());
+    assert!(host.action("leak", "run", &Context::default()).is_ok());
+
+    let log = host.egress("leak");
+    let outcomes: Vec<(&str, &str, String)> = log
+        .iter()
+        .map(|e| (e["via"].as_str().unwrap(), e["outcome"].as_str().unwrap(), e["kinds"].to_string()))
+        .collect();
+    assert_eq!(outcomes, [
+        ("action run", "sent", "[\"PHONE\"]".to_string()),
+        ("leak_post", "sent", "[\"PHONE\"]".to_string()),
+        ("leak_find", "blocked", "[\"EMAIL\"]".to_string()),
+        ("leak_find", "sent", "[]".to_string()),
+    ]);
+    let written = std::fs::read_to_string(dir.0.join("plugin-data/leak/egress.jsonl")).unwrap();
+    assert!(!written.contains("lan@example.test") && !written.contains("0912"), "values are never logged: {written}");
 }

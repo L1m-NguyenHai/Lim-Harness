@@ -9,6 +9,7 @@ pub use catalog::{is_remote, provider, split, Login, Provider, RemoteModel, PROV
 pub use stream::Api;
 
 use crate::ollama::Ollama;
+use harness_privacy::network;
 use futures_util::Stream;
 use serde_json::Value;
 use std::{pin::Pin, time::Duration};
@@ -37,7 +38,28 @@ impl Backend<'_> {
 
     /// One streamed round. `request` is an Ollama `/api/chat` body; Ollama-only options are
     /// dropped for remote providers (only `num_predict` carries over as the output limit).
+    /// A model that does not run here is refused in local-only mode and logged otherwise
+    /// (`harness_privacy::network`), with the kinds of placeholders the request carries.
     pub async fn stream(&self, request: &Value) -> Result<Frames, String> {
+        let model = request["model"].as_str().unwrap_or_default();
+        let target = match self {
+            Backend::Ollama(ollama) if harness_privacy::is_online(model, ollama.base()) => Some(model.to_string()),
+            Backend::Ollama(_) => None,
+            Backend::Remote { route, .. } => Some(format!("{} · {}", network::host(&route.base), route.model)),
+        };
+        if let Some(target) = target {
+            network::allow(network::Purpose::Model, &target, "model")?;
+            let text = request.to_string();
+            network::record(network::Entry {
+                purpose: Some(network::Purpose::Model),
+                target,
+                via: "model".into(),
+                bytes: text.len() as u64,
+                kinds: network::masked_kinds(&text),
+                outcome: "sent".into(),
+                ..Default::default()
+            });
+        }
         match self {
             Backend::Ollama(ollama) => Ok(Box::pin(ollama.stream("/api/chat", request).await?)),
             Backend::Remote { client, route, token } => {
@@ -49,8 +71,10 @@ impl Backend<'_> {
     }
 }
 
-/// HTTP client for providers: no redirects, generous timeout for long answers.
+/// HTTP client for providers: no redirects, generous timeout for long answers. Every provider
+/// call (sign-in, model list, turns) starts here, so none starts in local-only mode.
 pub fn client() -> Result<reqwest::Client, String> {
+    network::allow(network::Purpose::Model, "nhà cung cấp model", "provider")?;
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))

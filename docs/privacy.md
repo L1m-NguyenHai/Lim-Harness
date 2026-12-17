@@ -15,7 +15,7 @@ Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyê
 ## Bộ lọc làm gì
 
 1. **Tìm giá trị nhạy cảm.**
-   - **Mẫu regex**, luôn bật: email, số điện thoại Việt Nam, CCCD/CMND, số thẻ (có kiểm tra Luhn), số tài khoản, biển số xe, ngày sinh, khoá API và JWT, mật khẩu sau từ khoá, khoá riêng PEM.
+   - **Mẫu regex**, luôn bật: email, số điện thoại Việt Nam, CCCD/CMND, số thẻ (có kiểm tra Luhn), số tài khoản, biển số xe, ngày sinh, khoá API và JWT, mật khẩu sau từ khoá, khoá riêng PEM, số nhà kèm ngõ/ngách/hẻm/kiệt hoặc phố/đường ("số 12 ngõ 34 phố Kim Mã", "45/6 hẻm 7"), IPv4 nội bộ (10.x, 172.16–31.x, 192.168.x, 100.64–127.x, 169.254.x) và mọi IPv4 sau từ "IP".
    - **NER**, bật khi người dùng muốn. Engine ONNX (mặc định): tên người, địa chỉ, ngày sinh, số định danh, URL riêng tư, tên đăng nhập, định danh mạng (IP…), khoá. Engine Python: tên người, địa danh, tổ chức.
 2. **Thay bằng nhãn.** Ví dụ `Lê Văn Tám` thành `[PERSON_1]`, `tam@example.test` thành `[EMAIL_1]`.
    - Trong một phiên, cùng một giá trị luôn nhận cùng một nhãn, kể cả ở lượt sau, nên model vẫn biết ai là ai.
@@ -38,7 +38,56 @@ Desktop không gửi các tác vụ nền sau tới model online, vì các lời
 
 Nếu model đang chọn chạy online, các tác vụ này báo lỗi hoặc dùng model quyết định chạy trên máy.
 
-Plugin gửi dữ liệu tới chính dịch vụ của nó (Discord, Slack, Jira…) bằng `host.http` **không** đi qua bộ lọc, vì nội dung gửi đi là chủ ý của người dùng. Các tool ghi của plugin luôn hỏi duyệt trước.
+## Tìm web, mở trang và plugin
+
+Công cụ tìm kiếm, trang web và dịch vụ của plugin cần văn bản thật, nên không che được như request tới model. Thay vào đó, app kiểm tra trước khi gửi (`crates/harness-privacy/src/egress.rs`):
+
+- **Thứ được kiểm:** giá trị có cấu trúc mà regex bắt được (email, số điện thoại, CCCD, số thẻ, số tài khoản, biển số, ngày sinh, khoá, mật khẩu, số nhà, IP sau từ "IP"). IP nội bộ đứng một mình không bị chặn, vì người ta hay tìm trang quản trị router ("192.168.1.1"). Thêm vào đó là các giá trị bộ lọc đã che trước đó **trong cùng hội thoại** (ví dụ tên đã thành `[PERSON_1]`): model online nhận lại giá trị thật trong tham số tool, nên câu tìm dựng từ đó sẽ mang tên thật ra ngoài. NER không chạy ở đây, vì tên trong câu tìm thường chính là thứ người dùng muốn tìm.
+- **URL** được giải mã (`%40`, `+`, mã hoá hai lớp trong tham số chuyển hướng) trước khi kiểm. Phần path bỏ qua các dãy số chỉ trông giống số thẻ, CCCD hay biển số, vì đó thường là ID bài viết hay video.
+- **Agent:** `web_search`, `browser_search`, `fetch_url` và `browser_open` (theo `url`) có giá trị như trên thì **không gửi**. Model nhận lỗi và được bảo viết lại; người dùng muốn tìm đúng thông tin đó thì tự tìm trong trình duyệt. Lượt tìm app tự chạy thay model cũng bị kiểm. `browser_type` vẫn hỏi duyệt như cũ, và thẻ duyệt ghi rõ nội dung có thông tin riêng tư.
+- **Plugin (`host.http`):** tool chạy không cần hỏi (tool đọc) và bước `validate`, `status` gửi giá trị như trên thì **bị chặn**. Tool đã được duyệt, hành động người dùng bấm và phần chạy nền người dùng bật thì được gửi, vì đó là chủ ý của người dùng. Mọi request đều được ghi vào `plugin-data/<id>/egress.jsonl` (200 dòng gần nhất): lúc gửi, gọi từ đâu, máy chủ, phương thức, số byte, loại giá trị riêng tư, đã gửi hay đã chặn. Không ghi giá trị. Xem trong trang plugin (**Dữ liệu gửi ra ngoài**) hoặc `open-harness plugins egress ID`. Trên CLI chỉ kiểm giá trị có cấu trúc; giá trị đã che trong hội thoại mới được kiểm trên desktop.
+- Chưa kiểm: `host.ws` (WebSocket) của plugin và link mở bằng số `[i]` trên trang đang xem.
+
+## Đánh giá rò rỉ
+
+Bộ đo canary (giá trị giả đi qua mọi đường gửi tới một máy chủ giả) và kết quả: [leak-eval.md](leak-eval.md).
+
+## Chỉ chạy trên máy và nhật ký kết nối
+
+Một công tắc chung cho app và CLI (`%LOCALAPPDATA%\OpenHarness\network.json`, mã ở `crates/harness-privacy/src/network.rs`). Khi bật, **không gì rời khỏi máy**; mỗi kết nối bị từ chối ngay tại chỗ nó bắt đầu:
+
+| Loại | Ở đâu |
+|---|---|
+| Model online | Ollama `-cloud`/`:cloud` và endpoint không phải máy này, ChatGPT, OpenCode Zen/OpenAI/OpenRouter (app và CLI) |
+| Tìm web, trang web | Tool `web_search`, `fetch_url`, `browser_*`; khung trình duyệt (cả link bấm trong trang). Bật chế độ thì các tab đang mở được đóng |
+| Danh mục, tải về | Cookbook đọc ollama.com/Hugging Face, `ollama pull`, AirLLM, cài Ollama, SearXNG, NER Python |
+| Đăng nhập | ChatGPT, OAuth của plugin |
+| Plugin | `host.http`, `host.ws`, relay OAuth |
+
+App đọc lại công tắc tối đa mỗi giây một lần, nên bật ở app thì CLI đang chạy cũng tuân theo, và ngược lại. Danh mục model vẫn dùng bản cache khi không đọc online được.
+
+Mọi kết nối được làm hoặc bị chặn đều ghi vào `%LOCALAPPDATA%\OpenHarness\outbound.jsonl` (giữ khoảng 1 000 dòng gần nhất): lúc nào, từ app hay CLI, để làm gì, tới máy chủ nào (chỉ host, không có đường dẫn hay tham số), gọi từ đâu, bao nhiêu byte, loại giá trị đã che (model) hoặc tìm thấy (plugin), đã gửi hay đã chặn. **Không ghi nội dung.**
+
+- **Desktop:** Cài đặt → **Kết nối ra ngoài**: công tắc và 50 kết nối gần nhất.
+- **CLI:** `open-harness privacy local-only [on|off]`, `open-harness privacy outbound [N]`. Thanh trạng thái TUI hiện `● chỉ trên máy`.
+
+Không tính là ra ngoài: Ollama và SearXNG chạy trên máy (`127.0.0.1`), mở link bằng trình duyệt hệ thống (người dùng bấm), MCP server của CLI (nói chuyện qua stdio với agent trên cùng máy; kết quả vẫn qua bộ lọc).
+
+## Dữ liệu lưu trên máy
+
+| Dữ liệu | Ở đâu | Bảo vệ |
+|---|---|---|
+| Phiên, tin nhắn, ảnh, memory (kho DB), nhật ký lọc của app | `%APPDATA%\dev.lim.harness\harness.sqlite3` | Mã hoá SQLCipher |
+| Phiên và lượt chat của CLI | `%LOCALAPPDATA%\OpenHarness\cli\harness.sqlite3` | Mã hoá SQLCipher |
+| Memory trong vault Obsidian | `LimMemory/` trong vault | Markdown thường, để Obsidian đọc được. Muốn mã hoá thì dùng BitLocker cho ổ đĩa |
+| Nhật ký kết nối, nhật ký plugin | `%LOCALAPPDATA%\OpenHarness\outbound.jsonl`, `plugin-data/` | Không chứa nội dung |
+| Khoá API, token plugin, khoá DB | Windows Credential Manager | DPAPI của Windows |
+
+- **Mã hoá:** SQLCipher 4 (AES-256-CBC, HMAC-SHA512 từng trang; WAL cũng được mã hoá). Khoá là 256 bit ngẫu nhiên, sinh lần đầu và cất trong Windows Credential Manager dưới tên `OpenHarness/DatabaseKey`. App và CLI dùng chung khoá này. Windows bảo vệ khoá bằng mật khẩu đăng nhập, nên ổ đĩa bị tháo ra, bản sao lưu, thư mục đồng bộ cloud hay tài khoản Windows khác đều không đọc được DB. Phần mềm độc hại chạy dưới chính tài khoản của người dùng thì vẫn đọc được: mã hoá này không chống được kiểu tấn công đó. Mã ở `crates/harness-store`.
+- **DB cũ:** DB chưa mã hoá được chuyển sang bản mã hoá ở lần mở đầu tiên. File cũ được ghi đè bằng số 0 rồi mới xoá.
+- **Mất khoá là mất dữ liệu:** khoá không được lưu ở nơi nào khác. Xoá mục `OpenHarness/DatabaseKey` trong Credential Manager thì không mở lại được DB.
+- **Xoá:** DB bật `secure_delete`, nên dòng bị xoá được ghi đè ngay trong file. Xoá một phiên thì WAL cũng được dọn. "Reset dữ liệu DB" mặc định **xoá hẳn**: xoá dữ liệu, dựng lại file (`VACUUM`), dọn WAL, và xoá cả các bản sao lưu từ lần reset trước. Bản sao lưu chỉ được tạo khi người dùng chọn, và cũng được mã hoá. Trên SSD, khối dữ liệu cũ có thể còn trong ổ ở mức phần cứng, nhưng đó là dữ liệu đã mã hoá.
+- **Xem:** Cài đặt → Kho bộ nhớ → cấu trúc DB ghi DB đã mã hoá hay chưa. `open-harness privacy status` ghi trạng thái của DB CLI.
 
 ## NER
 
@@ -104,13 +153,16 @@ open-harness privacy install
 open-harness privacy model REPO [REVISION]
 open-harness privacy threshold 0.6
 open-harness privacy log
+open-harness privacy local-only on
+open-harness privacy outbound
 ```
 
 Trong TUI, model online được ghi `online · lọc riêng tư` ở dòng trạng thái. Mỗi lượt hiện loại và số lượng đã che. `run --jsonl` có thêm sự kiện `{"type":"masked",...}`.
 
 ## Giới hạn
 
-- Regex và NER không bắt được mọi thông tin riêng tư (ví dụ mô tả gián tiếp, địa chỉ nhà viết tự do). Hãy đọc lại trước khi gửi nội dung nhạy cảm.
+- Regex và NER không bắt được mọi thông tin riêng tư (ví dụ mô tả gián tiếp, địa chỉ nhà không có số và ngõ hay phố, tên tổ chức khi dùng model ONNX). Hãy đọc lại trước khi gửi nội dung nhạy cảm.
 - Model online có thể không giữ đúng nhãn (viết sai, dịch nhãn). Khi đó nhãn được hiện nguyên văn.
 - Engine ONNX vẫn bỏ sót: F1 theo nhãn trên `test_fresh` thấp nhất ở địa chỉ (khoảng 0,76). Tên đăng nhập và định danh mạng có rất ít mẫu huấn luyện nên ít được bắt. Lỗi khác thường gặp là xác định sai ranh giới thực thể.
 - Bộ cài NER Python chỉ có cho Windows.
+- Vault Obsidian không được mã hoá. Mã hoá DB không chống được phần mềm chạy dưới chính tài khoản Windows của người dùng.

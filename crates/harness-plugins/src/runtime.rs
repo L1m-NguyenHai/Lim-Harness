@@ -6,6 +6,7 @@
 //! prelude turns them into the frozen `globalThis.host` object.
 
 use crate::{chat, http, manifest::Manifest, oauth, secrets, ws, Services};
+use harness_privacy::network::{self, Purpose};
 use rquickjs::{Context, Function, Module, Object, Promise, Runtime};
 use serde_json::{json, Map, Value};
 use std::{
@@ -35,6 +36,69 @@ pub(crate) struct Env {
     pub chats: Arc<chat::Chats>,
     /// Set for a listener: the person asked it to stop.
     pub stop: Option<Arc<AtomicBool>>,
+    pub egress: Egress,
+}
+
+/// Who started this run of the plugin, for its outgoing requests.
+#[derive(Clone, Default)]
+pub(crate) struct Egress {
+    /// "status", "action connect", "listen", a tool name…
+    pub via: String,
+    /// The person asked for this (an approved tool, an action, a listener they started): it may
+    /// send private values. Otherwise a request carrying one is refused.
+    pub reviewed: bool,
+    /// The chat the call came from, for values masked there.
+    pub session: String,
+}
+
+impl Env {
+    pub(crate) fn via(mut self, via: &str, reviewed: bool, session: &str) -> Self {
+        self.egress = Egress { via: via.to_string(), reviewed, session: session.to_string() };
+        self
+    }
+
+    /// Checks one `host.http` request and writes it to `egress.jsonl`. Values are never written.
+    fn send_check(&self, request: &http::Request) -> Result<(), String> {
+        use harness_privacy::egress;
+        let body = request.body.as_deref().unwrap_or_default();
+        let mut found = egress::url_kinds(&request.url);
+        found.extend(egress::kinds(body));
+        if !self.egress.session.is_empty() {
+            let text = format!("{}\n{body}", egress::url_text(&request.url));
+            found.extend(self.services.known(&self.egress.session, &text));
+        }
+        network::allow(Purpose::Plugin, &request.url, &self.manifest.id)?;
+        let blocked = !found.is_empty() && !self.egress.reviewed;
+        network::record(network::Entry {
+            purpose: Some(Purpose::Plugin),
+            target: network::host(&request.url),
+            via: format!("{} · {}", self.manifest.id, self.egress.via),
+            bytes: (request.url.len() + body.len()) as u64,
+            kinds: found.iter().map(|k| k.label().to_string()).collect(),
+            outcome: if blocked { "blocked" } else { "sent" }.into(),
+            ..Default::default()
+        });
+        let origin = url::Url::parse(&request.url).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+        crate::record_at(
+            &self.data_dir.join("egress.jsonl"),
+            json!({
+                "at": crate::now(),
+                "via": self.egress.via,
+                "origin": origin,
+                "method": request.method.as_deref().unwrap_or("GET").to_ascii_uppercase(),
+                "bytes": request.url.len() + body.len(),
+                "kinds": found.iter().map(|k| k.label()).collect::<Vec<_>>(),
+                "outcome": if blocked { "blocked" } else { "sent" },
+            }),
+        );
+        if blocked {
+            return Err(format!(
+                "Chưa gửi: yêu cầu tới {origin} có thông tin riêng tư ({}) mà thao tác này chưa được người dùng duyệt.",
+                egress::describe(&found)
+            ));
+        }
+        Ok(())
+    }
 }
 
 struct Shared {
@@ -107,9 +171,20 @@ impl Shared {
     fn call(&self, name: &str, input: Value) -> Result<Value, String> {
         let permissions = &self.env.manifest.permissions;
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        // Calls that reach another machine: none in local-only mode (harness_privacy::network).
+        let plugin = &self.env.manifest.id;
+        match name {
+            "pkce" | "relayLogin" => network::allow(Purpose::SignIn, &format!("plugin {plugin}"), plugin)?,
+            "relayPost" => network::allow(Purpose::Plugin, &format!("relay {plugin}"), plugin)?,
+            "wsConnect" => network::connect(Purpose::Plugin, &text(&input), plugin)?,
+            _ => {}
+        }
         let result = match name {
             "fetch" => {
                 let request: http::Request = serde_json::from_value(input).map_err(|e| e.to_string())?;
+                // Only declared origins (checked again in fetch); then private values.
+                http::allowed_url(&request.url, &permissions.http, &self.env.overrides)?;
+                self.env.send_check(&request)?;
                 http::fetch(&self.client, request, &permissions.http, &self.env.overrides)
             }
             "secretGet" => {
