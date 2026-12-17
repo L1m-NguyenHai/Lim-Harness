@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avatar</title>
+<style>
+  :root { color-scheme: light dark; font: 13px/1.45 "Segoe UI", system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color: #1f2328; }
+  body.dark { color: #e6e6e6; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .overlay { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; padding: 24px; }
+  .overlay[hidden], .corner[hidden] { display: none; }
+  .overlay p { margin: 0; max-width: 300px; opacity: 0.8; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.4);
+    background: rgba(127, 127, 127, 0.12); color: inherit; cursor: pointer; }
+  button:hover { background: rgba(127, 127, 127, 0.22); }
+  .corner { position: absolute; top: 8px; right: 8px; font-size: 12px; padding: 4px 10px; opacity: 0.75; }
+  .error { color: #c62828; }
+</style>
+</head>
+<body>
+<canvas aria-label="Nhân vật 3D"></canvas>
+<div class="overlay" id="empty">
+  <p id="message">Chọn một mô hình VRM (.vrm) trên máy, ví dụ nhân vật tạo bằng VRoid Studio. Tệp chỉ được đọc trên máy này.</p>
+  <div><button type="button" id="pick">Chọn mô hình VRM…</button></div>
+</div>
+<button type="button" class="corner" id="change" hidden>Đổi mô hình</button>
+<script src="panel.js"></script>
+</body>
+</html>

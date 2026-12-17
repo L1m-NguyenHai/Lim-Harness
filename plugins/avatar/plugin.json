@@ -1,0 +1,16 @@
+{
+  "id": "avatar",
+  "name": "Avatar 3D",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Nhân vật 3D (VRM) đứng cạnh khung chat: đổi biểu cảm và cử chỉ theo câu trả lời của model, mấp máy miệng khi model đang viết.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "panel": {
+    "entry": "panel.html",
+    "title": "Avatar",
+    "cues": ["happy", "sad", "angry", "surprised", "relaxed", "neutral", "wave", "nod", "shake"],
+    "cueHint": "Dùng [happy] khi vui hoặc chào hỏi, [sad] khi tiếc hay xin lỗi, [surprised] khi ngạc nhiên, [angry] khi bực, [relaxed] khi thư thả, [neutral] để trở lại bình thường, [wave] khi chào hoặc tạm biệt, [nod] khi đồng ý, [shake] khi không đồng ý. Mỗi câu trả lời dùng tối đa ba thẻ."
+  }
+}

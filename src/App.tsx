@@ -1,4 +1,8 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { PluginPanels } from "./PluginPanels";
+import { setCueWords, stripCues, turnEnded, turnStarted, turnText } from "./panel-bridge";
+import type { PanelInfo } from "./panel-bridge";
 import { MemoryStoreSettings } from "./MemoryStoreSettings";
 import type { MemoryStoreStatus, MemoryStoreKind } from "./core";
 import { ObsidianSetup } from "./ObsidianSetup";
@@ -138,6 +142,12 @@ function metricsDetail(m: import("./state").ChatMetrics | undefined, limit: numb
 
 export default function App() {
   const [pluginCount, setPluginCount] = useState(0);
+  // Plugin panels (PluginPanels.tsx): reloaded whenever the Plugin window reads the plugin list.
+  const [panels, setPanels] = useState<PanelInfo[]>([]);
+  const [panelModes, setPanelModes] = useState<Record<string, WindowMode>>({});
+  const [panelRevision, setPanelRevision] = useState(0);
+  const onPluginCount = useCallback((count: number) => { setPluginCount(count); setPanelRevision((r) => r + 1); }, []);
+  const openPanel = useCallback((id: string) => setPanelModes((current) => ({ ...current, [id]: "open" })), []);
   const [loaded] = useState(() => {
     const loaded = readState();
     try { if (!localStorage.getItem("lim-minimal-style-v1")) loaded.state.preferences.theme = "light"; } catch { /* Keep app usable without browser storage. */ }
@@ -301,6 +311,19 @@ export default function App() {
       onMinimize: () => { setWindows((current) => ({ ...current, [id]: "minimized" })); setFocusedPage("chat"); },
     };
   }
+
+  useEffect(() => {
+    if (!native || !ready) return;
+    let alive = true;
+    invoke<PanelInfo[]>("plugin_panels").then((list) => {
+      if (!alive) return;
+      setPanels(list);
+      setCueWords(list.flatMap((panel) => panel.cues));
+      // A panel whose plugin was turned off or removed closes.
+      setPanelModes((current) => Object.fromEntries(Object.entries(current).filter(([id]) => list.some((panel) => panel.id === id))));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [ready, panelRevision]);
 
   useEffect(() => {
     if (!native) return;
@@ -587,6 +610,8 @@ export default function App() {
     let sequence = -1;
     let ended = false;
     let currentAssistantId: string = assistantId;
+    // The answer as it streams, for plugin panels (cues, speaking).
+    let liveText = "";
     const finish = () => {
       ended = true;
       runLock.current.delete(sessionId);
@@ -598,6 +623,13 @@ export default function App() {
         if (ended || event.sessionId !== sessionId || event.sequence <= sequence) return;
         sequence = event.sequence;
         if (event.type === "started" && userId) clearDraft(sessionId);
+        if (event.type === "started") turnStarted(sessionId, event.runId);
+        if (event.type === "text_delta" || event.type === "text_reset") {
+          const previous = liveText;
+          liveText = event.type === "text_delta" ? liveText + (event.delta ?? "") : event.text ?? "";
+          turnText(sessionId, event.runId, liveText, previous);
+        }
+        if (["completed", "truncated", "cancelled", "failed"].includes(event.type)) turnEnded(sessionId, event.runId);
         if (event.type === "started") setStreamMeta((c) => ({ ...c, [sessionId]: { startedAt: Date.now(), chars: 0 } }));
         if (event.type === "usage" && event.usage) { const usage = event.usage; setStreamMeta((c) => ({ ...c, [sessionId]: { startedAt: c[sessionId]?.startedAt ?? Date.now(), chars: c[sessionId]?.chars ?? 0, usage } })); }
         if (event.type === "text_delta") setStreamMeta((c) => ({ ...c, [sessionId]: { startedAt: c[sessionId]?.startedAt ?? Date.now(), chars: (c[sessionId]?.chars ?? 0) + (event.delta ?? "").length, usage: c[sessionId]?.usage } }));
@@ -975,8 +1007,8 @@ export default function App() {
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
                         const sent = isUser ? splitAttachment(m.text) : null;
-                        const answer = sent ? sent.question : (parsed?.answer ?? m.text);
                         const isRunning = m.status === "running";
+                        const answer = sent ? sent.question : isUser ? (parsed?.answer ?? m.text) : stripCues(parsed?.answer ?? m.text, isRunning);
                         const meta = streamMeta[session.id];
                         const liveSpeed = isRunning && !isUser && meta ? liveUsage(meta) : "";
                         return (
@@ -1268,7 +1300,7 @@ export default function App() {
                   title="Plugin"
                   description="Cài, gỡ và cấu hình plugin. Agent dùng tool của plugin đang bật."
                 />
-                <PluginManager available={native && ready} visible={windows.plugins === "open"} session={session.id} onCount={setPluginCount} />
+                <PluginManager available={native && ready} visible={windows.plugins === "open"} session={session.id} onCount={onPluginCount} onOpenPanel={openPanel} />
                 <details className="builtin-features">
                   <summary>Tích hợp sẵn · Báo cáo từ ghi chú</summary>
                   <ReportPanel key={`report:${session.id}:${vaultPath}:${effective.agentWorkspace}`} session={session.id} available={native && ready}
@@ -1318,7 +1350,9 @@ export default function App() {
               </>
             </FloatingWindow>
           </main>
-          <BrowserPanel open={browserOpen} obscured={Object.values(windows).includes("open")} onOpen={showBrowser} onClose={() => setBrowserOpen(false)} />
+          <PluginPanels panels={panels} modes={panelModes} theme={state.preferences.theme}
+            onMode={(id, mode) => setPanelModes((current) => ({ ...current, [id]: mode }))} />
+          <BrowserPanel open={browserOpen} obscured={Object.values(windows).includes("open") || Object.values(panelModes).includes("open")} onOpen={showBrowser} onClose={() => setBrowserOpen(false)} />
           <InferencePanel key={`inference:${session.id}`} sessionTitle={session.title} modelMax={modelMax} open={!cloudModel && inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />
           </div>
         </div>

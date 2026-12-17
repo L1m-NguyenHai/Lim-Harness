@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Play, Puzzle, Search, ShieldCheck, Square, Trash2 } from "lucide-react";
+import { AppWindow, ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Play, Puzzle, Search, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./plugins.css";
 
@@ -13,6 +13,7 @@ type Manifest = {
   permissions: { http: string[]; secrets: boolean; oauth: boolean; llm: boolean; ws?: string[]; chat?: boolean };
   settings: Setting[]; actions: Action[]; tools: Tool[];
   listener?: { label: string; help: string };
+  panel?: { entry: string; title: string; cues: string[]; cueHint: string };
 };
 /** What the plugin writes about its background part (plugins/discord: setListener). */
 type ListenerReport = { state?: "connecting" | "running" | "stopped" | "error"; bot?: string | null; guilds?: number; error?: string | null } | null;
@@ -65,11 +66,15 @@ function stateText(plugin: Plugin) {
   if (plugin.error) return "Lỗi";
   if (!plugin.enabled) return "Đã tắt";
   if (plugin.status?.connected) return plugin.status.account || "Đã kết nối";
+  // A plugin without an account (only a panel, say) reports no status.
+  if (!plugin.status || plugin.status.connected === undefined) return "Đang bật";
   return "Chưa kết nối";
 }
 
-export function PluginManager({ available, visible, session, onCount }: {
+export function PluginManager({ available, visible, session, onCount, onOpenPanel }: {
   available: boolean; visible: boolean; session: string; onCount: (enabled: number) => void;
+  /** Opens a plugin's panel window (PluginPanels.tsx). */
+  onOpenPanel?: (id: string) => void;
 }) {
   const [listing, setListing] = useState<Listing>({ installed: [], available: [], root: "" });
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -134,7 +139,7 @@ export function PluginManager({ available, visible, session, onCount }: {
   const current = selected ? listing.installed.find((plugin) => plugin.id === selected) : undefined;
   if (current) {
     return <PluginPage plugin={current} session={session} busy={busy} run={run} feedback={feedback}
-      back={() => { setSelected(null); setFeedback(null); }} removed={() => setSelected(null)} />;
+      back={() => { setSelected(null); setFeedback(null); }} removed={() => setSelected(null)} onOpenPanel={onOpenPanel} />;
   }
 
   return <section className="plugin-manager">
@@ -207,8 +212,9 @@ export function PluginManager({ available, visible, session, onCount }: {
   </section>;
 }
 
-function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
+function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpenPanel }: {
   plugin: Plugin; session: string; busy: string; run: Run; feedback: Feedback | null; back: () => void; removed: () => void;
+  onOpenPanel?: (id: string) => void;
 }) {
   const manifest = plugin.manifest;
   const [values, setValues] = useState<Record<string, string>>({});
@@ -295,6 +301,12 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed }: {
           </button>)}
         </div>}
         <Message feedback={feedback} target={plugin.id} />
+        {manifest.panel && onOpenPanel && <div className="connection-actions">
+          <button type="button" className="secondary-button" disabled={working || !plugin.enabled} onClick={() => onOpenPanel(plugin.id)}
+            title={manifest.panel.cues.length ? `Khi panel mở, model có thể dùng: ${manifest.panel.cues.map((cue) => `[${cue}]`).join(" ")}` : undefined}>
+            <AppWindow size={14} aria-hidden="true" /> Mở {manifest.panel.title}
+          </button>
+        </div>}
         {manifest.listener && <ListenerPanel plugin={plugin} listener={manifest.listener} session={session} working={working} />}
         {manifest.tools.length > 0 && <div>
           <h4>Tool cho Agent</h4>

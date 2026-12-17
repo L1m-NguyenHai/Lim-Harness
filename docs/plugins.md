@@ -1,6 +1,6 @@
 # Plugin API v1
 
-Mọi tích hợp ngoài của Open Harness là plugin: Discord, Slack, Google Drive và Jira đi kèm app nhưng **không tự cài**: chúng chỉ có khi người dùng thêm (cửa sổ Plugin → **Có sẵn, chưa cài** → **Cài**; `/plugins` trong CLI; hoặc `open-harness plugins restore ID`), và gỡ, tắt được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
+Mọi tích hợp ngoài của Open Harness là plugin: Discord, Slack, Google Drive, Jira và Avatar 3D (nhân vật VRM, xem [Panel](#panel)) đi kèm app nhưng **không tự cài**: chúng chỉ có khi người dùng thêm (cửa sổ Plugin → **Có sẵn, chưa cài** → **Cài**; `/plugins` trong CLI; hoặc `open-harness plugins restore ID`), và gỡ, tắt được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
 
 ## Dùng plugin
 
@@ -163,6 +163,39 @@ export function listen(ctx) {
 Model có thể trả lời chậm; dùng `host.chat.start` rồi hỏi `host.chat.result` trong vòng lặp để vẫn giữ heartbeat của dịch vụ, như plugin Discord.
 
 Giới hạn: mỗi lần gọi chạy tối đa 60 giây (mỗi lần gọi host gia hạn 15 giây; bước OAuth không tính), bộ nhớ 64 MB, gói cài tối đa 200 tệp và 5 MB, không nhận symlink hay đường dẫn `..`.
+
+### Panel
+
+Plugin có thể kèm một trang HTML mà app mở trong cửa sổ nổi, ví dụ plugin `avatar` (nhân vật VRM). Khai báo trong `plugin.json`:
+
+~~~json
+"panel": {
+  "entry": "panel.html",
+  "title": "Avatar",
+  "cues": ["happy", "wave"],
+  "cueHint": "Dùng [happy] khi vui, [wave] khi chào."
+}
+~~~
+
+- Trang chạy trong iframe `sandbox="allow-scripts"`, nạp từ `plugin://<id>/` (Windows: `http://plugin.localhost/<id>/`). CSP chỉ cho nạp tệp trong gói của chính plugin: không gọi mạng, không gọi Tauri, không script inline. Đặt mã vào tệp `.js` riêng.
+- Tệp phục vụ được: `.html`, `.js`, `.css`, `.json` và ảnh, tối đa 5 MB mỗi tệp. Plugin phải đang bật.
+- `cues`: chỉ khi panel đang mở, app thêm vào hướng dẫn của model rằng nó có thể viết `[cue]` trong câu trả lời (kèm `cueHint`). App ẩn các thẻ này khỏi câu trả lời hiển thị và gửi chúng tới panel. Không áp dụng ở chế độ code.
+
+Panel nói chuyện với app bằng `postMessage` tới `window.parent`; app chỉ nhận tin từ đúng iframe của panel.
+
+| Hướng | Tin | Ý nghĩa |
+| --- | --- | --- |
+| panel → app | `{type: "harness:ready"}` | Panel sẵn sàng. App trả `harness:hello`. |
+| app → panel | `{type: "harness:hello", id, theme}` | `theme`: `light` hoặc `dark`. Đổi giao diện thì có `harness:theme`. |
+| app → panel | `{type: "harness:turn", phase, text?}` | `phase`: `start`, `delta` (đoạn chữ mới, đã bỏ thẻ cue), `end`. |
+| app → panel | `{type: "harness:cue", cue}` | Model vừa viết `[cue]`. Mỗi thẻ gửi một lần. |
+| panel → app | `{type: "harness:pickFile", key, extensions}` | Mở hộp chọn tệp của hệ điều hành (tối đa 8 đuôi, không dấu chấm). App nhớ tệp đã chọn theo `key` và trả `harness:file`. |
+| panel → app | `{type: "harness:loadFile", key}` | Đọc lại tệp đã chọn cho `key`. |
+| app → panel | `{type: "harness:file", key, data, error?}` | `data` là `ArrayBuffer`, hoặc `null` khi chưa chọn hay đã huỷ. Tối đa 256 MB. |
+
+`key` gồm chữ, số, `-`, `_`, tối đa 32 ký tự. Panel không đọc được tệp nào khác trên máy.
+
+Plugin `avatar` dựng `panel.js` từ `plugins/avatar/src/panel.ts` (three.js và @pixiv/three-vrm, giấy phép MIT, ghi ở đầu tệp): `npm run build:avatar`.
 
 ### Đóng gói và cài thử
 

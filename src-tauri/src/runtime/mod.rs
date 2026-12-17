@@ -46,13 +46,16 @@ pub(crate) fn message_tokens(message: &Message) -> usize {
 
 /// Instructions for the tools of this turn, added to the system prompt (Agent/Code, or Tìm web).
 pub(crate) fn tool_instructions(settings: &InferenceSettings) -> String {
-    if let Some(instructions) = crate::agent::agents::select(settings).instructions(settings.web_search, &settings.agent_workspace) {
+    let base = if let Some(instructions) = crate::agent::agents::select(settings).instructions(settings.web_search, &settings.agent_workspace) {
         instructions
     } else if settings.web_search {
         "Dùng kết quả tra cứu để trả lời và dẫn nguồn URL cụ thể. Nếu tra cứu thất bại, nói rõ và không tự tạo nguồn.".into()
     } else {
         String::new()
-    }
+    };
+    // Cues of open plugin panels (an avatar's expressions); Code turns write files, not cues.
+    let cues = if settings.code_mode { String::new() } else { crate::panels::cue_prompt() };
+    [base, cues].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 /// Tokens the conversation, new message included, may fill: the input budget after the agent's

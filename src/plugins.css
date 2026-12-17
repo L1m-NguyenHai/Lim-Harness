@@ -510,3 +510,6 @@ button.plugin-row:focus-visible {
 .plugin-listener-log li { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes plugin-listener-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .plugin-listener-state.connecting .dot { animation: none; } }
+
+/* Plugin panels (PluginPanels.tsx): the plugin's sandboxed page fills its window. */
+.plugin-panel-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }

@@ -177,7 +177,7 @@ pub fn init(runtime: Arc<Runtime>) {
     let _ = HOST.set(Arc::new(host));
 }
 
-fn host() -> Option<Arc<PluginHost>> {
+pub(crate) fn host() -> Option<Arc<PluginHost>> {
     HOST.get().cloned()
 }
 
