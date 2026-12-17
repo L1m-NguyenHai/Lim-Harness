@@ -50,7 +50,8 @@ fn url_parts(url: &str) -> (String, String, String) {
 }
 
 /// Percent-decoding, twice (values are often encoded again inside a redirect parameter), with
-/// `+` as a space; separators become spaces so values do not run together.
+/// `+` as a space; query separators become spaces so values do not run together. `/` stays:
+/// it is part of dates ("ngày sinh 12/03/1990"), and no other kind is matched across it.
 fn decode(text: &str) -> String {
     let once = |text: &str| {
         let bytes = text.as_bytes();
@@ -77,7 +78,7 @@ fn decode(text: &str) -> String {
         (byte as char).to_digit(16).map(|d| d as u8)
     }
     let decoded = once(&once(text));
-    decoded.chars().map(|c| if matches!(c, '&' | '=' | '?' | '#' | '/' | ';') { ' ' } else { c }).collect()
+    decoded.chars().map(|c| if matches!(c, '&' | '=' | '?' | '#' | ';') { ' ' } else { c }).collect()
 }
 
 #[cfg(test)]
@@ -103,6 +104,8 @@ mod tests {
         assert_eq!(labels(url_kinds("https://x.test/a?phone=0912+345+678")), "PHONE");
         assert_eq!(labels(url_kinds("https://user%40mail.test@x.test/")), "EMAIL");
         assert_eq!(labels(url_kinds("https://x.test/users/lan%40example.test")), "EMAIL");
+        // Found by the canary evaluation: a date of birth typed into a search box.
+        assert_eq!(labels(url_kinds("https://x.test/?q=ng%C3%A0y%20sinh%3A%2012%2F03%2F1990")), "DOB");
     }
 
     #[test]

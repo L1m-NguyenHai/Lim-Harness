@@ -115,7 +115,7 @@ pub async fn answer(model: &str, messages: &[Value]) -> Result<String, String> {
     answer_with(&backend, model, messages, shield.as_ref()).await
 }
 
-async fn answer_with(
+pub(crate) async fn answer_with(
     backend: &harness_core::providers::Backend<'_>,
     model: &str,
     messages: &[Value],

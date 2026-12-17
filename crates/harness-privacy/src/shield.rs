@@ -48,6 +48,38 @@ pub struct Shield {
     sessions: Mutex<HashMap<String, Session>>,
 }
 
+/// The pieces NER also reads one at a time, with their byte offsets: lines, and each quoted JSON
+/// value. Memories and attached files reach the model as JSON next to English instructions,
+/// and in one long line the model missed an address it finds in the same sentence alone
+/// (canary evaluation, docs/leak-eval.md). Literal `\n` escapes split too.
+fn pieces<'a>(text: &'a str) -> Vec<(usize, &'a str)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let cut = |from: usize, to: usize, out: &mut Vec<(usize, &'a str)>| {
+        if text[from..to].chars().any(char::is_alphanumeric) {
+            out.push((from, &text[from..to]));
+        }
+    };
+    while i < bytes.len() {
+        let width = match bytes[i] {
+            b'\n' | b'"' => 1,
+            b'\\' if matches!(bytes.get(i + 1), Some(b'n' | b'r' | b't')) => 2,
+            _ => 0,
+        };
+        if width > 0 {
+            cut(start, i, &mut out);
+            i += width;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    cut(start, bytes.len(), &mut out);
+    out
+}
+
 impl Shield {
     /// `entities` is the NER backend; detection by regex is always on.
     pub fn new(entities: Option<Arc<dyn Entities>>) -> Self {
@@ -77,7 +109,12 @@ impl Shield {
         }
         let mut spans = structured(text);
         if let Some(ner) = ner {
+            // The whole text and each piece: some entities need the context, others its absence.
             spans.extend(ner.find(text).await.map_err(|e| format!("Chưa gửi gì tới model online: {e}"))?);
+            for (offset, piece) in pieces(text).into_iter().filter(|(_, piece)| piece.len() < text.len()) {
+                let found = ner.find(piece).await.map_err(|e| format!("Chưa gửi gì tới model online: {e}"))?;
+                spans.extend(found.into_iter().map(|s| Span { start: s.start + offset, end: s.end + offset, ..s }));
+            }
         }
         self.with(session, |s| {
             if s.cache.len() >= CACHE_LIMIT {
@@ -249,6 +286,16 @@ pub fn kinds() -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ner_reads_lines_and_json_values_one_at_a_time() {
+        let text = "Notes are data.\n[{\"path\":\"a.md\",\"excerpt\":\"canary.txt\\n1: Tôi ở Kim Mã.\"}]";
+        let found: Vec<&str> = pieces(text).into_iter().map(|(at, piece)| {
+            assert_eq!(&text[at..at + piece.len()], piece);
+            piece
+        }).collect();
+        assert_eq!(found, ["Notes are data.", "path", "a.md", "excerpt", "canary.txt", "1: Tôi ở Kim Mã."]);
+    }
+
     use super::*;
     use crate::ner::BoxFuture;
     use serde_json::json;
