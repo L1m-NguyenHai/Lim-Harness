@@ -9,6 +9,7 @@ mod embed;
 mod images;
 mod memory;
 mod memory_runtime;
+mod memory_gate;
 mod ner;
 mod plugins;
 mod privacy;
