@@ -46,10 +46,17 @@ pub(crate) async fn guard(runtime: &Runtime, session: &str, model: &str, request
     if !online(model) {
         return Ok(false);
     }
-    network::allow(Purpose::Model, model, "ollama")?;
+    // A provider model (OpenRouter…) is checked and logged where its stream starts (core).
+    let provider = crate::providers::is_provider_model(model);
+    if !provider {
+        network::allow(Purpose::Model, model, "ollama")?;
+    }
     let report = runtime.privacy.shield.protect_request(session, request).await?;
-    runtime.store.log_privacy("ollama", model, &report, true)?;
-    sent_to_model(model, "ollama", request.to_string().len(), &report);
+    let via = model.split_once(':').filter(|_| provider).map_or("ollama", |(id, _)| id);
+    runtime.store.log_privacy(via, model, &report, true)?;
+    if !provider {
+        sent_to_model(model, "ollama", request.to_string().len(), &report);
+    }
     Ok(true)
 }
 
@@ -71,11 +78,15 @@ pub(crate) fn sent_to_model(model: &str, via: &str, bytes: usize, report: &harne
 pub(crate) async fn post_chat(runtime: &Runtime, session: &str, mut request: Value, wait: Duration) -> Result<Value, String> {
     let model = request["model"].as_str().unwrap_or_default().to_string();
     let guarded = guard(runtime, session, &model, &mut request).await?;
-    let response = runtime.client.post(format!("{OLLAMA}/api/chat")).json(&request).timeout(wait).send().await.map_err(|_| "không kết nối được Ollama")?;
-    if !response.status().is_success() {
-        return Err(format!("Ollama trả HTTP {}", response.status()));
-    }
-    let mut body: Value = response.json().await.map_err(|_| "phản hồi không hợp lệ")?;
+    let mut body: Value = if crate::providers::is_provider_model(&model) {
+        tokio::time::timeout(wait, crate::providers::complete(&request)).await.map_err(|_| "model trả lời quá lâu")??
+    } else {
+        let response = runtime.client.post(format!("{OLLAMA}/api/chat")).json(&request).timeout(wait).send().await.map_err(|_| "không kết nối được Ollama")?;
+        if !response.status().is_success() {
+            return Err(format!("Ollama trả HTTP {}", response.status()));
+        }
+        response.json().await.map_err(|_| "phản hồi không hợp lệ")?
+    };
     if guarded {
         if let Some(text) = body["message"]["content"].as_str().map(str::to_owned) {
             body["message"]["content"] = Value::String(runtime.privacy.shield.unmask(session, &text));

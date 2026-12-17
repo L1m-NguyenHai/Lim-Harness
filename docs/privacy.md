@@ -58,7 +58,7 @@ Một công tắc chung cho app và CLI (`%LOCALAPPDATA%\OpenHarness\network.jso
 
 | Loại | Ở đâu |
 |---|---|
-| Model online | Ollama `-cloud`/`:cloud` và endpoint không phải máy này, ChatGPT, OpenCode Zen/OpenAI/OpenRouter (CLI) |
+| Model online | Ollama `-cloud`/`:cloud` và endpoint không phải máy này, ChatGPT, OpenCode Zen/OpenAI/OpenRouter (app và CLI) |
 | Tìm web, trang web | Tool `web_search`, `fetch_url`, `browser_*`; khung trình duyệt (cả link bấm trong trang). Bật chế độ thì các tab đang mở được đóng |
 | Danh mục, tải về | Cookbook đọc ollama.com/Hugging Face, `ollama pull`, AirLLM, cài Ollama, SearXNG, NER Python |
 | Đăng nhập | ChatGPT, OAuth của plugin |

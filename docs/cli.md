@@ -86,6 +86,7 @@ Ngoài Ollama, CLI chat được với model của nhà cung cấp khác. Gõ **
 - Model ghi dạng `<nhà cung cấp>:<model>`, ví dụ `opencode:big-pickle`. **/models** gộp model Ollama với model của các nhà cung cấp đã kết nối; gõ để lọc.
 - Mọi model ngoài máy đi qua bộ lọc riêng tư như model Ollama cloud, và vẫn dùng được tool.
 - Ngoài TUI: `open-harness providers` (danh sách), `providers models ID`, `providers test ID`, `providers logout ID`.
+- Desktop có cùng ba nhà cung cấp dùng API key ở **Cookbook → Gói AI**, dùng chung key với CLI (cùng tên trong Credential Manager): kết nối ở một bên thì bên kia cũng đã kết nối. Model của chúng hiện trong ô chọn model, theo từng nhà cung cấp. Lượt chat đi đường của model online: che dữ liệu, có Agent/Code khi model hỗ trợ tool, không nhận ảnh. ChatGPT trên desktop vẫn có luồng đăng nhập và màn duyệt riêng.
 
 ## Plugin
 

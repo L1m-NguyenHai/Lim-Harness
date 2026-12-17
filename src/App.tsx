@@ -12,7 +12,7 @@ import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
 import { CONTEXT_SIZES, core, native, defaultInference, browser } from "./core";
-import type { ChatGptModel, InferenceSettings, RunEvent, RunUsage } from "./core";
+import type { ChatGptModel, InferenceSettings, ProviderModel, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
 import { MessageActivity, WebSources } from "./AgentSteps";
@@ -163,6 +163,8 @@ export default function App() {
   const [runningModels, setRunningModels] = useState<string[]>([]);
   const [cloudModels, setCloudModels] = useState<ChatGptModel[]>([]);
   const [cloudModelError, setCloudModelError] = useState("");
+  const [providerModels, setProviderModels] = useState<ProviderModel[]>([]);
+  const [providerModelError, setProviderModelError] = useState("");
   const [cloudModel, setCloudModel] = useState("");
   const [effortByModel, setEffortByModel] = useState<Record<string, string>>({});
   const [cloudReview, setCloudReview] = useState<CloudReview | null>(null);
@@ -243,7 +245,8 @@ export default function App() {
   const savedEffort = effortByModel[cloudModel];
   const cloudEffort = effortOptions.includes(savedEffort) ? savedEffort : "";
   const selectedModel = cloudModel ? chatGptPrefix + cloudModel : state.preferences.model;
-  const modelLabel = cloudModel ? activeCloudModel?.display_name ?? cloudModel : state.preferences.model;
+  const activeProviderModel = providerModels.find(({ id }) => id === state.preferences.model);
+  const modelLabel = cloudModel ? activeCloudModel?.display_name ?? cloudModel : activeProviderModel ? `${activeProviderModel.name} · ${providerName(activeProviderModel.provider)}` : state.preferences.model;
   const payload = messageText(draft, cloudModel ? null : attachment);
   const review = cloudReview?.session === session.id && cloudReview.model === cloudModel
     && cloudReview.effort === cloudEffort && cloudReview.raw === payload && !attachment ? cloudReview : null;
@@ -290,7 +293,7 @@ export default function App() {
     setPage("cookbook");
   }
   const needsModel = cloudModel ? !activeCloudModel : !state.preferences.model
-    || ollamaAvailable !== true || ![...models, ...runningModels].includes(state.preferences.model);
+    || (activeProviderModel ? false : ollamaAvailable !== true || ![...models, ...runningModels].includes(state.preferences.model));
   function setupChat() {
     if (cloudModel && !activeCloudModel) openCookbook("subscriptions");
     else modelPicker.current?.focus();
@@ -350,6 +353,11 @@ export default function App() {
   }
   async function refreshCloudModels() {
     const request = ++cloudRefresh.current;
+    core.providerModels().then(({ models, errors }) => {
+      if (request !== cloudRefresh.current) return;
+      setProviderModels(models);
+      setProviderModelError(errors.join(" · "));
+    }).catch((error: unknown) => { if (request === cloudRefresh.current) setProviderModelError(String(error)); });
     try {
       const available = await core.chatGptModels();
       if (request === cloudRefresh.current) {
@@ -922,7 +930,7 @@ export default function App() {
             className={`chat-main chat-column ${!session.messages.length ? "chat-empty" : ""}`}
           >
             <FloatingWindow {...windowProps("cookbook")} width={1100} height={780}>
-              <Cookbook lab={airllm} onSetup={() => setPage("settings")} visible={windows.cookbook === "open"} tab={cookbookTab} onTabChange={setCookbookTab} selectedModel={state.preferences.model} contextSize={effective.contextSize} modelMax={modelMax} chatBusy={Object.keys(running).length > 0} onContext={(size) => void chooseContext(size)} onChat={() => { setPage("chat"); composer.current?.focus(); }} subscriptionModelError={cloudModelError} onSubscriptionsChanged={() => void refreshCloudModels()} onInventory={(available, names) => {
+              <Cookbook lab={airllm} onSetup={() => setPage("settings")} visible={windows.cookbook === "open"} tab={cookbookTab} onTabChange={setCookbookTab} selectedModel={state.preferences.model} contextSize={effective.contextSize} modelMax={modelMax} chatBusy={Object.keys(running).length > 0} onContext={(size) => void chooseContext(size)} onChat={() => { setPage("chat"); composer.current?.focus(); }} subscriptionModelError={cloudModelError} providerModelError={providerModelError} onSubscriptionsChanged={() => void refreshCloudModels()} onInventory={(available, names) => {
                 setOllamaAvailable(available);
                 setModels(names);
                 if (available) setModelError(names.length ? "" : "Ollama chưa có model. Mở Cookbook để tải model.");
@@ -970,9 +978,10 @@ export default function App() {
                       {session.messages.map((m) => {
                         const isUser = m.role === "user";
                         const cloudSlug = m.model?.startsWith(chatGptPrefix) ? m.model.slice(chatGptPrefix.length) : "";
+                        const fromProvider = providerModels.find(({ id }) => id === m.model);
                         const modelLabel = cloudSlug
                           ? `${cloudModels.find(({ slug }) => slug === cloudSlug)?.display_name ?? cloudSlug} · ChatGPT`
-                          : m.model || "Model chưa xác định";
+                          : fromProvider ? `${fromProvider.name} · ${providerName(fromProvider.provider)}` : m.model || "Model chưa xác định";
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
                         const sent = isUser ? splitAttachment(m.text) : null;
@@ -1156,6 +1165,9 @@ export default function App() {
                           {cloudModels.length > 0 && <optgroup label="Gói ChatGPT">
                             {cloudModels.map(({ slug, display_name }) => <option key={slug} value={chatGptPrefix + slug}>{display_name} · ChatGPT</option>)}
                           </optgroup>}
+                          {[...new Set(providerModels.map(({ provider }) => provider))].map((provider) => <optgroup key={provider} label={providerName(provider)}>
+                            {providerModels.filter((m) => m.provider === provider).map(({ id, name, free }) => <option key={id} value={id}>{name}{free ? " · miễn phí" : ""}</option>)}
+                          </optgroup>)}
                           <optgroup label="Cookbook">
                             <option value="@local">Quản lý model cục bộ</option>
                             <option value="@subscriptions">{cloudModels.length ? "Quản lý gói AI" : "Kết nối gói ChatGPT"}</option>
@@ -1630,4 +1642,9 @@ function PageHeading({
       {action}
     </div>
   );
+}
+
+/** Display name of a model provider (`harness_core::providers::PROVIDERS`). */
+function providerName(id: string) {
+  return ({ opencode: "OpenCode Zen", openai: "OpenAI API", openrouter: "OpenRouter" } as Record<string, string>)[id] ?? id;
 }
