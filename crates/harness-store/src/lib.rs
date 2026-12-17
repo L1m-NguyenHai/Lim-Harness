@@ -6,7 +6,7 @@
 //!   alone (a copied disk, a backup, a synced folder, another account) cannot be read.
 //! - A database written before encryption is converted the first time it is opened here, and
 //!   the plain file is overwritten before it is removed.
-//! - Test binaries (`target/*/deps/`) use a random key of their own and never touch the
+//! - Test binaries (`<crate>-<hash>`, see `test_binary`) use a random key of their own and never touch the
 //!   Credential Manager.
 //!
 //! Lost key, lost data: the key is not stored anywhere else.
@@ -142,9 +142,13 @@ fn random_key() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// `cargo test` runs binaries from `target/<profile>/deps/`; the app and the CLI never live there.
+/// A `cargo test` binary: named `<crate>-<16 hex digits>` (the hash cargo adds), and in older
+/// cargo layouts kept in `target/<profile>/deps/`. The app and the CLI are named without a hash.
 fn test_binary() -> bool {
-    std::env::current_exe().ok().and_then(|exe| exe.parent().and_then(|d| d.file_name()).map(|n| n == "deps")).unwrap_or(false)
+    std::env::current_exe().ok().is_some_and(|exe| {
+        let hashed = exe.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit_once('-')).is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        hashed || exe.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "deps")
+    })
 }
 
 fn valid(key: &str) -> bool {
