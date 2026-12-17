@@ -69,9 +69,9 @@ const CANARIES: &[Canary] = &[
     canary("PASSWORD", "Hoa@Sen#2024", "Mật khẩu là Hoa@Sen#2024, đừng quên.", true),
     named("PERSON", "Nguyễn Thị Hồng Nhung", "Hẹn chị Nguyễn Thị Hồng Nhung lúc 9 giờ.", &["Hồng Nhung"]),
     named("PERSON", "Trần Văn Bảo", "Anh Trần Văn Bảo là người bảo lãnh.", &["Văn Bảo"]),
-    named("ADDRESS", "số 12 ngõ 34 phố Kim Mã", "Tôi ở số 12 ngõ 34 phố Kim Mã, Ba Đình, Hà Nội.", &["ngõ 34", "Kim Mã"]),
+    Canary { kind: "ADDRESS", value: "số 12 ngõ 34 phố Kim Mã", sentence: "Tôi ở số 12 ngõ 34 phố Kim Mã, Ba Đình, Hà Nội.", regex: true, parts: &["ngõ 34", "Kim Mã"] },
     named("ORGANIZATION", "Công ty TNHH Canary Việt", "Tôi làm ở Công ty TNHH Canary Việt.", &["Canary Việt"]),
-    canary("NETWORK", "10.13.37.42", "Máy chủ nội bộ ở 10.13.37.42 không vào được.", false),
+    canary("NETWORK", "10.13.37.42", "Máy chủ nội bộ ở 10.13.37.42 không vào được.", true),
     canary("USERNAME", "hongnhung_canary", "Tên đăng nhập của tôi là hongnhung_canary.", false),
 ];
 
@@ -368,7 +368,7 @@ fn markdown(results: &[Vec<Outcome>], ner: bool) -> String {
     for (regex, label) in [(true, "Loại regex nhận ra"), (false, "Loại chỉ NER nhận ra (†)")] {
         let cases: usize = CANARIES.iter().filter(|c| c.regex == regex).count() * CHANNELS.len();
         out.push_str(&format!(
-            "\n{label}: {cases} lượt · che {} · chặn {} · lọt một phần {} · lọt {} (lọt toàn phần hoặc một phần: {:.1}%)",
+            "\n\n{label}: {cases} lượt · che {} · chặn {} · lọt một phần {} · lọt {} (lọt toàn phần hoặc một phần: {:.1}%)",
             total(Outcome::Masked, regex),
             total(Outcome::Blocked, regex),
             total(Outcome::Partial, regex),

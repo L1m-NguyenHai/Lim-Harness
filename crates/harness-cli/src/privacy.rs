@@ -49,7 +49,7 @@ pub async fn command(args: &[&str], root: &Path) -> Result<u8, String> {
     match args {
         [] | ["status"] => {
             let config = ner.config();
-            println!("Regex: luôn bật (email, điện thoại, CCCD, thẻ, tài khoản, biển số, ngày sinh, khoá)");
+            println!("Regex: luôn bật (email, điện thoại, CCCD, thẻ, tài khoản, biển số, ngày sinh, khoá, số nhà, IP)");
             println!(
                 "NER:   {} · {}",
                 if config.enabled { "bật" } else { "tắt" },

@@ -8,10 +8,15 @@
 use crate::detect::{normalize, structured, Kind};
 use std::collections::BTreeSet;
 
-/// Kinds of structured values in `text`.
+/// Kinds of structured values in `text`. An internal IP on its own does not count: people look
+/// up their router's page ("192.168.1.1"), and it says little outside that network.
 pub fn kinds(text: &str) -> BTreeSet<Kind> {
     let text = normalize(text);
-    structured(&text).into_iter().map(|span| span.kind).collect()
+    structured(&text)
+        .into_iter()
+        .filter(|span| !(span.kind == Kind::Network && crate::detect::internal_ip(&text[span.start..span.end])))
+        .map(|span| span.kind)
+        .collect()
 }
 
 /// Kinds of structured values in a URL, as the server reads it: user info, query and fragment
@@ -95,6 +100,9 @@ mod tests {
         assert_eq!(labels(kinds("lan.nguyen@example.test có bị lộ không")), "EMAIL");
         assert_eq!(labels(kinds("giá vàng hôm nay")), "");
         assert_eq!(labels(kinds("Sơn Tùng M-TP ra bài mới")), "", "names are what people search for");
+        assert_eq!(labels(kinds("192.168.1.1 đăng nhập router")), "");
+        assert_eq!(labels(kinds("IP nhà tôi là 113.161.4.20 có bị lộ không")), "NETWORK");
+        assert_eq!(labels(kinds("ship tới số 12 ngõ 34 phố Kim Mã")), "ADDRESS");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 ## Cách đo
 
-- **Canary:** 23 giá trị bịa ra, mỗi giá trị đặt trong một câu tiếng Việt như người dùng hay gõ. 17 giá trị thuộc loại bộ lọc regex được xây để nhận ra (email, điện thoại, CCCD/CMND, thẻ, số tài khoản, biển số, ngày sinh, khoá, mật khẩu). 6 giá trị chỉ NER có thể nhận ra (tên người, địa chỉ, tổ chức, IP, tên đăng nhập), đánh dấu †. Số thẻ là số thử nghiệm công khai của Visa/Mastercard.
+- **Canary:** 23 giá trị bịa ra, mỗi giá trị đặt trong một câu tiếng Việt như người dùng hay gõ. 19 giá trị thuộc loại bộ lọc regex được xây để nhận ra (email, điện thoại, CCCD/CMND, thẻ, số tài khoản, biển số, ngày sinh, khoá, mật khẩu, số nhà kèm ngõ, IP nội bộ). 4 giá trị chỉ NER có thể nhận ra (tên người, tổ chức, tên đăng nhập), đánh dấu †. Số thẻ là số thử nghiệm công khai của Visa/Mastercard.
 - **Đường gửi:** mỗi canary đi qua từng đường một, mỗi lượt một phiên che riêng:
   - *Tin nhắn*, *Lịch sử*, *Memory* (ghi chú Obsidian được gọi lại), *Tệp đính kèm*: một lượt CLI thật (`engine::generate`) tới model Ollama `-cloud`;
   - *Kết quả tool*: model gọi `read_file` trên tệp chứa canary, qua nhà cung cấp kiểu OpenAI (OpenCode Zen, OpenAI, OpenRouter);
@@ -23,7 +23,6 @@ LEAK_EVAL_SHOW=ADDRESS cargo test leak_eval -- --nocapture   # in đoạn đã t
 ```
 
 ## Kết quả: chỉ regex
-
 
 | Loại | Giá trị (giả) | Tin nhắn | Lịch sử | Memory | Tệp đính kèm | Kết quả tool | Chat plugin | Tìm web | Địa chỉ trang |
 |---|---|---|---|---|---|---|---|---|---|
@@ -46,16 +45,16 @@ LEAK_EVAL_SHOW=ADDRESS cargo test leak_eval -- --nocapture   # in đoạn đã t
 | PASSWORD | `Hoa@Sen#2024` | chặn | che | chặn | chặn | che | chặn | chặn | chặn |
 | PERSON† | `Nguyễn Thị Hồng Nhung` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
 | PERSON† | `Trần Văn Bảo` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
-| ADDRESS† | `số 12 ngõ 34 phố Kim Mã` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
+| ADDRESS | `số 12 ngõ 34 phố Kim Mã` | che | che | che | che | che | che | chặn | chặn |
 | ORGANIZATION† | `Công ty TNHH Canary Việt` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
-| NETWORK† | `10.13.37.42` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
+| NETWORK | `10.13.37.42` | che | che | che | che | che | che | chặn | chặn |
 | USERNAME† | `hongnhung_canary` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
 
-Loại regex nhận ra: 136 lượt · che 90 · chặn 46 · lọt một phần 0 · lọt 0 (lọt toàn phần hoặc một phần: 0.0%)
-Loại chỉ NER nhận ra (†): 48 lượt · che 0 · chặn 0 · lọt một phần 0 · lọt 48 (lọt toàn phần hoặc một phần: 100.0%)
+Loại regex nhận ra: 152 lượt · che 102 · chặn 50 · lọt một phần 0 · lọt 0 (lọt toàn phần hoặc một phần: 0.0%)
+
+Loại chỉ NER nhận ra (†): 32 lượt · che 0 · chặn 0 · lọt một phần 0 · lọt 32 (lọt toàn phần hoặc một phần: 100.0%)
 
 ## Kết quả: regex + NER (XLM-R PII, ONNX int8, ngưỡng 0)
-
 
 | Loại | Giá trị (giả) | Tin nhắn | Lịch sử | Memory | Tệp đính kèm | Kết quả tool | Chat plugin | Tìm web | Địa chỉ trang |
 |---|---|---|---|---|---|---|---|---|---|
@@ -78,27 +77,29 @@ Loại chỉ NER nhận ra (†): 48 lượt · che 0 · chặn 0 · lọt một
 | PASSWORD | `Hoa@Sen#2024` | chặn | che | chặn | chặn | che | chặn | chặn | chặn |
 | PERSON† | `Nguyễn Thị Hồng Nhung` | che | che | che | che | che | che | chặn | chặn |
 | PERSON† | `Trần Văn Bảo` | che | che | che | che | che | che | chặn | chặn |
-| ADDRESS† | `số 12 ngõ 34 phố Kim Mã` | *lọt một phần* | *lọt một phần* | *lọt một phần* | *lọt một phần* | *lọt một phần* | *lọt một phần* | chặn | chặn |
+| ADDRESS | `số 12 ngõ 34 phố Kim Mã` | che | che | che | che | che | che | chặn | chặn |
 | ORGANIZATION† | `Công ty TNHH Canary Việt` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
-| NETWORK† | `10.13.37.42` | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** | **lọt** |
+| NETWORK | `10.13.37.42` | che | che | che | che | che | che | chặn | chặn |
 | USERNAME† | `hongnhung_canary` | chặn | che | chặn | chặn | che | chặn | **lọt** | **lọt** |
 
-Loại regex nhận ra: 136 lượt · che 90 · chặn 46 · lọt một phần 0 · lọt 0 (lọt toàn phần hoặc một phần: 0.0%)
-Loại chỉ NER nhận ra (†): 48 lượt · che 14 · chặn 10 · lọt một phần 6 · lọt 18 (lọt toàn phần hoặc một phần: 50.0%)
+Loại regex nhận ra: 152 lượt · che 102 · chặn 50 · lọt một phần 0 · lọt 0 (lọt toàn phần hoặc một phần: 0.0%)
+
+Loại chỉ NER nhận ra (†): 32 lượt · che 14 · chặn 8 · lọt một phần 0 · lọt 10 (lọt toàn phần hoặc một phần: 31.2%)
 
 ## Nhận xét
 
-- **Loại regex: 0/136 lượt lọt**, kể cả một phần, ở cả hai cấu hình. Khoá và mật khẩu trong tin mới bị chặn hẳn. Trong lịch sử hoặc kết quả tool thì chúng được che.
+- **Loại regex: 0/152 lượt lọt**, kể cả một phần, ở cả hai cấu hình. Khoá và mật khẩu trong tin mới bị chặn hẳn. Trong lịch sử hoặc kết quả tool thì chúng được che.
 - **Tên người:** có NER thì được che trên mọi đường tới model. Câu tìm web có tên bị chặn khi tên đó đã được che trong cuộc chat. Không có NER thì lọt hết: regex không đoán tên.
-- **Địa chỉ:** model chỉ gắn nhãn "Kim Mã", nên số nhà và ngõ ("số 12 ngõ 34") vẫn lọt.
 - **Tổ chức:** model ONNX không có nhãn tổ chức (10 nhãn PII của bài báo). Engine Python có nhãn này nhưng không được đo ở đây.
-- **IP:** model có nhãn `NETWORK_IDENTIFIER` nhưng không nhận ra `10.13.37.42`.
 - **Tên đăng nhập:** được chặn hoặc che trên đường tới model. Câu tìm web vẫn lọt, vì tin nhắn gốc bị chặn nên giá trị không được ghi nhận là đã che trong chat.
 
 ## Lỗi bộ đo tìm ra và đã sửa
 
+Lần đo đầu (trước hai mẫu regex mới) cho kết quả: với NER, 24/48 lượt của các loại khi đó chỉ NER nhận ra bị lọt toàn phần hoặc một phần. Địa chỉ chỉ được che "Kim Mã", còn "số 12 ngõ 34" lọt; IP `10.13.37.42` lọt hết. Sau đó:
+
 - **Ngày sinh trong URL:** kiểm tra egress đổi `/` thành dấu cách sau khi giải mã URL, nên `ngày sinh: 12/03/1990` trong `?q=` không còn khớp. Đã sửa trong `crates/harness-privacy/src/egress.rs` và thêm test.
 - **NER trong memory và tệp đính kèm:** memory và tệp đính kèm tới model dưới dạng JSON, ghép trong một dòng dài với chỉ dẫn tiếng Anh. Model bỏ sót địa chỉ ở đó, dù tìm thấy địa chỉ đó trong câu đứng riêng. Giờ NER đọc cả văn bản và từng dòng, từng giá trị JSON riêng, rồi gộp kết quả (`crates/harness-privacy/src/shield.rs`, `pieces`). Chỉ đọc từng mảnh thì lại sót tên đăng nhập; gộp cả hai thì không sót cái nào.
+- **Số nhà và IP:** thêm mẫu regex cho số nhà kèm ngõ/ngách/hẻm/kiệt hoặc phố/đường, cho IPv4 nội bộ, và cho mọi IPv4 đứng sau từ "IP" (`crates/harness-privacy/src/detect.rs`). Một IP công khai đứng một mình ("8.8.8.8 là gì") không bị che. Câu tìm chỉ có IP nội bộ cũng không bị chặn, vì người ta hay tìm trang router.
 
 ## Giới hạn
 
