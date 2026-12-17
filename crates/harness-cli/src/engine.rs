@@ -3,7 +3,7 @@ use crate::{
     workspace::{self, text_arg, Edit},
 };
 use futures_util::StreamExt;
-use harness_core::ollama::Ollama;
+use harness_core::providers::Backend;
 use serde_json::{json, Value};
 use std::{path::Path, time::Instant};
 use tokio::sync::{mpsc, oneshot};
@@ -246,7 +246,7 @@ fn context(turn: &Turn<'_>) -> Result<Vec<Value>, String> {
 }
 
 pub async fn generate(
-    ollama: &Ollama,
+    backend: &Backend<'_>,
     turn: Turn<'_>,
     events: mpsc::Sender<Event>,
 ) -> Result<(), String> {
@@ -262,8 +262,12 @@ pub async fn generate(
     let mut thinking_budget = 3000;
     for round in 0..MAX_ROUNDS {
         let active = offered && round + 1 < MAX_ROUNDS;
-        let mut request = json!({"model":turn.model,"messages":messages,"stream":true,
-            "options":{"num_ctx":8192,"num_predict":1536}});
+        // Local models get Ollama's window and a short answer; remote ones a longer answer limit.
+        let mut request = if backend.is_local() {
+            json!({"model":turn.model,"messages":messages,"stream":true,"options":{"num_ctx":8192,"num_predict":1536}})
+        } else {
+            json!({"model":turn.model,"messages":messages,"stream":true,"options":{"num_predict":8192}})
+        };
         if active {
             request["tools"] = json!(tools);
         }
@@ -273,7 +277,7 @@ pub async fn generate(
             restore = Some(shield.restorer(session));
             let _ = events.send(Event::Masked(report)).await;
         }
-        let stream = ollama.stream("/api/chat", &request).await?;
+        let stream = backend.stream(&request).await?;
         futures_util::pin_mut!(stream);
         let mut calls = Vec::new();
         let mut answer = String::new();
@@ -425,6 +429,7 @@ pub async fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harness_core::ollama::Ollama;
 
     #[test]
     fn recalled_memories_come_before_the_question_as_data() {
@@ -446,6 +451,80 @@ mod tests {
     }
 
     /// An online model receives only placeholders; the user sees the real values.
+    #[tokio::test]
+    async fn remote_provider_turns_call_tools_and_mask_what_leaves() {
+        use std::io::{Read, Write};
+        let root = std::env::temp_dir().join(format!("oh-remote-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("note.txt"), "Liên hệ an@example.test").unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for round in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut data = Vec::new();
+                let mut chunk = [0; 8192];
+                loop {
+                    let n = socket.read(&mut chunk).unwrap();
+                    data.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&data).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                        if data.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                seen.push(String::from_utf8_lossy(&data).to_string());
+                let events = if round == 0 {
+                    vec![json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read_file","arguments":"{\"path\":\"note.txt\"}"}}]}}]}),
+                         json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]})]
+                } else {
+                    vec![json!({"choices":[{"delta":{"content":"Email là [EMA"}}]}),
+                         json!({"choices":[{"delta":{"content":"IL_1]."},"finish_reason":"stop"}]})]
+                };
+                let body: String = events.iter().map(|e| format!("data: {e}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            }
+            seen
+        });
+        let backend = Backend::Remote {
+            client: reqwest::Client::new(),
+            route: harness_core::providers::Route { base, api: harness_core::providers::Api::ChatCompletions, model: "big-pickle".into() },
+            token: "k".into(),
+        };
+        let shield = harness_privacy::Shield::new(None);
+        let (tx, mut rx) = mpsc::channel(64);
+        let turn = Turn {
+            root: &root,
+            model: "opencode:big-pickle",
+            history: &[],
+            prompt: "Đọc note.txt và cho tôi email trong đó",
+            files: &[],
+            build: false,
+            tasks: &[],
+            shield: Some((&shield, "s")),
+            memory: &[],
+        };
+        generate(&backend, turn, tx).await.unwrap();
+        let sent = server.join().unwrap();
+        assert!(sent[0].starts_with("POST /v1/chat/completions") && sent[0].contains("authorization: Bearer k"), "{}", sent[0]);
+        assert!(sent[0].contains("\"model\":\"big-pickle\"") && sent[0].contains("\"read_file\""));
+        // The file's email went back to the provider only as a placeholder.
+        assert!(!sent[1].contains("an@example.test"), "{}", sent[1]);
+        assert!(sent[1].contains("[EMAIL_1]") && sent[1].contains("tool_call_id"), "{}", sent[1]);
+        let mut shown = String::new();
+        while let Ok(event) = rx.try_recv() {
+            if let Event::Delta(text) = event {
+                shown.push_str(&text);
+            }
+        }
+        assert_eq!(shown, "Email là an@example.test.");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn online_turns_send_masked_text_and_show_restored_answers() {
         use std::io::{Read, Write};
@@ -492,7 +571,7 @@ mod tests {
             shield: Some((&shield, "s")),
             memory: &[],
         };
-        generate(&ollama, turn, tx).await.unwrap();
+        generate(&Backend::Ollama(&ollama), turn, tx).await.unwrap();
         let sent = server.join().unwrap();
         assert!(!sent.contains("an@example.test") && !sent.contains("0912 345 678"), "{sent}");
         assert!(sent.contains("[EMAIL_1]") && sent.contains("[PHONE_1]"), "{sent}");

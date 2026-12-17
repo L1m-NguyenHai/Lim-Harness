@@ -5,14 +5,15 @@
 //! an async executor thread. Host functions take and return JSON strings; the
 //! prelude turns them into the frozen `globalThis.host` object.
 
-use crate::{http, manifest::Manifest, oauth, secrets, Services};
+use crate::{chat, http, manifest::Manifest, oauth, secrets, ws, Services};
 use rquickjs::{Context, Function, Module, Object, Promise, Runtime};
 use serde_json::{json, Map, Value};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -31,13 +32,21 @@ pub(crate) struct Env {
     pub overrides: HashMap<String, String>,
     pub oauth_lock: Arc<Mutex<()>>,
     pub budget: Duration,
+    pub chats: Arc<chat::Chats>,
+    /// Set for a listener: the person asked it to stop.
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 struct Shared {
     env: Env,
     client: reqwest::blocking::Client,
     deadline: Arc<Mutex<Instant>>,
+    sockets: RefCell<ws::Sockets>,
+    /// `host.chat.start` answers being computed on their own threads.
+    jobs: RefCell<(u32, HashMap<u32, std::sync::mpsc::Receiver<Result<Value, String>>>)>,
 }
+
+const MAX_JOBS: usize = 3;
 
 impl Shared {
     fn config_path(&self) -> PathBuf {
@@ -194,6 +203,71 @@ impl Shared {
                 Ok(Value::Null)
             }
             "uuid" => Ok(json!(uuid::Uuid::new_v4().to_string())),
+            "wsConnect" => {
+                let url = ws::allowed_url(&text(&input), &permissions.ws, &self.env.overrides)?;
+                self.sockets.borrow_mut().connect(url)
+            }
+            "wsSend" => self.sockets.borrow_mut().send(&input["h"], input["text"].as_str().unwrap_or_default()),
+            "wsRecv" => {
+                let wait = input["timeout"].as_u64().unwrap_or(ws::MAX_WAIT);
+                self.sockets.borrow_mut().recv(&input["h"], wait, self.env.stop.as_deref())
+            }
+            "wsClose" => self.sockets.borrow_mut().close(&input["h"], input["code"].as_u64().unwrap_or(1000) as u16),
+            "stopping" => Ok(json!(self.env.stop.as_ref().is_some_and(|flag| flag.load(Ordering::SeqCst)))),
+            "chat" => {
+                self.need(permissions.chat, "chat")?;
+                let ask: chat::Ask = serde_json::from_value(input).map_err(|_| "Tham số host.chat không hợp lệ.")?;
+                self.env.chats.ask(&self.env.manifest.id, ask, self.env.services.as_ref())
+            }
+            "chatStart" => {
+                self.need(permissions.chat, "chat")?;
+                let ask: chat::Ask = serde_json::from_value(input).map_err(|_| "Tham số host.chat không hợp lệ.")?;
+                let mut jobs = self.jobs.borrow_mut();
+                if jobs.1.len() >= MAX_JOBS {
+                    return Err("Đang có quá nhiều câu hỏi chờ model.".into());
+                }
+                let (chats, services, plugin) = (self.env.chats.clone(), self.env.services.clone(), self.env.manifest.id.clone());
+                let (sender, receiver) = std::sync::mpsc::channel();
+                std::thread::Builder::new()
+                    .name(format!("plugin-{plugin}-chat"))
+                    .spawn(move || {
+                        let _ = sender.send(chats.ask(&plugin, ask, services.as_ref()));
+                    })
+                    .map_err(|_| "Không khởi chạy được lượt hỏi model.")?;
+                jobs.0 += 1;
+                let id = jobs.0;
+                jobs.1.insert(id, receiver);
+                Ok(json!(id))
+            }
+            "chatResult" => {
+                let id = input.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or("Mã lượt hỏi không hợp lệ.")?;
+                let mut jobs = self.jobs.borrow_mut();
+                let receiver = jobs.1.get(&id).ok_or("Không có lượt hỏi này.")?;
+                match receiver.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => Ok(json!({"pending": true})),
+                    done => {
+                        jobs.1.remove(&id);
+                        Ok(match done {
+                            Ok(Ok(answer)) => answer,
+                            Ok(Err(error)) => json!({"error": error}),
+                            Err(_) => json!({"error": "Lượt hỏi model dừng bất thường."}),
+                        })
+                    }
+                }
+            }
+            "sleep" => {
+                let until = Instant::now() + Duration::from_millis(input.as_u64().unwrap_or(0).min(ws::MAX_WAIT));
+                loop {
+                    if self.env.stop.as_ref().is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                        break Ok(json!(true));
+                    }
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break Ok(json!(false));
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(250)));
+                }
+            }
             other => Err(format!("Host API không có {other}.")),
         };
         // Time spent waiting on the network or the person is not script time.
@@ -206,6 +280,7 @@ impl Shared {
 const HOST_FUNCTIONS: &[&str] = &[
     "fetch", "secretGet", "secretSet", "secretDelete", "configGet", "configAll", "configSet",
     "pkce", "relayLogin", "relayPost", "draft", "open", "log", "uuid",
+    "wsConnect", "wsSend", "wsRecv", "wsClose", "stopping", "chat", "chatStart", "chatResult", "sleep",
 ];
 
 const PRELUDE: &str = r#"
@@ -242,6 +317,19 @@ const PRELUDE: &str = r#"
       relayPost: (options) => call("relayPost", options),
     }),
     llm: Object.freeze({ draft: (options) => call("draft", options) }),
+    ws: Object.freeze({
+      connect: (url) => call("wsConnect", String(url)),
+      send: (handle, text) => call("wsSend", { h: handle, text: String(text) }),
+      recv: (handle, timeoutMs) => call("wsRecv", { h: handle, timeout: timeoutMs }),
+      close: (handle, code) => call("wsClose", { h: handle, code }),
+    }),
+    chat: Object.freeze({
+      ask: (options) => call("chat", options),
+      start: (options) => call("chatStart", options),
+      result: (id) => call("chatResult", id),
+    }),
+    stopping: () => call("stopping"),
+    sleep: (ms) => call("sleep", ms),
     openUrl: (url) => call("open", url),
     log: (message) => call("log", String(message)),
     uuid: () => call("uuid"),
@@ -347,6 +435,16 @@ pub(crate) fn invoke(env: Env, function: &str, args: Vec<Value>, optional: bool)
         .map_err(|_| "Plugin dừng bất thường.".to_string())?
 }
 
+/// Starts `function(...args)` on its own thread and returns at once: a listener.
+pub(crate) fn spawn(env: Env, function: &str, args: Vec<Value>) -> Result<std::thread::JoinHandle<Result<Option<Value>, String>>, String> {
+    let input = json!({"fn": function, "args": args, "optional": false}).to_string();
+    std::thread::Builder::new()
+        .name(format!("plugin-{}-listen", env.manifest.id))
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || run(env, input))
+        .map_err(|_| "Không khởi chạy được plugin.".to_string())
+}
+
 fn run(env: Env, input: String) -> Result<Option<Value>, String> {
     let deadline = Arc::new(Mutex::new(Instant::now() + env.budget));
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
@@ -355,7 +453,13 @@ fn run(env: Env, input: String) -> Result<Option<Value>, String> {
     let watch = deadline.clone();
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > *watch.lock().unwrap())));
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
-    let shared = Rc::new(Shared { env: env.clone(), client: http::client()?, deadline: deadline.clone() });
+    let shared = Rc::new(Shared {
+        env: env.clone(),
+        client: http::client()?,
+        deadline: deadline.clone(),
+        sockets: RefCell::new(ws::Sockets::default()),
+        jobs: RefCell::new((0, HashMap::new())),
+    });
     context.with(|ctx| -> Result<Option<Value>, String> {
         let fail = |error| message(&ctx, error, &deadline);
         let raw = Object::new(ctx.clone()).map_err(fail)?;
