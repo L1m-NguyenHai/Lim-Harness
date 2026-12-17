@@ -126,7 +126,10 @@ impl Server {
         let mut report = Report::default();
         let masked = shield.protect_text("mcp", &text, false, &mut report).await?;
         if report.total() > 0 {
-            let _ = self.store.log_privacy("mcp", &report);
+            // stdout carries the protocol; a failed log line is reported on stderr, not hidden.
+            if let Err(error) = self.store.log_privacy("mcp", &report) {
+                eprintln!("open-harness mcp: không ghi được nhật ký riêng tư: {error}");
+            }
         }
         Ok(masked)
     }
@@ -300,7 +303,8 @@ mod tests {
         let read = call(&mut server, "memory_read", json!({"id": &id[..6]})).await;
         let full = read["result"]["content"][0]["text"].as_str().unwrap();
         assert!(full.contains("[EMAIL_1]") && !full.contains("example.com"), "same placeholder across calls: {full}");
-        assert_eq!(server.store.privacy_log(5).unwrap().len(), 2, "counts are logged");
+        let logged = server.store.privacy_log(5).unwrap();
+        assert_eq!(logged.len(), 2, "counts are logged: {logged:?}");
 
         let write = server.handle(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "memory_write", "arguments": {}}})).await.unwrap();
         assert!(write["error"]["message"].as_str().unwrap().contains("--allow-write"));

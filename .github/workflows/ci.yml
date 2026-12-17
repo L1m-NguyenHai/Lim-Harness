@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: State, colour, context, attachment, thinking and model-fit checks
+        run: |
+          for check in state colors context attachment thinking model-fit; do
+            npm run -s "test:$check"
+          done
+
+  # The crates are not one Cargo workspace yet: each has its own Cargo.lock and target dir,
+  # so each is built and tested on its own. Windows only: storage keys and provider keys use
+  # Windows Credential Manager. SQLCipher's vendored OpenSSL needs the runner's Strawberry Perl.
+  rust:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - crates/harness-privacy
+          - crates/harness-store
+          - crates/harness-core
+          - crates/harness-memory
+          - crates/harness-plugins
+          - crates/harness-cli
+          - src-tauri
+    env:
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.crate }}
+      - name: Frontend build (Tauri embeds dist/)
+        if: matrix.crate == 'src-tauri'
+        run: npm ci && npm run build
+      - name: Test
+        working-directory: ${{ matrix.crate }}
+        run: cargo test --locked
