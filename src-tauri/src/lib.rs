@@ -13,6 +13,7 @@ mod memory_gate;
 mod ner;
 mod plugins;
 mod privacy;
+mod providers;
 mod report;
 mod runtime;
 mod searxng;
@@ -87,6 +88,11 @@ pub fn run() {
             plugins::plugin_action,
             plugins::plugin_audit,
             plugins::plugin_egress,
+            providers::provider_list,
+            providers::provider_connect,
+            providers::provider_logout,
+            providers::provider_models,
+            providers::provider_test,
             ner::network_state,
             ner::set_local_only,
             plugins::plugin_listen_start,

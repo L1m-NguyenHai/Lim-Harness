@@ -97,7 +97,11 @@ pub(crate) fn system_with_summary(system: &str, summary: Option<&str>) -> String
 }
 
 /// `/api/show` for a model, or None when Ollama does not answer.
+/// For a provider model (OpenRouter…), what its provider lists instead.
 pub(crate) async fn model_show(runtime: &Runtime, model: &str) -> Option<Value> {
+    if crate::providers::is_provider_model(model) {
+        return crate::providers::info(model).await;
+    }
     runtime.ollama.model_info(model).await.ok()
 }
 
