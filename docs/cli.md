@@ -4,6 +4,7 @@ Open Harness CLI chạy độc lập trên Windows x64. Giải nén ZIP, mở Po
 
 ## Làm việc trong repo
 
+- **Nền:** CLI mặc định dùng nền của terminal. Gõ **/theme** để chọn **Tối** hoặc **Sáng** (CLI tự tô nền) hay **Theo terminal**; lựa chọn được lưu cho lần sau. Chạy một lần với `--theme dark|light|auto` cũng được.
 - **Plan** là chế độ mặc định. Đặt câu hỏi về mã, dùng **@** để chọn tệp. Chọn **/models** để đổi model và **/sessions** để mở phiên cũ.
 - **/mode** chuyển sang Build. Khi đề xuất ghi tệp hoặc chạy kiểm tra, app hiện diff hoặc lệnh thực tế. Cuộn để xem hết, rồi nhấn **Y** để duyệt hoặc **N** để từ chối. **Ctrl+C** dừng lượt đang chạy và giữ phần đã nhận.
 - **/new** tạo phiên. Phiên và model được lưu riêng theo workspace dưới **%LOCALAPPDATA%\OpenHarness\cli**. Có thể mở Desktop cùng lúc với một phiên CLI tương tác.
@@ -87,6 +88,8 @@ Ngoài Ollama, CLI chat được với model của nhà cung cấp khác. Gõ **
 - Ngoài TUI: `open-harness providers` (danh sách), `providers models ID`, `providers test ID`, `providers logout ID`.
 
 ## Plugin
+
+Trong giao diện chat, **/plugins** liệt kê plugin đã cài (bật/tắt, gỡ) và plugin dựng sẵn chưa cài (cài); `/plugins install ĐƯỜNG_DẪN` cài từ tệp .zip hoặc thư mục. Plugin có phần chạy nền sinh lệnh `/<id>bot`: **/discordbot** chỉ có khi plugin Discord đã cài và đang bật. Gõ **/discordbot** (hoặc chọn trong Ctrl+P) để bật bot Discord hai chiều chạy nền; dòng trạng thái hiện `bot Discord đang chạy`, nhật ký của bot hiện ở dòng thông báo, gõ lại `/discordbot` để tắt, thoát CLI thì bot dừng. Ngoài giao diện chat: `open-harness plugins listen discord --model qwen3:8b` (Ctrl+C để dừng). Model của bot lấy theo thứ tự: cài đặt **model** của plugin (hoặc `/model` trong Discord), `--model`, rồi model của workspace; dùng được cả model `/connect` như `opencode:big-pickle`. Xem [Bot Discord](plugins.md#bot-discord).
 
 CLI dùng chung plugin với Desktop: `open-harness plugins list|install|remove|restore|enable|disable|config|action|call|audit`. Trong Build, model thấy tool của plugin đang bật và tool gửi ra ngoài đi qua màn duyệt Y/N; Plan và **run** chỉ có tool đọc. Xem [Plugin API](plugins.md).
 

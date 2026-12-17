@@ -26,7 +26,8 @@ use tui::{Command, Update};
 
 const HELP: &str = "\
 Open Harness CLI v0.1
-  open-harness [--workspace PATH] [--model NAME]    Mở giao diện terminal
+  open-harness [--workspace PATH] [--model NAME] [--theme dark|light|auto]
+                                                     Mở giao diện terminal
   open-harness run --stdin [--jsonl] [--model NAME] Đọc prompt UTF-8 từ stdin
   open-harness run [--model NAME] \"prompt\"         Chạy một lượt chỉ đọc
   open-harness models                              Xem model Ollama đã tải
@@ -42,6 +43,7 @@ Open Harness CLI v0.1
 struct Args {
     workspace: Option<String>,
     model: Option<String>,
+    theme: Option<String>,
     command: Vec<String>,
 }
 
@@ -49,11 +51,13 @@ fn parse() -> Result<Args, String> {
     let mut args = env::args().skip(1);
     let mut workspace = None;
     let mut model = None;
+    let mut theme = None;
     let mut command = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--workspace" => workspace = Some(args.next().ok_or("Thiếu giá trị --workspace.")?),
             "--model" => model = Some(args.next().ok_or("Thiếu giá trị --model.")?),
+            "--theme" => theme = Some(args.next().ok_or("Thiếu giá trị --theme (dark, light, auto).")?),
             "--" => {
                 command.push(arg);
                 command.extend(args);
@@ -65,6 +69,7 @@ fn parse() -> Result<Args, String> {
     Ok(Args {
         workspace,
         model,
+        theme,
         command,
     })
 }
@@ -251,6 +256,8 @@ struct Interactive {
     accounts: std::sync::Arc<connect::Accounts>,
     /// Sessions already told that their model runs online.
     warned: std::collections::HashSet<String>,
+    /// The Discord bot started with `/discordbot`.
+    bot: Option<plugins::Background>,
 }
 
 impl Interactive {
@@ -516,7 +523,52 @@ impl Interactive {
                 let model = validate_model(&model)?;
                 self.store.set_model(model)?;
                 self.model = model.to_string();
+                plugins::set_model(&self.model);
                 let _ = ui.send(Update::Model(self.model.clone())).await;
+            }
+            Command::SetTheme(theme) => {
+                let theme = tui::Theme::parse(&theme).ok_or("Theme không hợp lệ.")?;
+                self.store.set_setting("theme", Some(theme.id()))?;
+            }
+            Command::Listener(id) => {
+                let running = self.bot.as_ref().filter(|bot| bot.running()).and_then(|bot| bot.id());
+                if running.as_deref() == Some(id.as_str()) {
+                    let _ = ui.send(Update::Notice("Đang dừng bot…".into())).await;
+                    if let Some(bot) = self.bot.take() {
+                        bot.stop().await?;
+                    }
+                } else if let Some(other) = running {
+                    return Err(format!("Bot {other} đang chạy; gõ /{other}bot để tắt trước."));
+                } else {
+                    let listeners = tokio::task::spawn_blocking(plugins::listeners).await.map_err(|e| e.to_string())?;
+                    let name = listeners.iter().find(|(lid, _)| *lid == id).map(|(_, name)| name.clone()).ok_or("Plugin này không còn bật. Xem /plugins.")?;
+                    let bot = plugins::Background::start(&id, &name, &self.root, &self.model, ui.clone())?;
+                    self.bot = Some(bot);
+                    let hint = if id == "discord" { "mention bot, nhắn riêng hoặc dùng /ask trong Discord. " } else { "" };
+                    let _ = ui.send(Update::Notice(format!("Đã bật bot {name}: {hint}Gõ /{id}bot lần nữa để tắt."))).await;
+                }
+            }
+            Command::Plugins => {
+                let rows = tokio::task::spawn_blocking(plugins::rows).await.map_err(|e| e.to_string())?;
+                let _ = ui.send(Update::Plugins(rows)).await;
+            }
+            Command::PluginAction { id, action } => {
+                // A plugin that is switched off or removed stops its bot first.
+                if matches!(action.as_str(), "disable" | "remove") && self.bot.as_ref().and_then(|bot| bot.id()).as_deref() == Some(id.as_str()) {
+                    if let Some(bot) = self.bot.take() {
+                        let _ = bot.stop().await;
+                    }
+                }
+                let done = tokio::task::spawn_blocking(move || plugins::act(&id, &action)).await.map_err(|e| e.to_string())??;
+                let listeners = tokio::task::spawn_blocking(plugins::listeners).await.map_err(|e| e.to_string())?;
+                let _ = ui.send(Update::Listeners(listeners)).await;
+                let _ = ui.send(Update::Notice(safe_terminal(&done))).await;
+            }
+            Command::PluginInstall(path) => {
+                let done = tokio::task::spawn_blocking(move || plugins::install(&path)).await.map_err(|e| e.to_string())??;
+                let listeners = tokio::task::spawn_blocking(plugins::listeners).await.map_err(|e| e.to_string())?;
+                let _ = ui.send(Update::Listeners(listeners)).await;
+                let _ = ui.send(Update::Notice(safe_terminal(&done))).await;
             }
             Command::Cookbook => {
                 let rows = cookbook::menu_rows(self.ollama.client()).await?;
@@ -594,6 +646,7 @@ async fn interactive(
     ollama: Ollama,
     root: PathBuf,
     requested: Option<String>,
+    theme: Option<String>,
 ) -> Result<u8, String> {
     if !is_interactive() {
         return Err("Mở trong Windows Terminal, hoặc dùng run --stdin.".into());
@@ -624,6 +677,16 @@ async fn interactive(
         store.history(&session)?,
     );
     ui.set_branch(&git_branch(&root));
+    // --theme for this run (and kept), otherwise the last /theme choice.
+    let theme = match theme {
+        Some(value) => {
+            let parsed = tui::Theme::parse(&value).ok_or("--theme nhận dark, light hoặc auto.")?;
+            store.set_setting("theme", Some(parsed.id()))?;
+            parsed
+        }
+        None => store.setting("theme")?.and_then(|value| tui::Theme::parse(&value)).unwrap_or(tui::Theme::Auto),
+    };
+    ui.set_theme(theme);
     let mut app = Interactive {
         root,
         store,
@@ -634,11 +697,16 @@ async fn interactive(
         shield: privacy::shield(),
         accounts: std::sync::Arc::new(connect::Accounts::system()),
         warned: Default::default(),
+        bot: None,
     };
     let (tx, mut commands) = mpsc::channel(20);
     let (updates, rx) = mpsc::channel(48);
     let terminal = tui::run(ui, tx, rx);
     let controller = async move {
+        // Plugin commands (/discordbot…) appear once the plugin list is read.
+        if let Ok(listeners) = tokio::task::spawn_blocking(plugins::listeners).await {
+            let _ = updates.send(Update::Listeners(listeners)).await;
+        }
         while let Some(command) = commands.recv().await {
             match app.idle(command, &mut commands, &updates).await {
                 Ok(true) => {}
@@ -647,6 +715,9 @@ async fn interactive(
                     let _ = updates.send(Update::Notice(safe_terminal(&error))).await;
                 }
             }
+        }
+        if let Some(bot) = app.bot.take() {
+            let _ = bot.stop().await;
         }
     };
     let (result, ()) = tokio::join!(terminal, controller);
@@ -769,7 +840,7 @@ async fn app() -> Result<u8, String> {
             let name = choose(&ollama, model.as_deref()).await?;
             one_shot(&ollama, &root, &name, &prompt, jsonl).await
         }
-        [] | ["chat"] => interactive(ollama, root(args.workspace.as_deref())?, args.model).await,
+        [] | ["chat"] => interactive(ollama, root(args.workspace.as_deref())?, args.model, args.theme).await,
         _ => Err("Lệnh không hợp lệ. Dùng open-harness --help.".into()),
     }
 }

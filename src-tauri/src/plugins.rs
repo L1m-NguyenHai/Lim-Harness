@@ -3,11 +3,12 @@
 //! window, and the hooks the agent loop uses to offer plugin tools.
 
 use crate::runtime::Runtime;
-use harness_plugins::{Context, PluginHost, Services};
-use serde_json::{json, Value};
+use harness_plugins::{Context, Listening, PluginHost, Services};
+use serde_json::{json, Map, Value};
 use std::{
+    collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::{atomic::AtomicBool, Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tauri::Webview;
@@ -15,6 +16,20 @@ use tauri::Webview;
 static HOST: OnceLock<Arc<PluginHost>> = OnceLock::new();
 
 const DRAFT_TOKENS: usize = 512;
+const LOG_LINES: usize = 50;
+
+/// Listeners the person started from the Plugin window, their last lines and errors.
+#[derive(Default)]
+struct Background {
+    running: HashMap<String, Listening>,
+    logs: HashMap<String, VecDeque<String>>,
+    errors: HashMap<String, String>,
+}
+
+fn background() -> &'static Mutex<Background> {
+    static BACKGROUND: OnceLock<Mutex<Background>> = OnceLock::new();
+    BACKGROUND.get_or_init(Mutex::default)
+}
 
 struct DesktopServices {
     runtime: Arc<Runtime>,
@@ -54,6 +69,43 @@ impl Services for DesktopServices {
 
     fn surface(&self) -> &'static str {
         "desktop"
+    }
+
+    fn log(&self, plugin: &str, message: &str) {
+        let line = format!("{} {}", chrono::Local::now().format("%H:%M:%S"), message);
+        if let Ok(mut state) = background().lock() {
+            let lines = state.logs.entry(plugin.to_string()).or_default();
+            lines.push_back(line);
+            while lines.len() > LOG_LINES {
+                lines.pop_front();
+            }
+        }
+    }
+
+    /// `host.chat` on the desktop: an Ollama model (local or -cloud), through the privacy
+    /// filter when it runs online. Other providers' models run from the CLI.
+    fn complete(&self, model: Option<&str>, messages: &[Value]) -> Result<(String, String), String> {
+        let model = match model {
+            Some(model) => model.to_string(),
+            None => self.runtime.store.setting("model")?,
+        };
+        if model.trim().is_empty() {
+            return Err("Chọn một model trong Cài đặt, hoặc dùng /model trong Discord.".into());
+        }
+        if harness_core::providers::split(&model).is_some() {
+            return Err("Bot trên desktop dùng model Ollama (trên máy hoặc -cloud). Model của nhà cung cấp khác chạy được với CLI: open-harness plugins listen discord.".into());
+        }
+        let runtime = self.runtime.clone();
+        tauri::async_runtime::block_on(async move {
+            let _model = runtime.model_gate.try_read().map_err(|_| "Cookbook đang chuẩn bị model. Hãy thử lại.")?;
+            let request = json!({"model": model, "stream": false, "messages": messages,
+                "options": {"num_ctx": 8192, "num_predict": 1536}});
+            let reply = crate::privacy::post_chat(&runtime, "plugin", request, Duration::from_secs(300))
+                .await
+                .map_err(|error| format!("Model chưa trả lời: {error}."))?;
+            let text = draft_text(&reply)?;
+            Ok((text, model))
+        })
     }
 }
 
@@ -236,6 +288,82 @@ pub async fn plugin_configure(window: Webview, id: String, key: String, value: O
 pub async fn plugin_action(window: Webview, id: String, action: String, session: String) -> Result<String, String> {
     main_only(&window)?;
     blocking(move |host| host.action(&id, &action, &context(&session, None))).await
+}
+
+/// Starts a plugin's background part (the Discord bot) for as long as the app runs.
+#[tauri::command]
+pub async fn plugin_listen_start(window: Webview, id: String, session: String) -> Result<(), String> {
+    main_only(&window)?;
+    blocking(move |host| {
+        let mut state = background().lock().map_err(|_| "Plugin không khả dụng.")?;
+        if state.running.get(&id).is_some_and(|running| !running.is_finished()) {
+            return Err("Phần chạy nền đang chạy.".into());
+        }
+        if let Some(mut old) = state.running.remove(&id) {
+            let _ = old.join();
+        }
+        state.errors.remove(&id);
+        state.logs.remove(&id);
+        let listening = host.listen(&id, &context(&session, None), Arc::new(AtomicBool::new(false)))?;
+        state.running.insert(id, listening);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_listen_stop(window: Webview, id: String) -> Result<(), String> {
+    main_only(&window)?;
+    blocking(move |_| {
+        let running = background().lock().map_err(|_| "Plugin không khả dụng.")?.running.remove(&id);
+        match running {
+            Some(mut running) => running.stop(Duration::from_secs(10)),
+            None => Ok(()),
+        }
+    })
+    .await
+}
+
+/// Whether each listener runs, how it ended, its last lines and what it reports.
+#[tauri::command]
+pub async fn plugin_listen_status(window: Webview) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(|host| {
+        let mut state = background().lock().map_err(|_| "Plugin không khả dụng.")?;
+        let finished: Vec<String> = state.running.iter().filter(|(_, l)| l.is_finished()).map(|(id, _)| id.clone()).collect();
+        for id in finished {
+            if let Some(mut listening) = state.running.remove(&id) {
+                if let Err(error) = listening.join() {
+                    state.errors.insert(id, error);
+                }
+            }
+        }
+        let mut ids: Vec<String> = state.running.keys().chain(state.errors.keys()).chain(state.logs.keys()).cloned().collect();
+        ids.sort();
+        ids.dedup();
+        let mut out = Map::new();
+        for id in ids {
+            out.insert(id.clone(), json!({
+                "running": state.running.contains_key(&id),
+                "error": state.errors.get(&id),
+                "logs": state.logs.get(&id).map(|lines| lines.iter().collect::<Vec<_>>()).unwrap_or_default(),
+                "listener": host.stored(&id, "listener"),
+            }));
+        }
+        Ok(Value::Object(out))
+    })
+    .await
+}
+
+/// Stops every listener when the app exits.
+pub fn stop_listeners() {
+    let running: Vec<Listening> = match background().lock() {
+        Ok(mut state) => state.running.drain().map(|(_, l)| l).collect(),
+        Err(_) => return,
+    };
+    for mut listening in running {
+        let _ = listening.stop(Duration::from_secs(3));
+    }
 }
 
 #[tauri::command]

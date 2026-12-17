@@ -23,7 +23,19 @@
         "http": { "type": "array", "items": { "type": "string", "pattern": "^https://[^/?#@]+/?$" }, "description": "HTTPS origins only, e.g. https://discord.com" },
         "secrets": { "type": "boolean" },
         "oauth": { "type": "boolean" },
-        "llm": { "type": "boolean" }
+        "llm": { "type": "boolean" },
+        "ws": { "type": "array", "items": { "type": "string", "pattern": "^wss://(\\*\\.)?[^/?#@*]+/?$" }, "description": "WSS origins for host.ws, e.g. wss://gateway.discord.gg; wss://*.example.com allows its subdomains" },
+        "chat": { "type": "boolean", "description": "host.chat: answers from the user's model, chat only (no tools)" }
+      }
+    },
+    "listener": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "description": "A background part: export function listen(ctx), started and stopped by the user (desktop Plugin window, `open-harness plugins listen ID`).",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Start button label, e.g. Chạy bot" },
+        "help": { "type": "string" }
       }
     },
     "settings": {

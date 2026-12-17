@@ -5,6 +5,7 @@
 //! through `globalThis.host`, limited by the permissions in its manifest.
 //! See `docs/plugins.md` for the plugin author's view.
 
+pub mod chat;
 pub mod http;
 pub mod kit;
 pub mod manifest;
@@ -12,6 +13,7 @@ pub mod oauth;
 pub mod registry;
 mod runtime;
 pub mod secrets;
+mod ws;
 
 use manifest::{Manifest, SettingKind, Tool};
 use serde::Serialize;
@@ -19,7 +21,7 @@ use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -33,6 +35,12 @@ pub trait Services: Send + Sync {
     fn surface(&self) -> &'static str;
     fn log(&self, plugin: &str, message: &str) {
         eprintln!("[plugin {plugin}] {message}");
+    }
+    /// One chat answer for `host.chat`: `messages` in Ollama's shape (system, user,
+    /// assistant), no tools. Returns the text and the model that answered. Requests to an
+    /// online model must go through the privacy filter.
+    fn complete(&self, _model: Option<&str>, _messages: &[Value]) -> Result<(String, String), String> {
+        Err("Ứng dụng này chưa hỗ trợ host.chat.".into())
     }
 }
 
@@ -98,6 +106,7 @@ pub struct PluginHost {
     oauth_lock: Arc<Mutex<()>>,
     lock: Mutex<()>,
     budget: std::time::Duration,
+    chats: Arc<chat::Chats>,
 }
 
 const MAX_ICON: u64 = 256 * 1024;
@@ -163,6 +172,7 @@ impl PluginHost {
             oauth_lock: Arc::new(Mutex::new(())),
             lock: Mutex::new(()),
             budget: runtime::BUDGET,
+            chats: Arc::new(chat::Chats::default()),
         }
     }
 
@@ -249,6 +259,8 @@ impl PluginHost {
             overrides: self.overrides.clone(),
             oauth_lock: self.oauth_lock.clone(),
             budget: self.budget,
+            chats: self.chats.clone(),
+            stop: None,
         }
     }
 
@@ -263,8 +275,10 @@ impl PluginHost {
             .unwrap_or_default()
     }
 
-    /// Installs bundled plugins that are missing and not removed by the person,
-    /// and refreshes bundled installs whose version changed.
+    /// Refreshes bundled plugins the person installed when the app ships a new version.
+    /// Bundled plugins are never installed on their own: the person adds them (Plugin
+    /// window, `/plugins`, `plugins restore ID`), so a command such as `/discordbot`
+    /// exists only after they chose the plugin.
     pub fn seed(&self) -> Result<(), String> {
         let _lock = self.lock.lock().unwrap();
         let state = self.state();
@@ -278,7 +292,7 @@ impl PluginHost {
                 .and_then(|text| Manifest::parse(&text).ok());
             let fresh = Manifest::parse(bundled.manifest)?;
             let stale = match &current {
-                None => !dir.exists(),
+                None => false,
                 Some(current) => dir.join(BUNDLED_MARK).exists() && current.version != fresh.version,
             };
             if stale {
@@ -487,6 +501,32 @@ impl PluginHost {
         Ok(tool_text(value.unwrap_or(Value::Null)))
     }
 
+    /// A value the plugin keeps in its `config.json` (status of a listener, say).
+    pub fn stored(&self, id: &str, key: &str) -> Value {
+        if Self::valid_id(id).is_err() {
+            return Value::Null;
+        }
+        self.config(id).get(key).cloned().unwrap_or(Value::Null)
+    }
+
+    /// Starts the plugin's background part (`export function listen(ctx)`) on its own
+    /// thread. It runs until it returns, fails, or sees `stop` (host.stopping(), or
+    /// `{stop: true}` from host.ws.recv). Each start and end is written to the audit log.
+    pub fn listen(&self, id: &str, ctx: &Context, stop: Arc<AtomicBool>) -> Result<Listening, String> {
+        let (manifest, source) = self.load(id)?;
+        if !self.enabled(id) {
+            return Err(format!("Plugin {} đang tắt.", manifest.name));
+        }
+        if manifest.listener.is_none() {
+            return Err(format!("Plugin {} không có phần chạy nền.", manifest.name));
+        }
+        let mut env = self.env(manifest, source);
+        env.stop = Some(stop.clone());
+        self.record(id, json!({"at": now(), "tool": "listen", "title": "Bắt đầu chạy nền", "outcome": "started", "detail": "", "session": ctx.session}));
+        let thread = runtime::spawn(env, "listen", vec![self.ctx(ctx)])?;
+        Ok(Listening { id: id.to_string(), stop, thread: Some(thread), audit: self.data_dir(id).join("audit.jsonl"), session: ctx.session.clone() })
+    }
+
     /// Specs of the tools of enabled plugins, for the model.
     pub fn tool_specs(&self) -> Vec<Value> {
         let state = self.state();
@@ -562,17 +602,7 @@ impl PluginHost {
     }
 
     fn record(&self, id: &str, entry: Value) {
-        let dir = self.data_dir(id);
-        let path = dir.join("audit.jsonl");
-        let mut lines: Vec<String> = std::fs::read_to_string(&path)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        lines.push(entry.to_string());
-        let keep = lines.len().saturating_sub(200);
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(&path, lines[keep..].join("\n") + "\n");
+        record_at(&self.data_dir(id).join("audit.jsonl"), entry);
     }
 
     /// Newest first.
@@ -587,6 +617,72 @@ impl PluginHost {
             .collect();
         entries.reverse();
         entries
+    }
+}
+
+fn record_at(path: &Path, entry: Value) {
+    let mut lines: Vec<String> = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    lines.push(entry.to_string());
+    let keep = lines.len().saturating_sub(200);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, lines[keep..].join("\n") + "\n");
+}
+
+/// A running listener. Dropping it asks the plugin to stop without waiting.
+pub struct Listening {
+    id: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<Result<Option<Value>, String>>>,
+    audit: PathBuf,
+    session: String,
+}
+
+impl Listening {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(|thread| thread.is_finished())
+    }
+
+    /// Asks the plugin to stop (it sees it within a quarter second while waiting on
+    /// host.ws.recv) and waits up to `wait` for it to finish.
+    pub fn stop(&mut self, wait: std::time::Duration) -> Result<(), String> {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let until = std::time::Instant::now() + wait;
+        while !self.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if self.is_finished() {
+            self.join()
+        } else {
+            Err("Plugin chưa dừng kịp; nó sẽ dừng ở lần chờ kế tiếp.".into())
+        }
+    }
+
+    /// Waits for the listener to end and returns how it ended.
+    pub fn join(&mut self) -> Result<(), String> {
+        let Some(thread) = self.thread.take() else { return Ok(()) };
+        let result = thread.join().map_err(|_| "Plugin dừng bất thường.".to_string()).and_then(|r| r.map(|_| ()));
+        let (outcome, detail) = match &result {
+            Ok(()) => ("stopped", String::new()),
+            Err(error) => ("error", error.clone()),
+        };
+        record_at(&self.audit, json!({"at": now(), "tool": "listen", "title": "Dừng chạy nền", "outcome": outcome, "detail": detail, "session": self.session}));
+        result
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
