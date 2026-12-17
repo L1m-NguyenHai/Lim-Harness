@@ -376,7 +376,7 @@ fn kit_command(args: &[&str]) -> Option<Result<u8, String>> {
         let m = &inspection.manifest;
         println!("{} {} ({}) hợp lệ.", safe_terminal(&m.name), safe_terminal(&m.version), m.id);
         println!("  {} tệp, {} byte · export: {}", inspection.files.len(), inspection.bytes(), inspection.exports.join(", "));
-        println!("  {} tool, {} hành động, {} cài đặt", m.tools.len(), m.actions.len(), m.settings.len());
+        println!("  {} tool, {} hành động, {} cài đặt, {} agent", m.tools.len(), m.actions.len(), m.settings.len(), m.agents.len());
         let p = &m.permissions;
         let mut grants: Vec<String> = p.http.clone();
         grants.extend(p.ws.iter().cloned());
@@ -460,6 +460,9 @@ pub fn command(args: &[&str], root: &Path, model: Option<&str>) -> Result<u8, St
                         safe_terminal(&tool.name),
                         if tool.approval { " (cần duyệt)" } else { "" }
                     );
+                }
+                for agent in plugin.manifest.iter().flat_map(|m| &m.agents) {
+                    println!("           agent {} · {} (base {})", safe_terminal(&agent.id), safe_terminal(&agent.name), agent.base);
                 }
             }
             for item in host.available() {

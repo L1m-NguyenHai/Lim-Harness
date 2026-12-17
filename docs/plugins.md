@@ -111,6 +111,44 @@ Một plugin là một thư mục (hoặc `.zip` chứa thư mục đó) có `pl
 - `settings[].type`: `text`, `secret` (cần quyền `secrets`, lưu vào Credential Manager), `url` (chỉ nhận https), `select` (kèm `options`).
 - `tools[].approval`: `true` cho mọi thao tác ghi hoặc gửi ra ngoài. `title` là tiêu đề thẻ duyệt; `{tên_tham_số}` được thay bằng giá trị.
 
+### Agent (`agents`)
+
+Plugin có thể thêm **agent**, tức các chế độ trong ô chọn cạnh khung chat, mà không cần viết mã. Mỗi agent dựa trên một **base** của app:
+
+| base | Làm được tối đa |
+|---|---|
+| `chat` | Trò chuyện; xem giờ; tìm web khi bật Tìm web |
+| `agent` | Tìm web, trình duyệt trong app, tệp trong thư mục đã chọn, tool của plugin |
+| `code` | Đọc, sửa tệp và chạy lệnh trong thư mục dự án |
+
+Agent chỉ được **thu hẹp** base, không được nới rộng:
+- `tools`: chọn một phần các tool mà base có.
+- `permission`: thêm luật chặt hơn. Luật `allow` không bỏ được bước hỏi duyệt của base. Tool của plugin dùng action `plugin`, resource là tên tool.
+- `maxRounds` và `turnMinutes`: không vượt giới hạn của base.
+- `pluginTools: false`: bỏ tool của các plugin đang bật. Chỉ base `agent` có tool plugin; `true` không thêm chúng vào base khác.
+- `memory: false`: không ghi memory từ lượt đó.
+- `instructions`: lời dặn riêng, được thêm vào sau lời dặn của base. Đây chỉ là lời dặn cho model, không phải ranh giới an toàn: những gì agent được làm do `tools` và `permission` quyết định.
+
+~~~json
+"agents": [
+  {
+    "id": "echo_review",
+    "name": "Review",
+    "description": "Chỉ đọc mã và nhận xét.",
+    "base": "code",
+    "instructions": "Chỉ đọc mã và nhận xét; không sửa tệp, không chạy lệnh.",
+    "tools": ["list_dir", "read_file", "glob", "grep"],
+    "permission": [{ "action": "edit", "effect": "deny" }, { "action": "shell", "effect": "deny" }],
+    "maxRounds": 6
+  }
+]
+~~~
+
+- `id` phải bắt đầu bằng `<id>_`, giống tên tool. Mỗi plugin có tối đa 8 agent.
+- Plugin chỉ có agent vẫn cần `entry`. Một `main.js` rỗng là đủ.
+- Agent của plugin hiện trong ô chọn khi plugin đang bật. Tắt hoặc gỡ plugin thì phiên đang dùng agent đó quay về Chat, Agent hoặc Code theo base.
+- Ba agent của app (`chat`, `agent`, `code`) cũng là tệp cùng định dạng, nằm trong `src-tauri/agents/`.
+
 ### Các hàm export
 
 ~~~js

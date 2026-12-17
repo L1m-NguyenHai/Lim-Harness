@@ -49,7 +49,7 @@ pub(crate) fn tool_instructions(settings: &InferenceSettings) -> String {
     let base = if let Some(instructions) = crate::agent::agents::select(settings).instructions(settings.web_search, &settings.agent_workspace) {
         instructions
     } else if settings.web_search {
-        "Dùng kết quả tra cứu để trả lời và dẫn nguồn URL cụ thể. Nếu tra cứu thất bại, nói rõ và không tự tạo nguồn.".into()
+        crate::agent::agents::WEB_HINT.into()
     } else {
         String::new()
     };

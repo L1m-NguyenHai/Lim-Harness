@@ -9,6 +9,7 @@ mod embed;
 mod images;
 mod memory;
 mod memory_runtime;
+mod memory_gate;
 mod ner;
 mod panels;
 mod plugins;
@@ -109,6 +110,7 @@ pub fn run() {
             images::message_image,
             ner::ner_configure,
             ner::privacy_log,
+            agent::agents::agent_list,
             runtime::get_snapshot,
             runtime::create_session,
             runtime::delete_session,
