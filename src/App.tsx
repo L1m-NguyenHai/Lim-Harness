@@ -11,8 +11,8 @@ import Cookbook from "./Cookbook";
 import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
-import { CONTEXT_SIZES, core, native, defaultInference, browser } from "./core";
-import type { ChatGptModel, InferenceSettings, RunEvent, RunUsage } from "./core";
+import { CONTEXT_SIZES, core, native, defaultInference, browser, builtinAgents } from "./core";
+import type { AgentOption, ChatGptModel, InferenceSettings, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
 import { MessageActivity, WebSources } from "./AgentSteps";
@@ -139,6 +139,8 @@ function metricsDetail(m: import("./state").ChatMetrics | undefined, limit: numb
 
 export default function App() {
   const [pluginCount, setPluginCount] = useState(0);
+  // The mode select: the app's agents and those of enabled plugins (listed again when plugins change).
+  const [agents, setAgents] = useState<AgentOption[]>(builtinAgents);
   const [loaded] = useState(() => {
     const loaded = readState();
     try { if (!localStorage.getItem("lim-minimal-style-v1")) loaded.state.preferences.theme = "light"; } catch { /* Keep app usable without browser storage. */ }
@@ -195,6 +197,10 @@ export default function App() {
   const [inferenceOpen, setInferenceOpen] = useState(() => { try { return localStorage.getItem(inferencePanelPreference) === "true"; } catch { return false; } });
   const [browserOpen, setBrowserOpen] = useState(() => { try { return localStorage.getItem("lim-browser-open") === "true"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("lim-browser-open", String(browserOpen)); } catch { /* preference only */ } }, [browserOpen]);
+  useEffect(() => {
+    if (!native || !ready) return;
+    core.agents().then(setAgents).catch(() => setAgents(builtinAgents));
+  }, [ready, pluginCount]);
   // Chat, browser and run settings don't all fit on a narrow window: show one side panel.
   const narrow = () => window.innerWidth < 1500;
   function showBrowser() { if (narrow()) setInferenceOpen(false); setBrowserOpen(true); }
@@ -231,6 +237,9 @@ export default function App() {
   if (legacyThink > 0) effective.numPredict = Math.min(8192, effective.numPredict + legacyThink);
   // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
   const codeTurns = effective.codeMode && !cloudModel;
+  // The agent of this session: the one picked, else what the switches choose (sessions saved before agent packs).
+  const pickedAgent = effective.agent && agents.some((agent) => agent.id === effective.agent)
+    ? effective.agent : effective.codeMode ? "code" : effective.agentMode ? "agent" : "chat";
   const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
   const effectiveKey = JSON.stringify(effective);
   // The runtime knows the tool instructions Agent/Code add; until it answers, estimate without them.
@@ -672,7 +681,7 @@ export default function App() {
     } catch (error) { setRuntimeError(String(error)); }
   }
   // Agent mode is a per-session setting, saved like the other run parameters.
-  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "codeMode" | "webSearch" | "agentWorkspace">>) {
+  async function saveTools(changes: Partial<Pick<InferenceSettings, "agentMode" | "codeMode" | "webSearch" | "agentWorkspace" | "agent">>) {
     if (toolSavePending.current) return;
     toolSavePending.current = true;
     setSavingTools(true);
@@ -1170,11 +1179,15 @@ export default function App() {
                           <option value="">Effort · Mặc định</option>
                           {effortOptions.map((effort) => <option key={effort} value={effort}>Effort · {effortLabel[effort]}</option>)}
                         </select>}
-                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={effective.codeMode ? "code" : effective.agentMode ? "agent" : "chat"}
-                          disabled={!ready || busy || savingTools} onChange={(event) => void saveTools({ agentMode: event.target.value === "agent", codeMode: event.target.value === "code" })}>
-                          <option value="chat">Chat</option>
-                          <option value="agent">Agent</option>
-                          <option value="code">Code</option>
+                        {!cloudModel && <><select className="mode-select" aria-label="Chế độ hội thoại" value={pickedAgent}
+                          title={agents.find((agent) => agent.id === pickedAgent)?.description || undefined}
+                          disabled={!ready || busy || savingTools} onChange={(event) => {
+                            const picked = agents.find((agent) => agent.id === event.target.value);
+                            // The switches follow the agent's base, so the rest of the screen (Code's folder line, limits) stays right.
+                            if (picked) void saveTools({ agent: picked.id, agentMode: picked.base === "agent", codeMode: picked.base === "code" });
+                          }}>
+                          {agents.map((agent) => <option key={agent.id} value={agent.id} title={agent.description || undefined}>
+                            {agent.plugin ? `${agent.name} · plugin` : agent.name}</option>)}
                         </select>
                         <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
                           aria-pressed={effective.webSearch} aria-label="Tìm web"

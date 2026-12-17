@@ -513,6 +513,17 @@ impl PluginHost {
         Ok(tool_text(value.unwrap_or(Value::Null)))
     }
 
+    /// Agents of enabled plugins, with the id of the plugin that declares each.
+    pub fn agents(&self) -> Vec<(String, manifest::Agent)> {
+        let state = self.state();
+        self.installed_ids()
+            .into_iter()
+            .filter(|id| !state.disabled.contains(id))
+            .filter_map(|id| self.load(&id).ok())
+            .flat_map(|(manifest, _)| manifest.agents.into_iter().map(move |agent| (manifest.id.clone(), agent)))
+            .collect()
+    }
+
     /// A value the plugin keeps in its `config.json` (status of a listener, say).
     pub fn stored(&self, id: &str, key: &str) -> Value {
         if Self::valid_id(id).is_err() {

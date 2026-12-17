@@ -140,7 +140,7 @@ pub(crate) fn all(agent: &AgentInfo) -> Vec<Box<dyn Guard>> {
         guards.push(Box::new(answer::Answer));
         guards.push(Box::new(open::Open));
     }
-    if agent.id == "code" {
+    if agent.base == "code" {
         guards.push(Box::new(read_first::ReadFirst));
         guards.push(Box::new(code_in_files::CodeInFiles::default()));
         guards.push(Box::new(act_first::ActFirst));
