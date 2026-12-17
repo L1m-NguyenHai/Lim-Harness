@@ -40,10 +40,10 @@ pub fn inspect(path: &Path) -> Result<Inspection, String> {
         return Err(format!("Gói thiếu tệp icon {}.", manifest.icon));
     }
     let exports = runtime::exports(&manifest, &source).map_err(|e| format!("{} không nạp được: {e}", manifest.entry))?;
-    let needs = [("tool", !manifest.tools.is_empty()), ("action", !manifest.actions.is_empty())];
-    for (name, needed) in needs {
+    let needs = [("tools", "tool", !manifest.tools.is_empty()), ("actions", "action", !manifest.actions.is_empty()), ("listener", "listen", manifest.listener.is_some())];
+    for (field, name, needed) in needs {
         if needed && !exports.iter().any(|e| e == name) {
-            return Err(format!("plugin.json khai báo {name}s nhưng {} chưa export hàm {name}.", manifest.entry));
+            return Err(format!("plugin.json khai báo {field} nhưng {} chưa export hàm {name}.", manifest.entry));
         }
     }
     Ok(Inspection { manifest, files, exports })

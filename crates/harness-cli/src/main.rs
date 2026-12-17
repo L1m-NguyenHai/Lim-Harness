@@ -1,3 +1,4 @@
+mod connect;
 mod cookbook;
 mod privacy;
 mod engine;
@@ -25,7 +26,8 @@ use tui::{Command, Update};
 
 const HELP: &str = "\
 Open Harness CLI v0.1
-  open-harness [--workspace PATH] [--model NAME]    Mở giao diện terminal
+  open-harness [--workspace PATH] [--model NAME] [--theme dark|light|auto]
+                                                     Mở giao diện terminal
   open-harness run --stdin [--jsonl] [--model NAME] Đọc prompt UTF-8 từ stdin
   open-harness run [--model NAME] \"prompt\"         Chạy một lượt chỉ đọc
   open-harness models                              Xem model Ollama đã tải
@@ -35,11 +37,13 @@ Open Harness CLI v0.1
   open-harness memory …                            Bộ nhớ dùng chung với app (xem memory --help)
   open-harness mcp [--allow-write]                 MCP server qua stdio cho agent khác
   open-harness privacy …                           Bộ lọc cho model online (xem privacy --help)
+  open-harness connect [PROVIDER]                  Kết nối ChatGPT, OpenCode Zen… (xem providers --help)
 ";
 
 struct Args {
     workspace: Option<String>,
     model: Option<String>,
+    theme: Option<String>,
     command: Vec<String>,
 }
 
@@ -47,11 +51,13 @@ fn parse() -> Result<Args, String> {
     let mut args = env::args().skip(1);
     let mut workspace = None;
     let mut model = None;
+    let mut theme = None;
     let mut command = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--workspace" => workspace = Some(args.next().ok_or("Thiếu giá trị --workspace.")?),
             "--model" => model = Some(args.next().ok_or("Thiếu giá trị --model.")?),
+            "--theme" => theme = Some(args.next().ok_or("Thiếu giá trị --theme (dark, light, auto).")?),
             "--" => {
                 command.push(arg);
                 command.extend(args);
@@ -63,6 +69,7 @@ fn parse() -> Result<Args, String> {
     Ok(Args {
         workspace,
         model,
+        theme,
         command,
     })
 }
@@ -158,8 +165,10 @@ async fn one_shot(
     if online && !jsonl {
         eprintln!("{}", privacy::ONLINE_NOTICE);
     }
+    let accounts = connect::Accounts::system();
+    let backend = accounts.backend(ollama, model).await?;
     let job = engine::generate(
-        ollama,
+        &backend,
         Turn {
             root,
             model,
@@ -243,8 +252,22 @@ struct Interactive {
     model: String,
     build: bool,
     shield: harness_privacy::Shield,
+    /// Connected providers (ChatGPT, OpenCode Zen…), `/connect`.
+    accounts: std::sync::Arc<connect::Accounts>,
     /// Sessions already told that their model runs online.
     warned: std::collections::HashSet<String>,
+    /// The Discord bot started with `/discordbot`.
+    bot: Option<plugins::Background>,
+}
+
+impl Interactive {
+    /// Opens the model picker with one provider's models.
+    async fn provider_models(&self, provider: &harness_core::providers::Provider, ui: &mpsc::Sender<Update>) {
+        match self.accounts.models(provider).await {
+            Ok(models) => { let _ = ui.send(Update::Models(connect::rows(provider, &models))).await; }
+            Err(error) => { let _ = ui.send(Update::Notice(safe_terminal(&error))).await; }
+        }
+    }
 }
 
 enum Exit {
@@ -280,6 +303,8 @@ impl Interactive {
         if let Some((_, hits)) = &recalled {
             let _ = ui.send(Update::Activity(format!("Dùng {} ghi nhớ liên quan", hits.len()))).await;
         }
+        // Before the turn is stored: a provider that is not connected fails here, cleanly.
+        let backend = self.accounts.backend(&self.ollama, &self.model).await?;
         let id = self.store.begin(&self.session, &text)?;
         let (tx, mut rx) = mpsc::channel(24);
         let mut written = Instant::now();
@@ -287,7 +312,7 @@ impl Interactive {
         let mut pending: Option<oneshot::Sender<bool>> = None;
         let (exit, status, error) = {
             let generate = engine::generate(
-                &self.ollama,
+                &backend,
                 Turn {
                     root: &self.root,
                     model: &self.model,
@@ -391,15 +416,159 @@ impl Interactive {
                 let _ = ui.send(Update::Sessions(self.store.list_sessions()?)).await;
             }
             Command::Models => {
-                let _ = ui
-                    .send(Update::Models(self.ollama.model_names().await?))
-                    .await;
+                // Ollama on this machine, then every connected provider; one that fails is named.
+                let mut rows: Vec<(String, String)> = match self.ollama.model_names().await {
+                    Ok(names) => names.into_iter().map(|n| (n.clone(), format!("Ollama · {n}"))).collect(),
+                    Err(_) => Vec::new(),
+                };
+                let mut failed = Vec::new();
+                for provider in harness_core::providers::PROVIDERS.iter().filter(|p| self.accounts.connected(p)) {
+                    match self.accounts.models(provider).await {
+                        Ok(models) => rows.extend(connect::rows(provider, &models)),
+                        Err(error) => failed.push(format!("{}: {}", connect::provider_name(provider.id), error)),
+                    }
+                }
+                if rows.is_empty() && failed.is_empty() {
+                    let _ = ui.send(Update::Notice("Chưa có model. Mở Ollama hoặc dùng /connect.".into())).await;
+                } else {
+                    let _ = ui.send(Update::Models(rows)).await;
+                }
+                if !failed.is_empty() {
+                    let _ = ui.send(Update::Notice(safe_terminal(&failed.join(" · ")))).await;
+                }
+            }
+            Command::Providers => {
+                let rows = harness_core::providers::PROVIDERS.iter().map(|p| {
+                    let connected = self.accounts.connected(p);
+                    let mark = if connected { "✓" } else { " " };
+                    (p.id.to_string(), format!("{mark} {:<24} {}", p.name, if connected { self.accounts.describe(p) } else { p.hint.to_string() }), connected)
+                }).collect();
+                let _ = ui.send(Update::Providers(rows)).await;
+            }
+            Command::Connect(id) => {
+                let Some(provider) = harness_core::providers::provider(&id) else { return Ok(true) };
+                if provider.login == harness_core::providers::Login::ApiKey {
+                    let _ = ui.send(Update::AskKey { provider: id, title: provider.name.into() }).await;
+                    return Ok(true);
+                }
+                let _ = ui.send(Update::Working("Đang chờ đăng nhập ChatGPT trong trình duyệt · Ctrl+C huỷ".into())).await;
+                let link = ui.clone();
+                let accounts = self.accounts.clone();
+                let job = accounts.chatgpt_login(move |url| {
+                    if connect::open_in_browser(url).is_err() {
+                        let _ = link.try_send(Update::Notice(format!("Mở link này để đăng nhập: {url}")));
+                    }
+                    Ok(())
+                });
+                tokio::pin!(job);
+                let outcome = loop {
+                    tokio::select! {
+                        result = &mut job => break Some(result),
+                        command = commands.recv() => match command {
+                            Some(Command::Cancel) => break None,
+                            Some(Command::Quit) | None => return Ok(false),
+                            _ => {}
+                        },
+                    }
+                };
+                let _ = ui.send(Update::Done).await;
+                match outcome {
+                    Some(Ok(email)) => {
+                        let _ = ui.send(Update::Notice(safe_terminal(&format!("Đã kết nối ChatGPT: {email}. Chọn model:")))).await;
+                        self.provider_models(provider, ui).await;
+                    }
+                    Some(Err(error)) => { let _ = ui.send(Update::Notice(safe_terminal(&error))).await; }
+                    None => { let _ = ui.send(Update::Notice("Đã huỷ đăng nhập ChatGPT.".into())).await; }
+                }
+            }
+            Command::ConnectKey { provider, key } => {
+                let Some(provider) = harness_core::providers::provider(&provider) else { return Ok(true) };
+                let _ = ui.send(Update::Working(format!("Kiểm tra API key {}", provider.name))).await;
+                let result = self.accounts.connect_key(provider, &key).await;
+                drop(key);
+                let _ = ui.send(Update::Done).await;
+                match result {
+                    Ok(()) => {
+                        let _ = ui.send(Update::Notice(format!("Đã kết nối {} (key lưu trong Credential Manager). Chọn model:", provider.name))).await;
+                        self.provider_models(provider, ui).await;
+                    }
+                    Err(error) => { let _ = ui.send(Update::Notice(safe_terminal(&error))).await; }
+                }
+            }
+            Command::ProviderModels(id) => {
+                if let Some(provider) = harness_core::providers::provider(&id) {
+                    self.provider_models(provider, ui).await;
+                }
+            }
+            Command::ProviderTest(id) => {
+                let Some(provider) = harness_core::providers::provider(&id) else { return Ok(true) };
+                let _ = ui.send(Update::Working(format!("Gửi câu thử tới {}", provider.name))).await;
+                let result = self.accounts.test(&self.ollama, provider).await;
+                let _ = ui.send(Update::Done).await;
+                let notice = match result {
+                    Ok((model, text)) => format!("{} trả lời qua {model}: {text}", connect::provider_name(&id)),
+                    Err(error) => error,
+                };
+                let _ = ui.send(Update::Notice(safe_terminal(&notice))).await;
+            }
+            Command::ProviderLogout(id) => {
+                let Some(provider) = harness_core::providers::provider(&id) else { return Ok(true) };
+                let notice = match self.accounts.logout(provider).await {
+                    Ok(()) => format!("Đã ngắt kết nối {}.", provider.name),
+                    Err(error) => error,
+                };
+                let _ = ui.send(Update::Notice(safe_terminal(&notice))).await;
             }
             Command::SetModel(model) => {
                 let model = validate_model(&model)?;
                 self.store.set_model(model)?;
                 self.model = model.to_string();
+                plugins::set_model(&self.model);
                 let _ = ui.send(Update::Model(self.model.clone())).await;
+            }
+            Command::SetTheme(theme) => {
+                let theme = tui::Theme::parse(&theme).ok_or("Theme không hợp lệ.")?;
+                self.store.set_setting("theme", Some(theme.id()))?;
+            }
+            Command::Listener(id) => {
+                let running = self.bot.as_ref().filter(|bot| bot.running()).and_then(|bot| bot.id());
+                if running.as_deref() == Some(id.as_str()) {
+                    let _ = ui.send(Update::Notice("Đang dừng bot…".into())).await;
+                    if let Some(bot) = self.bot.take() {
+                        bot.stop().await?;
+                    }
+                } else if let Some(other) = running {
+                    return Err(format!("Bot {other} đang chạy; gõ /{other}bot để tắt trước."));
+                } else {
+                    let listeners = tokio::task::spawn_blocking(plugins::listeners).await.map_err(|e| e.to_string())?;
+                    let name = listeners.iter().find(|(lid, _)| *lid == id).map(|(_, name)| name.clone()).ok_or("Plugin này không còn bật. Xem /plugins.")?;
+                    let bot = plugins::Background::start(&id, &name, &self.root, &self.model, ui.clone())?;
+                    self.bot = Some(bot);
+                    let hint = if id == "discord" { "mention bot, nhắn riêng hoặc dùng /ask trong Discord. " } else { "" };
+                    let _ = ui.send(Update::Notice(format!("Đã bật bot {name}: {hint}Gõ /{id}bot lần nữa để tắt."))).await;
+                }
+            }
+            Command::Plugins => {
+                let rows = tokio::task::spawn_blocking(plugins::rows).await.map_err(|e| e.to_string())?;
+                let _ = ui.send(Update::Plugins(rows)).await;
+            }
+            Command::PluginAction { id, action } => {
+                // A plugin that is switched off or removed stops its bot first.
+                if matches!(action.as_str(), "disable" | "remove") && self.bot.as_ref().and_then(|bot| bot.id()).as_deref() == Some(id.as_str()) {
+                    if let Some(bot) = self.bot.take() {
+                        let _ = bot.stop().await;
+                    }
+                }
+                let done = tokio::task::spawn_blocking(move || plugins::act(&id, &action)).await.map_err(|e| e.to_string())??;
+                let listeners = tokio::task::spawn_blocking(plugins::listeners).await.map_err(|e| e.to_string())?;
+                let _ = ui.send(Update::Listeners(listeners)).await;
+                let _ = ui.send(Update::Notice(safe_terminal(&done))).await;
+            }
+            Command::PluginInstall(path) => {
+                let done = tokio::task::spawn_blocking(move || plugins::install(&path)).await.map_err(|e| e.to_string())??;
+                let listeners = tokio::task::spawn_blocking(plugins::listeners).await.map_err(|e| e.to_string())?;
+                let _ = ui.send(Update::Listeners(listeners)).await;
+                let _ = ui.send(Update::Notice(safe_terminal(&done))).await;
             }
             Command::Cookbook => {
                 let rows = cookbook::menu_rows(self.ollama.client()).await?;
@@ -477,6 +646,7 @@ async fn interactive(
     ollama: Ollama,
     root: PathBuf,
     requested: Option<String>,
+    theme: Option<String>,
 ) -> Result<u8, String> {
     if !is_interactive() {
         return Err("Mở trong Windows Terminal, hoặc dùng run --stdin.".into());
@@ -507,6 +677,16 @@ async fn interactive(
         store.history(&session)?,
     );
     ui.set_branch(&git_branch(&root));
+    // --theme for this run (and kept), otherwise the last /theme choice.
+    let theme = match theme {
+        Some(value) => {
+            let parsed = tui::Theme::parse(&value).ok_or("--theme nhận dark, light hoặc auto.")?;
+            store.set_setting("theme", Some(parsed.id()))?;
+            parsed
+        }
+        None => store.setting("theme")?.and_then(|value| tui::Theme::parse(&value)).unwrap_or(tui::Theme::Auto),
+    };
+    ui.set_theme(theme);
     let mut app = Interactive {
         root,
         store,
@@ -515,12 +695,18 @@ async fn interactive(
         model,
         build: false,
         shield: privacy::shield(),
+        accounts: std::sync::Arc::new(connect::Accounts::system()),
         warned: Default::default(),
+        bot: None,
     };
     let (tx, mut commands) = mpsc::channel(20);
     let (updates, rx) = mpsc::channel(48);
     let terminal = tui::run(ui, tx, rx);
     let controller = async move {
+        // Plugin commands (/discordbot…) appear once the plugin list is read.
+        if let Ok(listeners) = tokio::task::spawn_blocking(plugins::listeners).await {
+            let _ = updates.send(Update::Listeners(listeners)).await;
+        }
         while let Some(command) = commands.recv().await {
             match app.idle(command, &mut commands, &updates).await {
                 Ok(true) => {}
@@ -529,6 +715,9 @@ async fn interactive(
                     let _ = updates.send(Update::Notice(safe_terminal(&error))).await;
                 }
             }
+        }
+        if let Some(bot) = app.bot.take() {
+            let _ = bot.stop().await;
         }
     };
     let (result, ()) = tokio::join!(terminal, controller);
@@ -545,6 +734,7 @@ async fn app() -> Result<u8, String> {
         print!("{}", plugins::HELP);
         print!("{}", memory::HELP);
         print!("{}", privacy::HELP);
+        print!("{}", connect::HELP);
         return Ok(0);
     }
     if let ["plugins", rest @ ..] = cmd.as_slice() {
@@ -577,6 +767,11 @@ async fn app() -> Result<u8, String> {
         }
         ["cookbook", rest @ ..] => cookbook::command(rest, &root(args.workspace.as_deref())?, &ollama).await,
         ["privacy", rest @ ..] => privacy::command(rest, &root(args.workspace.as_deref())?).await,
+        ["connect" | "providers", ..] if cmd.iter().any(|a| matches!(*a, "--help" | "-h" | "help")) => {
+            print!("{}", connect::HELP);
+            Ok(0)
+        }
+        ["connect" | "providers", ..] => connect::command(&cmd, &ollama).await,
         ["memory", rest @ ..] => memory::command(rest, &root(args.workspace.as_deref())?, ollama.client()).await,
         ["mcp", rest @ ..] => mcp::run(rest, &root(args.workspace.as_deref())?, ollama.client().clone()).await,
         ["models"] | ["doctor"] => {
@@ -645,7 +840,7 @@ async fn app() -> Result<u8, String> {
             let name = choose(&ollama, model.as_deref()).await?;
             one_shot(&ollama, &root, &name, &prompt, jsonl).await
         }
-        [] | ["chat"] => interactive(ollama, root(args.workspace.as_deref())?, args.model).await,
+        [] | ["chat"] => interactive(ollama, root(args.workspace.as_deref())?, args.model, args.theme).await,
         _ => Err("Lệnh không hợp lệ. Dùng open-harness --help.".into()),
     }
 }

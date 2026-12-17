@@ -1,6 +1,6 @@
 # Plugin API v1
 
-Mọi tích hợp ngoài của Open Harness là plugin: Discord, Slack, Google Drive và Jira đi kèm app nhưng gỡ, tắt và import lại được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
+Mọi tích hợp ngoài của Open Harness là plugin: Discord, Slack, Google Drive và Jira đi kèm app nhưng **không tự cài**: chúng chỉ có khi người dùng thêm (cửa sổ Plugin → **Có sẵn, chưa cài** → **Cài**; `/plugins` trong CLI; hoặc `open-harness plugins restore ID`), và gỡ, tắt được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
 
 ## Dùng plugin
 
@@ -17,11 +17,13 @@ open-harness plugins disable discord
 open-harness plugins config discord set token
 open-harness plugins action discord connect
 open-harness plugins call discord_read --args '{"channel":"123456789012345678"}'
+open-harness plugins listen discord --model qwen3:8b
 open-harness plugins audit discord
 ~~~
 
 - Bỏ VALUE ở `config … set KEY` để nhập ẩn (dùng cho token và secret).
 - `plugins call` hỏi **Y/N** trước tool cần duyệt và từ chối chạy khi không có người trả lời trong terminal. Không có tuỳ chọn tự duyệt.
+- `plugins listen` chạy phần nền của plugin (bot Discord) ở foreground và in nhật ký từng sự kiện; **Ctrl+C** để dừng. Xem [Plugin chạy nền](#plugin-chạy-nền).
 - Windows PowerShell 5.1 làm rơi dấu `"` khi truyền JSON cho exe; dùng PowerShell 7, hoặc escape thành `'{\"channel\":\"…\"}'`.
 
 **Agent:** khi bật Agent (Desktop) hoặc Build (CLI), model thấy tool của các plugin đang bật. Tool có `"approval": true` luôn đi qua thẻ Cho phép/Từ chối của Desktop hoặc màn Y/N của CLI. Lệnh `open-harness run` và chế độ Plan chỉ nhận tool không cần duyệt.
@@ -37,6 +39,19 @@ open-harness plugins audit discord
 | Token, secret | Windows Credential Manager, `OpenHarness/Plugins/<id>/<key>` |
 
 Biến `OPEN_HARNESS_HOME` đổi thư mục gốc (dùng cho thử nghiệm). Secret vẫn nằm trong Credential Manager. Gỡ plugin xoá mã, cài đặt, lịch sử và mọi secret của plugin đó.
+
+### Bot Discord
+
+Plugin Discord (2.0) có bot hai chiều: người trong Discord hỏi, Open Harness trả lời ngay trong Discord.
+
+- **Mention** bot trong một kênh: bot mở thread từ tin đó và trả lời trong thread. Hỏi tiếp trong thread không cần mention.
+- **Nhắn riêng** (DM) cho bot.
+- **Slash command:** `/ask`, `/reset` (xoá ngữ cảnh), `/model` (xem hoặc đổi model), `/status`.
+- **Nút dưới câu trả lời:** **Trả lời lại**, **Tiếp tục**, **Xoá ngữ cảnh**.
+
+Bot chỉ trò chuyện: không đọc tệp, không chạy tool trên máy. Mặc định chỉ chủ ứng dụng bot được dùng; thêm người qua cài đặt **Người được dùng bot** (ID, cách nhau bằng dấu phẩy) và giới hạn kênh bằng **Kênh được trả lời**. Model online (Ollama `-cloud`, hoặc nhà cung cấp `/connect` khi chạy bằng CLI) nhận câu hỏi đã che dữ liệu nhạy cảm như một lượt chat thường. Mỗi kênh, thread hoặc DM có ngữ cảnh riêng (20 tin gần nhất, trong bộ nhớ, mất khi dừng bot).
+
+Chạy bot: trang plugin Discord trong cửa sổ **Plugin**, mục **Chạy nền** → **Chạy bot**, hoặc `open-harness plugins listen discord`. Bot chỉ trả lời khi app hoặc lệnh đang chạy. Cấu hình bot trong Discord: xem [connections.md](connections.md).
 
 **Nâng cấp từ bản có "Kết nối":** token cũ lưu theo khoá khác, nên cần kết nối lại Discord, Slack, Google Drive và Jira một lần trong cửa sổ Plugin. Hệ bản nháp/duyệt riêng của kết nối được thay bằng thẻ duyệt chung của Agent.
 
@@ -120,8 +135,32 @@ export function tool(name, args, ctx) { return { text: "Đã gửi.", url: "http
 | `host.oauth.pkce({authorizeUrl, tokenUrl, clientId, clientSecret, params, redirectHost, port, path})` | `oauth` | Mở trình duyệt, chờ callback loopback tối đa 180 giây, trả `{status, tokens, extras}`. |
 | `host.oauth.relayLogin({setting, callbackPath})` / `relayPost({setting, path, body})` | `oauth` | Đăng nhập qua relay OAuth mà người dùng đã nhập ở setting kiểu `url`. |
 | `host.llm.draft({system, prompt})` | `llm` | Soạn bằng model Ollama cục bộ đang chọn. |
+| `host.ws.connect(url)` / `send(h, text)` / `recv(h, ms)` / `close(h, code)` | `ws` | WebSocket chỉ văn bản tới origin `wss://` đã khai (`wss://*.example.com` cho mọi subdomain). Tin tối đa 4 MB, gửi tối đa 1 MB. `recv` chờ tối đa 10 giây, trả `{text}`, `{timeout}`, `{closed, code}` hoặc `{stop}`. |
+| `host.chat.ask(opts)` / `start(opts)` / `result(id)` | `chat` | Trả lời bằng model của người dùng, chỉ trò chuyện. `opts`: `conversation`, `text`, `regenerate`, `reset`, `model`, `system`. Host giữ 20 tin gần nhất mỗi hội thoại. `start` chạy nền (tối đa 3), `result` trả `{pending}` cho tới khi xong. |
+| `host.sleep(ms)`, `host.stopping()` | luôn có | Chờ tối đa 10 giây; trả `true` khi người dùng bấm dừng. |
 | `host.openUrl(url)` | luôn có | Desktop mở trình duyệt hệ thống; CLI in URL và thử mở. |
 | `host.log(msg)`, `host.uuid()`, `host.form(obj)` | luôn có | `form` mã hoá `application/x-www-form-urlencoded`. |
+
+### Plugin chạy nền
+
+Khai `"listener": {"label": "Chạy bot", "help": "…"}` trong `plugin.json` và export `listen(ctx)`. Người dùng bật/tắt phần này trong cửa sổ Plugin hoặc bằng `open-harness plugins listen ID`. Hàm `listen` chạy trên một luồng riêng tới khi nó trả về, ném lỗi, hoặc thấy yêu cầu dừng (`{stop: true}` từ `host.ws.recv`, `true` từ `host.sleep`/`host.stopping`). Không có giới hạn tổng thời gian, nhưng vòng lặp phải gọi host ít nhất 15 giây một lần; vòng lặp không gọi host bị ngắt. Mỗi lần chạy và dừng được ghi vào lịch sử thao tác.
+
+~~~js
+export function listen(ctx) {
+  const socket = host.ws.connect("wss://gateway.example.com/");
+  for (;;) {
+    const event = host.ws.recv(socket, 5000);
+    if (event.stop) { host.ws.close(socket, 1000); return "Đã dừng."; }
+    if (event.closed) throw new Error(`Mất kết nối (${event.code}).`);
+    if (event.text) {
+      const answer = host.chat.ask({ conversation: "room-1", text: event.text });
+      host.ws.send(socket, answer.text);
+    }
+  }
+}
+~~~
+
+Model có thể trả lời chậm; dùng `host.chat.start` rồi hỏi `host.chat.result` trong vòng lặp để vẫn giữ heartbeat của dịch vụ, như plugin Discord.
 
 Giới hạn: mỗi lần gọi chạy tối đa 60 giây (mỗi lần gọi host gia hạn 15 giây; bước OAuth không tính), bộ nhớ 64 MB, gói cài tối đa 200 tệp và 5 MB, không nhận symlink hay đường dẫn `..`.
 
@@ -132,4 +171,4 @@ powershell -NoProfile -File .\scripts\pack-plugins.ps1   # plugins\* -> artifact
 open-harness plugins install .\artifacts\plugins\echo.zip
 ~~~
 
-Plugin dựng sẵn nằm trong `plugins/` của repo và được nhúng vào app; lần chạy đầu app cài chúng, và cập nhật khi phiên bản trong app đổi. Plugin đã gỡ không tự cài lại.
+Plugin dựng sẵn nằm trong `plugins/` của repo và được nhúng vào app. App không tự cài chúng; khi người dùng đã cài, app cập nhật chúng khi phiên bản trong app đổi. Plugin đã gỡ không tự cài lại.

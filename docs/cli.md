@@ -4,6 +4,7 @@ Open Harness CLI chạy độc lập trên Windows x64. Giải nén ZIP, mở Po
 
 ## Làm việc trong repo
 
+- **Nền:** CLI mặc định dùng nền của terminal. Gõ **/theme** để chọn **Tối** hoặc **Sáng** (CLI tự tô nền) hay **Theo terminal**; lựa chọn được lưu cho lần sau. Chạy một lần với `--theme dark|light|auto` cũng được.
 - **Plan** là chế độ mặc định. Đặt câu hỏi về mã, dùng **@** để chọn tệp. Chọn **/models** để đổi model và **/sessions** để mở phiên cũ.
 - **/mode** chuyển sang Build. Khi đề xuất ghi tệp hoặc chạy kiểm tra, app hiện diff hoặc lệnh thực tế. Cuộn để xem hết, rồi nhấn **Y** để duyệt hoặc **N** để từ chối. **Ctrl+C** dừng lượt đang chạy và giữ phần đã nhận.
 - **/new** tạo phiên. Phiên và model được lưu riêng theo workspace dưới **%LOCALAPPDATA%\OpenHarness\cli**. Có thể mở Desktop cùng lúc với một phiên CLI tương tác.
@@ -70,7 +71,25 @@ open-harness memory use off
 
 Model Ollama cloud (tag `-cloud`) chạy ngoài máy. Với model này, mỗi request được che dữ liệu nhạy cảm trước khi gửi, còn câu trả lời được đổi lại trên máy. Dòng trạng thái của TUI ghi `online · lọc riêng tư`. Lệnh `open-harness privacy` xem trạng thái, thử bộ lọc, cài và bật NER, và xem nhật ký. Chi tiết ở [privacy.md](privacy.md).
 
+## Nhà cung cấp model (/connect)
+
+Ngoài Ollama, CLI chat được với model của nhà cung cấp khác. Gõ **/connect** trong TUI (hoặc `open-harness connect`), chọn nhà cung cấp:
+
+| Nhà cung cấp | Kết nối | Ghi chú |
+| --- | --- | --- |
+| ChatGPT | Đăng nhập trên trình duyệt | Cần tài khoản ChatGPT **Plus/Pro** còn hạn; tài khoản Free bị OpenAI từ chối (`invalid_grant`). |
+| OpenCode Zen | API key (opencode.ai/console) | Có model miễn phí như Big Pickle. Model Claude/Gemini trên Zen chưa hỗ trợ. |
+| OpenAI API | API key | Dùng Responses API. |
+| OpenRouter | API key | Model có đuôi `:free` dùng được với key miễn phí. |
+
+- Key và phiên ChatGPT lưu trong Windows Credential Manager, không ghi ra tệp. Ô nhập key hiện dấu chấm.
+- Model ghi dạng `<nhà cung cấp>:<model>`, ví dụ `opencode:big-pickle`. **/models** gộp model Ollama với model của các nhà cung cấp đã kết nối; gõ để lọc.
+- Mọi model ngoài máy đi qua bộ lọc riêng tư như model Ollama cloud, và vẫn dùng được tool.
+- Ngoài TUI: `open-harness providers` (danh sách), `providers models ID`, `providers test ID`, `providers logout ID`.
+
 ## Plugin
+
+Trong giao diện chat, **/plugins** liệt kê plugin đã cài (bật/tắt, gỡ) và plugin dựng sẵn chưa cài (cài); `/plugins install ĐƯỜNG_DẪN` cài từ tệp .zip hoặc thư mục. Plugin có phần chạy nền sinh lệnh `/<id>bot`: **/discordbot** chỉ có khi plugin Discord đã cài và đang bật. Gõ **/discordbot** (hoặc chọn trong Ctrl+P) để bật bot Discord hai chiều chạy nền; dòng trạng thái hiện `bot Discord đang chạy`, nhật ký của bot hiện ở dòng thông báo, gõ lại `/discordbot` để tắt, thoát CLI thì bot dừng. Ngoài giao diện chat: `open-harness plugins listen discord --model qwen3:8b` (Ctrl+C để dừng). Model của bot lấy theo thứ tự: cài đặt **model** của plugin (hoặc `/model` trong Discord), `--model`, rồi model của workspace; dùng được cả model `/connect` như `opencode:big-pickle`. Xem [Bot Discord](plugins.md#bot-discord).
 
 CLI dùng chung plugin với Desktop: `open-harness plugins list|install|remove|restore|enable|disable|config|action|call|audit`. Trong Build, model thấy tool của plugin đang bật và tool gửi ra ngoài đi qua màn duyệt Y/N; Plan và **run** chỉ có tool đọc. Xem [Plugin API](plugins.md).
 

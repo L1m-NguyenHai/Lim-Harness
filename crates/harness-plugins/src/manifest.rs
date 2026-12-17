@@ -36,6 +36,18 @@ pub struct Manifest {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub tools: Vec<Tool>,
+    /// A background part (`export function listen(ctx)`), started and stopped by the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener: Option<Listener>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Listener {
+    /// Button label, e.g. "Chạy bot".
+    pub label: String,
+    #[serde(default)]
+    pub help: String,
 }
 
 fn default_entry() -> String {
@@ -54,6 +66,12 @@ pub struct Permissions {
     pub oauth: bool,
     #[serde(default)]
     pub llm: bool,
+    /// WSS origins for `host.ws`, e.g. `wss://gateway.discord.gg`.
+    #[serde(default)]
+    pub ws: Vec<String>,
+    /// `host.chat`: answers from the person's model, chat only (no tools).
+    #[serde(default)]
+    pub chat: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -144,6 +162,22 @@ fn key_id(value: &str, max: usize) -> bool {
         && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
+fn is_origin(origin: &str, scheme: &str) -> bool {
+    // ws may name every subdomain of a domain: wss://*.discord.gg
+    if scheme == "wss" {
+        if let Some(domain) = origin.strip_prefix("wss://*.") {
+            return domain.contains('.') && !domain.contains(['*', '/', ':', '@']) && is_origin(&format!("wss://{domain}"), scheme);
+        }
+    }
+    let Ok(url) = url::Url::parse(origin) else { return false };
+    url.scheme() == scheme
+        && url.host_str().is_some()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.username().is_empty()
+        && origin.trim_end_matches('/') == url.origin().ascii_serialization()
+}
+
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, String> {
         let manifest: Manifest = serde_json::from_str(text)
@@ -175,16 +209,17 @@ impl Manifest {
         if self.entry.contains(['/', '\\']) || !self.entry.ends_with(".js") {
             return Err("entry phải là tên tệp .js ở thư mục gốc của plugin.".into());
         }
-        for origin in &self.permissions.http {
-            let url = url::Url::parse(origin).map_err(|_| format!("Origin không hợp lệ: {origin}"))?;
-            if url.scheme() != "https"
-                || url.host_str().is_none()
-                || url.path() != "/"
-                || url.query().is_some()
-                || !url.username().is_empty()
-                || origin.trim_end_matches('/') != url.origin().ascii_serialization()
-            {
-                return Err(format!("Quyền http chỉ nhận origin HTTPS, ví dụ https://example.com: {origin}"));
+        for (origins, scheme, example) in [(&self.permissions.http, "https", "https://example.com"), (&self.permissions.ws, "wss", "wss://example.com")] {
+            for origin in origins {
+                if !is_origin(origin, scheme) {
+                    let kind = if scheme == "https" { "http" } else { "ws" };
+                    return Err(format!("Quyền {kind} chỉ nhận origin {}, ví dụ {example}: {origin}", scheme.to_uppercase()));
+                }
+            }
+        }
+        if let Some(listener) = &self.listener {
+            if listener.label.trim().is_empty() || listener.label.len() > 40 {
+                return Err("listener.label cần từ 1 đến 40 byte.".into());
             }
         }
         if self.settings.len() > MAX_SETTINGS || self.tools.len() > MAX_TOOLS || self.actions.len() > MAX_SETTINGS {
@@ -297,6 +332,13 @@ mod tests {
         assert_eq!(manifest.entry, "main.js");
         let tool = manifest.tool("demo_send").unwrap();
         assert_eq!(tool.render_title(&serde_json::json!({"channel": "#chung"})), "Gửi tới #chung");
+        let mut background = sample();
+        background["permissions"]["ws"] = serde_json::json!(["wss://gateway.example.com"]);
+        background["permissions"]["chat"] = serde_json::json!(true);
+        background["listener"] = serde_json::json!({"label": "Chạy bot"});
+        let manifest = Manifest::parse(&background.to_string()).unwrap();
+        assert_eq!(manifest.listener.unwrap().label, "Chạy bot");
+        assert!(manifest.permissions.chat);
     }
 
     #[test]
@@ -311,6 +353,9 @@ mod tests {
             ("permissions", serde_json::json!({"http": ["https://example.com"]})), // secret setting without secrets
             ("tools", serde_json::json!([{"name": "other_send", "description": "x", "parameters": {"type": "object"}}])),
             ("unknown", serde_json::json!(true)),
+            ("permissions", serde_json::json!({"secrets": true, "ws": ["https://gateway.example.com"]})),
+            ("permissions", serde_json::json!({"secrets": true, "ws": ["wss://gateway.example.com/path"]})),
+            ("listener", serde_json::json!({"label": ""})),
         ];
         for (key, value) in cases {
             let mut manifest = sample();

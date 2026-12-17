@@ -2,9 +2,12 @@
 
 /// A model is online when it is reached through a non-loopback endpoint, is an Ollama cloud
 /// model (`name:tag-cloud`, `name:cloud`), or is a hosted provider (`chatgpt:`).
+/// Model prefixes of remote providers (`harness_core::providers::PROVIDERS`): always online.
+pub const REMOTE_PREFIXES: &[&str] = &["chatgpt:", "opencode:", "openai:", "openrouter:"];
+
 pub fn is_online(model: &str, endpoint: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
-    model.starts_with("chatgpt:") || model.ends_with("-cloud") || model.ends_with(":cloud") || !is_loopback(endpoint)
+    REMOTE_PREFIXES.iter().any(|prefix| model.starts_with(prefix)) || model.ends_with("-cloud") || model.ends_with(":cloud") || !is_loopback(endpoint)
 }
 
 /// `http://127.0.0.1:11434`, `localhost`, `*.localhost`, `[::1]` are this machine.
