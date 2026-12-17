@@ -511,6 +511,9 @@ button.plugin-row:focus-visible {
 @keyframes plugin-listener-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .plugin-listener-state.connecting .dot { animation: none; } }
 
+/* Plugin panels (PluginPanels.tsx): the plugin's sandboxed page fills its window. */
+.plugin-panel-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+
 /* Settings → Kết nối ra ngoài (NetworkSettings.tsx) */
 .network-switch {
   display: flex;

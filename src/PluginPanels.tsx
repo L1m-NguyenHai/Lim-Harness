@@ -1,0 +1,87 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useRef } from "react";
+import FloatingWindow from "./FloatingWindow";
+import type { WindowMode } from "./FloatingWindow";
+import { subscribe } from "./panel-bridge";
+import type { PanelInfo } from "./panel-bridge";
+
+// Plugin panels (src-tauri/src/panels.rs): each is a plugin's page in an app window, framed with
+// `sandbox="allow-scripts"` so it has an opaque origin and no Tauri IPC. Messages both ways go
+// through postMessage; the app checks that a message comes from that panel's own frame.
+//
+// App → panel: {type: "harness:hello", id, theme}, {type: "harness:theme", theme},
+//   {type: "harness:turn", phase: "start" | "delta" | "end", text?}, {type: "harness:cue", cue},
+//   {type: "harness:file", key, data: ArrayBuffer | null, error?}.
+// Panel → app: {type: "harness:ready"}, {type: "harness:pickFile", key, extensions},
+//   {type: "harness:loadFile", key}.
+
+type Props = {
+  panels: PanelInfo[];
+  modes: Record<string, WindowMode>;
+  theme: string;
+  onMode: (id: string, mode: WindowMode) => void;
+};
+
+function Panel({ panel, mode, theme, zIndex, onMode }: { panel: PanelInfo; mode: WindowMode; theme: string; zIndex: number; onMode: (mode: WindowMode) => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const ready = useRef(false);
+
+  function post(message: Record<string, unknown>, transfer: Transferable[] = []) {
+    // The sandboxed page has an opaque origin, so "*" is the only target origin that reaches it.
+    if (ready.current) frame.current?.contentWindow?.postMessage(message, "*", transfer);
+  }
+
+  async function sendFile(key: string, work: Promise<ArrayBuffer>) {
+    try {
+      const data = await work;
+      post({ type: "harness:file", key, data: data.byteLength ? data : null }, data.byteLength ? [data] : []);
+    } catch (error) {
+      post({ type: "harness:file", key, data: null, error: String(error) });
+    }
+  }
+
+  useEffect(() => {
+    function receive(event: MessageEvent) {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const message = event.data as { type?: unknown; key?: unknown; extensions?: unknown };
+      if (!message || typeof message.type !== "string") return;
+      if (message.type === "harness:ready") {
+        ready.current = true;
+        post({ type: "harness:hello", id: panel.id, theme });
+      } else if (message.type === "harness:pickFile" && typeof message.key === "string" && Array.isArray(message.extensions)) {
+        const extensions = message.extensions.filter((item): item is string => typeof item === "string");
+        void sendFile(message.key, invoke<ArrayBuffer>("plugin_panel_pick", { id: panel.id, key: message.key, extensions }));
+      } else if (message.type === "harness:loadFile" && typeof message.key === "string") {
+        void sendFile(message.key, invoke<ArrayBuffer>("plugin_panel_file", { id: panel.id, key: message.key }));
+      }
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [panel.id, theme]);
+
+  useEffect(() => subscribe((event) => {
+    if (event.type === "cue") post({ type: "harness:cue", cue: event.cue });
+    else post({ type: "harness:turn", phase: event.phase, text: event.text });
+  }), []);
+
+  useEffect(() => { post({ type: "harness:theme", theme }); }, [theme]);
+
+  // The model is told about the cues only while the panel is open.
+  useEffect(() => {
+    void invoke("plugin_panel_open", { id: panel.id, open: mode !== "closed" }).catch(() => undefined);
+  }, [panel.id, mode]);
+  useEffect(() => () => { void invoke("plugin_panel_open", { id: panel.id, open: false }).catch(() => undefined); }, [panel.id]);
+
+  if (mode === "closed") return null;
+  return <FloatingWindow id={`panel-${panel.id}`} title={panel.title} mode={mode} zIndex={zIndex} width={420} height={560} offset={80}
+    onFocus={() => undefined} onClose={() => onMode("closed")} onMinimize={() => onMode("minimized")}>
+    <iframe ref={frame} className="plugin-panel-frame" src={panel.url} title={panel.title}
+      sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" />
+  </FloatingWindow>;
+}
+
+/** The open panels of enabled plugins. */
+export function PluginPanels({ panels, modes, theme, onMode }: Props) {
+  return <>{panels.map((panel, index) =>
+    <Panel key={panel.id} panel={panel} mode={modes[panel.id] ?? "closed"} theme={theme} zIndex={150 + index} onMode={(mode) => onMode(panel.id, mode)} />)}</>;
+}

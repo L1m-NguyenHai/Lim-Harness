@@ -68,6 +68,35 @@ fn install_all(host: &PluginHost) {
 }
 
 #[test]
+fn panels_serve_only_their_package_files_while_enabled() {
+    let dir = temp();
+    let (host, _) = host(&dir.0);
+    let mut with_panel = manifest("avatar", json!({}), json!([]));
+    with_panel["panel"] = json!({"entry": "panel.html", "title": "Avatar", "cues": ["happy"]});
+    let plugin = dir.0.join("plugins").join("avatar");
+    write_plugin(&plugin, with_panel, "export {};");
+    std::fs::write(plugin.join("panel.html"), "<p>hi</p>").unwrap();
+    std::fs::write(plugin.join("model.vrm"), "glb").unwrap();
+    let panels = host.panels();
+    assert_eq!(panels.len(), 1);
+    assert_eq!((panels[0].0.as_str(), panels[0].1.cues.as_slice()), ("avatar", &["happy".to_string()][..]));
+    let (bytes, mime) = host.panel_file("avatar", "panel.html").unwrap();
+    assert_eq!((bytes.as_slice(), mime), (&b"<p>hi</p>"[..], "text/html; charset=utf-8"));
+    for path in ["../avatar/panel.html", "model.vrm", "plugin.json/../panel.html", "missing.js"] {
+        assert!(host.panel_file("avatar", path).is_err(), "{path} should not be served");
+    }
+    // Picked files are remembered per plugin and key.
+    let picked = dir.0.join("me.vrm");
+    host.panel_remember("avatar", "model", &picked).unwrap();
+    assert_eq!(host.panel_picked("avatar", "model"), Some(picked));
+    assert!(host.panel_picked("avatar", "other").is_none());
+    assert!(host.panel_remember("avatar", "../x", &dir.0).is_err());
+    host.set_enabled("avatar", false).unwrap();
+    assert!(host.panels().is_empty());
+    assert!(host.panel_file("avatar", "panel.html").is_err());
+}
+
+#[test]
 fn agents_come_from_enabled_plugins_only() {
     let dir = temp();
     let (host, _) = host(&dir.0);
@@ -89,16 +118,22 @@ fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
     host.seed().unwrap();
     assert!(host.list().is_empty());
     let offered: Vec<String> = host.available().into_iter().map(|p| p.id).collect();
-    assert_eq!(offered, ["discord", "slack", "gdrive", "jira"]);
+    assert_eq!(offered, ["discord", "slack", "gdrive", "jira", "avatar"]);
     assert!(host.tool_specs().is_empty());
 
     install_all(&host);
     let ids: Vec<String> = host.list().into_iter().map(|p| p.id).collect();
-    assert_eq!(ids, ["discord", "gdrive", "jira", "slack"]);
+    assert_eq!(ids, ["avatar", "discord", "gdrive", "jira", "slack"]);
     for info in host.list() {
         assert!(info.error.is_none(), "{}: {:?}", info.id, info.error);
-        assert_eq!(info.status["connected"], false);
+        // The avatar has no account, so no status() to report.
+        if info.id != "avatar" {
+            assert_eq!(info.status["connected"], false);
+        }
     }
+    // A bundled panel is installed with its page and script.
+    assert!(host.panel_file("avatar", "panel.html").unwrap().0.starts_with(b"<!doctype html>"));
+    assert!(host.panel_file("avatar", "panel.js").unwrap().0.len() > 100_000);
     assert!(host.available().is_empty());
     assert!(host.tool_specs().len() >= 8);
 

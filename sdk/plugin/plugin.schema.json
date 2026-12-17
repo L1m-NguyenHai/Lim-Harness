@@ -28,6 +28,18 @@
         "chat": { "type": "boolean", "description": "host.chat: answers from the user's model, chat only (no tools)" }
       }
     },
+    "panel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "title"],
+      "description": "A page the app shows in a floating window, sandboxed (no network, no Tauri): docs/plugins.md, Panel.",
+      "properties": {
+        "entry": { "type": "string", "pattern": "^[^\\\\]+\\.html$", "description": "HTML file in the package, e.g. panel.html" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "cues": { "type": "array", "maxItems": 24, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Words the model may write as [word] while the panel is open; the app hides them and sends them to the panel." },
+        "cueHint": { "type": "string", "maxLength": 600, "description": "When to use which cue, added to the model's instructions while the panel is open." }
+      }
+    },
     "listener": {
       "type": "object",
       "additionalProperties": false,

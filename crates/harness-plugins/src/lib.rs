@@ -60,13 +60,23 @@ pub struct Bundled {
     pub source: &'static str,
     /// SVG icon written as `icon.svg`.
     pub icon: &'static str,
+    /// Other files of the package (a panel's page and script), by path.
+    pub files: &'static [(&'static str, &'static str)],
 }
 
 pub const BUNDLED: &[Bundled] = &[
-    Bundled { id: "discord", manifest: include_str!("../../../plugins/discord/plugin.json"), source: include_str!("../../../plugins/discord/main.js"), icon: include_str!("../../../plugins/discord/icon.svg") },
-    Bundled { id: "slack", manifest: include_str!("../../../plugins/slack/plugin.json"), source: include_str!("../../../plugins/slack/main.js"), icon: include_str!("../../../plugins/slack/icon.svg") },
-    Bundled { id: "gdrive", manifest: include_str!("../../../plugins/gdrive/plugin.json"), source: include_str!("../../../plugins/gdrive/main.js"), icon: include_str!("../../../plugins/gdrive/icon.svg") },
-    Bundled { id: "jira", manifest: include_str!("../../../plugins/jira/plugin.json"), source: include_str!("../../../plugins/jira/main.js"), icon: include_str!("../../../plugins/jira/icon.svg") },
+    Bundled { id: "discord", manifest: include_str!("../../../plugins/discord/plugin.json"), source: include_str!("../../../plugins/discord/main.js"), icon: include_str!("../../../plugins/discord/icon.svg"), files: &[] },
+    Bundled { id: "slack", manifest: include_str!("../../../plugins/slack/plugin.json"), source: include_str!("../../../plugins/slack/main.js"), icon: include_str!("../../../plugins/slack/icon.svg"), files: &[] },
+    Bundled { id: "gdrive", manifest: include_str!("../../../plugins/gdrive/plugin.json"), source: include_str!("../../../plugins/gdrive/main.js"), icon: include_str!("../../../plugins/gdrive/icon.svg"), files: &[] },
+    Bundled { id: "jira", manifest: include_str!("../../../plugins/jira/plugin.json"), source: include_str!("../../../plugins/jira/main.js"), icon: include_str!("../../../plugins/jira/icon.svg"), files: &[] },
+    Bundled {
+        id: "avatar",
+        manifest: include_str!("../../../plugins/avatar/plugin.json"),
+        source: include_str!("../../../plugins/avatar/main.js"),
+        icon: include_str!("../../../plugins/avatar/icon.svg"),
+        // panel.js is built from plugins/avatar/src (npm run build:avatar).
+        files: &[("panel.html", include_str!("../../../plugins/avatar/panel.html")), ("panel.js", include_str!("../../../plugins/avatar/panel.js"))],
+    },
 ];
 
 const BUNDLED_MARK: &str = ".bundled";
@@ -119,6 +129,13 @@ pub struct PluginHost {
 }
 
 const MAX_ICON: u64 = 256 * 1024;
+const MAX_PANEL_FILE: u64 = 5 * 1024 * 1024;
+
+/// Names a panel gives the files it asks the person for (`model`, `background`…).
+pub fn panel_key(key: &str) -> Result<(), String> {
+    let ok = !key.is_empty() && key.len() <= 32 && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok { Ok(()) } else { Err("Tên tệp của panel chỉ gồm chữ, số, - và _, tối đa 32 ký tự.".into()) }
+}
 
 fn data_url(mime: &str, bytes: &[u8]) -> String {
     use base64::Engine;
@@ -320,6 +337,9 @@ impl PluginHost {
         if !manifest.icon.is_empty() {
             files.insert(manifest.icon.clone(), bundled.icon.as_bytes().to_vec());
         }
+        for (path, text) in bundled.files {
+            files.insert((*path).into(), text.as_bytes().to_vec());
+        }
         files.insert(BUNDLED_MARK.into(), Vec::new());
         registry::write(&self.plugins_dir(), &manifest.id, &files)?;
         Ok(manifest)
@@ -511,6 +531,55 @@ impl PluginHost {
         let env = self.env(manifest, source).via(&format!("action {action}"), true, &ctx.session);
         let value = runtime::invoke(env, "action", vec![json!(action), self.ctx(ctx)], false)?;
         Ok(tool_text(value.unwrap_or(Value::Null)))
+    }
+
+    /// Panels of enabled plugins, with the id of the plugin that declares each.
+    pub fn panels(&self) -> Vec<(String, manifest::Panel)> {
+        let state = self.state();
+        self.installed_ids()
+            .into_iter()
+            .filter(|id| !state.disabled.contains(id))
+            .filter_map(|id| self.load(&id).ok())
+            .filter_map(|(manifest, _)| manifest.panel.map(|panel| (manifest.id, panel)))
+            .collect()
+    }
+
+    /// A file of an enabled plugin's panel and its content type: pages, scripts, styles, JSON and
+    /// images of the package only, never its data folder or secrets. Whatever it serves runs in
+    /// the panel's sandbox, without the host's rights.
+    pub fn panel_file(&self, id: &str, path: &str) -> Result<(Vec<u8>, &'static str), String> {
+        let (manifest, _) = self.load(id)?;
+        if !self.enabled(id) || manifest.panel.is_none() {
+            return Err(format!("Plugin {} không có panel đang bật.", manifest.name));
+        }
+        let mime = manifest::panel_mime(path).ok_or("Panel chỉ tải được trang, script, style và ảnh trong gói.")?;
+        let file = self.plugins_dir().join(id).join(path);
+        let meta = std::fs::symlink_metadata(&file).map_err(|_| format!("Không có tệp {path}."))?;
+        if !meta.is_file() || meta.len() > MAX_PANEL_FILE {
+            return Err(format!("Không đọc được tệp {path}."));
+        }
+        let bytes = std::fs::read(&file).map_err(|_| format!("Không đọc được tệp {path}."))?;
+        Ok((bytes, mime))
+    }
+
+    /// Remembers the file the person picked for a panel (`key`), so the panel can load it again.
+    pub fn panel_remember(&self, id: &str, key: &str, path: &Path) -> Result<(), String> {
+        Self::valid_id(id)?;
+        panel_key(key)?;
+        let file = self.data_dir(id).join("panel-files.json");
+        let mut picked: Map<String, Value> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        picked.insert(key.into(), Value::String(path.display().to_string()));
+        std::fs::create_dir_all(self.data_dir(id)).map_err(|e| format!("Không lưu được lựa chọn: {e}"))?;
+        std::fs::write(&file, serde_json::to_vec_pretty(&picked).unwrap_or_default()).map_err(|e| format!("Không lưu được lựa chọn: {e}"))
+    }
+
+    /// The file the person picked for a panel's `key`, if any.
+    pub fn panel_picked(&self, id: &str, key: &str) -> Option<PathBuf> {
+        Self::valid_id(id).ok()?;
+        panel_key(key).ok()?;
+        let bytes = std::fs::read(self.data_dir(id).join("panel-files.json")).ok()?;
+        let picked: Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
+        picked.get(key)?.as_str().map(PathBuf::from)
     }
 
     /// Agents of enabled plugins, with the id of the plugin that declares each.

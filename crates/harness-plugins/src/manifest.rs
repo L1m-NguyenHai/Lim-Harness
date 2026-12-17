@@ -45,6 +45,29 @@ pub struct Manifest {
     /// A background part (`export function listen(ctx)`), started and stopped by the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listener: Option<Listener>,
+    /// A page the app shows in its own window (`panel.html`), sandboxed: see `docs/plugins.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<Panel>,
+}
+
+/// Cues a panel can take from answers: at most this many, each this long.
+pub const MAX_CUES: usize = 24;
+const MAX_CUE_HINT: usize = 600;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Panel {
+    /// The panel's HTML page inside the package, e.g. `panel.html`.
+    pub entry: String,
+    /// Window title.
+    pub title: String,
+    /// Words the model may write as `[word]` in an answer while the panel is open (`happy`,
+    /// `wave`…). The app takes them out of the shown text and passes them to the panel.
+    #[serde(default)]
+    pub cues: Vec<String>,
+    /// When to use the cues, added to the model's instructions with the list.
+    #[serde(default)]
+    pub cue_hint: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -224,11 +247,7 @@ impl Agent {
 
 /// MIME type of a valid icon path: relative, inside the package, a known image type.
 pub fn icon_mime(path: &str) -> Option<&'static str> {
-    let safe = path.len() <= 100
-        && !path.starts_with('/')
-        && !path.contains(['\\', ':'])
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
-    if !safe {
+    if !safe_path(path) {
         return None;
     }
     let lower = path.to_ascii_lowercase();
@@ -239,6 +258,30 @@ pub fn icon_mime(path: &str) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
         _ => None,
+    }
+}
+
+/// A relative path inside the package: no root, drive, backslash, `.` or `..` part.
+fn safe_path(path: &str) -> bool {
+    path.len() <= 100
+        && !path.starts_with('/')
+        && !path.contains(['\\', ':'])
+        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// The content type of a file a panel may load from its package; None for anything else.
+pub fn panel_mime(path: &str) -> Option<&'static str> {
+    if !safe_path(path) {
+        return None;
+    }
+    let lower = path.to_ascii_lowercase();
+    let (_, extension) = lower.rsplit_once('.')?;
+    match extension {
+        "html" => Some("text/html; charset=utf-8"),
+        "js" => Some("text/javascript; charset=utf-8"),
+        "css" => Some("text/css; charset=utf-8"),
+        "json" => Some("application/json"),
+        _ => icon_mime(path),
     }
 }
 
@@ -314,6 +357,21 @@ impl Manifest {
                     let kind = if scheme == "https" { "http" } else { "ws" };
                     return Err(format!("Quyền {kind} chỉ nhận origin {}, ví dụ {example}: {origin}", scheme.to_uppercase()));
                 }
+            }
+        }
+        if let Some(panel) = &self.panel {
+            if !panel.entry.to_ascii_lowercase().ends_with(".html") || panel_mime(&panel.entry).is_none() {
+                return Err("panel.entry phải là tệp .html trong gói plugin.".into());
+            }
+            if panel.title.trim().is_empty() || panel.title.len() > 40 {
+                return Err("panel.title cần từ 1 đến 40 byte.".into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            if panel.cues.len() > MAX_CUES || panel.cues.iter().any(|cue| !simple_id(cue, 24) || !seen.insert(cue.as_str())) {
+                return Err(format!("panel.cues tối đa {MAX_CUES} từ khác nhau, mỗi từ chữ thường, số hoặc gạch dưới, tối đa 24 ký tự."));
+            }
+            if panel.cue_hint.len() > MAX_CUE_HINT {
+                return Err(format!("panel.cueHint tối đa {MAX_CUE_HINT} byte."));
             }
         }
         if let Some(listener) = &self.listener {
@@ -468,6 +526,13 @@ mod tests {
         let manifest = Manifest::parse(&background.to_string()).unwrap();
         assert_eq!(manifest.listener.unwrap().label, "Chạy bot");
         assert!(manifest.permissions.chat);
+        let mut panel = sample();
+        panel["panel"] = serde_json::json!({"entry": "ui/panel.html", "title": "Avatar", "cues": ["happy", "wave"], "cueHint": "Khi chào."});
+        let manifest = Manifest::parse(&panel.to_string()).unwrap();
+        assert_eq!(manifest.panel.unwrap().cues, ["happy", "wave"]);
+        assert_eq!(panel_mime("ui/panel.js"), Some("text/javascript; charset=utf-8"));
+        assert_eq!(panel_mime("../secret.js"), None);
+        assert_eq!(panel_mime("model.vrm"), None);
     }
 
     #[test]
@@ -485,6 +550,12 @@ mod tests {
             ("permissions", serde_json::json!({"secrets": true, "ws": ["https://gateway.example.com"]})),
             ("permissions", serde_json::json!({"secrets": true, "ws": ["wss://gateway.example.com/path"]})),
             ("listener", serde_json::json!({"label": ""})),
+            ("panel", serde_json::json!({"entry": "../panel.html", "title": "x"})),
+            ("panel", serde_json::json!({"entry": "panel.js", "title": "x"})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": ""})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "cues": ["Happy"]})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "cues": ["a", "a"]})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "script": "y"})),
         ];
         for (key, value) in cases {
             let mut manifest = sample();

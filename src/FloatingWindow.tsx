@@ -65,7 +65,7 @@ export default function FloatingWindow({ id, title, mode, zIndex, width = 760, h
         <button className="icon-button" onClick={close} aria-label={`Đóng ${title}`} title="Đóng"><X size={17} /></button>
       </div>
     </header>
-    <div className={`window-body ${id === "cookbook" ? "window-body-cookbook" : ""}`}>{children}</div>
+    <div className={`window-body ${id === "cookbook" || id.startsWith("panel-") ? "window-body-cookbook" : ""}`}>{children}</div>
     {!maximized && <button className="window-resizer" aria-label={`Đổi kích thước ${title}`} title="Kéo để đổi kích thước; dùng phím mũi tên khi focus" onPointerDown={(event) => begin(event, "resize")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
       onKeyDown={(event) => { if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return; event.preventDefault(); setBounds((current) => clamp({ ...current, width: current.width + (event.key === "ArrowRight" ? 24 : event.key === "ArrowLeft" ? -24 : 0), height: current.height + (event.key === "ArrowDown" ? 24 : event.key === "ArrowUp" ? -24 : 0) })); }} />}
   </section>;

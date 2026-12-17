@@ -15,7 +15,9 @@
     "test:context": "node scripts/check-context.mjs",
     "test:attachment": "node scripts/check-attachment.mjs",
     "test:thinking": "node scripts/check-thinking.mjs",
-    "test:model-fit": "node scripts/check-model-fit.mjs"
+    "test:model-fit": "node scripts/check-model-fit.mjs",
+    "build:avatar": "tsc -p plugins/avatar && vite build --config plugins/avatar/vite.config.ts",
+    "test:panel": "node scripts/check-panel-bridge.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
@@ -28,11 +30,14 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@pixiv/three-vrm": "3.6.1",
     "@tauri-apps/cli": "^2.12.2",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "three": "0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.4"
   }

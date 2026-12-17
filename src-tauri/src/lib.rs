@@ -11,6 +11,7 @@ mod memory;
 mod memory_runtime;
 mod memory_gate;
 mod ner;
+mod panels;
 mod plugins;
 mod privacy;
 mod providers;
@@ -26,6 +27,8 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Plugin panels' own files, sandboxed (panels.rs).
+        .register_uri_scheme_protocol("plugin", |_ctx, request| panels::protocol(&request))
         .setup(|app| {
             harness_privacy::network::set_surface("desktop");
             browser::init(app.handle().clone());
@@ -98,6 +101,10 @@ pub fn run() {
             plugins::plugin_listen_start,
             plugins::plugin_listen_stop,
             plugins::plugin_listen_status,
+            panels::plugin_panels,
+            panels::plugin_panel_open,
+            panels::plugin_panel_pick,
+            panels::plugin_panel_file,
             report::report_search,
             report::report_draft,
             report::report_preview,
