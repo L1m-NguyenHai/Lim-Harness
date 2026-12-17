@@ -70,19 +70,17 @@ fn split(path: &str) -> Option<(&str, &str)> {
 
 /// The `plugin` scheme handler.
 pub fn protocol(request: &http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
-    let uri = request.uri();
-    let origin = match (uri.scheme_str(), uri.authority()) {
-        (Some(scheme), Some(authority)) => format!("{scheme}://{authority}"),
-        _ => base().to_string(),
-    };
-    let Some((id, file)) = split(uri.path()) else {
+    // The policy names the origin the page runs at (`base`), not the request's URI: on Windows
+    // Tauri hands this handler `plugin://localhost/...` while the page is at
+    // `http://plugin.localhost/...`, and a policy for the former blocks the page's own scripts.
+    let Some((id, file)) = split(request.uri().path()) else {
         return respond(404, "text/plain; charset=utf-8", b"Not found".to_vec(), None);
     };
     let Some(host) = host() else {
         return respond(503, "text/plain; charset=utf-8", b"Plugins are not ready".to_vec(), None);
     };
     match host.panel_file(id, file) {
-        Ok((bytes, mime)) => respond(200, mime, bytes, Some(policy(&origin, id))),
+        Ok((bytes, mime)) => respond(200, mime, bytes, Some(policy(base(), id))),
         Err(error) => respond(404, "text/plain; charset=utf-8", error.into_bytes(), None),
     }
 }
