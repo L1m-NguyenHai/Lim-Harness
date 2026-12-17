@@ -68,6 +68,20 @@ fn install_all(host: &PluginHost) {
 }
 
 #[test]
+fn agents_come_from_enabled_plugins_only() {
+    let dir = temp();
+    let (host, _) = host(&dir.0);
+    let mut with_agent = manifest("helper", json!({}), json!([]));
+    with_agent["agents"] = json!([{"id": "helper_notes", "name": "Ghi chú", "base": "chat", "instructions": "Trả lời bằng gạch đầu dòng."}]);
+    write_plugin(&dir.0.join("plugins").join("helper"), with_agent, "export function action() { return 'ok'; }");
+    let agents = host.agents();
+    assert_eq!(agents.len(), 1);
+    assert_eq!((agents[0].0.as_str(), agents[0].1.id.as_str()), ("helper", "helper_notes"));
+    host.set_enabled("helper", false).unwrap();
+    assert!(host.agents().is_empty());
+}
+
+#[test]
 fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
     let dir = temp();
     let (host, secrets) = host(&dir.0);

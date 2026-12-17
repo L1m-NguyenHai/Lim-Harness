@@ -1,0 +1,15 @@
+{
+  "id": "code",
+  "name": "Code",
+  "description": "Đọc, sửa tệp và chạy lệnh trong thư mục dự án. Sửa tệp và chạy lệnh đều hỏi trước.",
+  "base": "code",
+  "permission": [
+    { "action": "*", "effect": "allow" },
+    { "action": "edit", "effect": "ask" },
+    { "action": "shell", "effect": "ask" }
+  ],
+  "maxRounds": 25,
+  "turnMinutes": 30,
+  "memory": false,
+  "guards": false
+}
