@@ -199,6 +199,11 @@ async fn blocking<T: Send + 'static>(
 
 // ───────────────────────────── Agent hooks ─────────────────────────────
 
+/// Agents declared by enabled plugins, with the plugin id.
+pub fn agents() -> Vec<(String, harness_plugins::manifest::Agent)> {
+    host().map(|host| host.agents()).unwrap_or_default()
+}
+
 /// Adds the tools of enabled plugins to an agent turn.
 pub fn extend_tools(tools: &mut Value) {
     let (Some(host), Some(list)) = (host(), tools.as_array_mut()) else { return };

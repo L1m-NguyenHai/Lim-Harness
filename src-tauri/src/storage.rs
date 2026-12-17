@@ -54,6 +54,8 @@ pub struct InferenceSettings {
     pub code_mode: bool,
     pub web_search: bool,
     pub agent_workspace: String,
+    /// The agent picked in the mode select (agent/agents.rs); empty: chosen by the switches above.
+    pub agent: String,
 }
 impl Default for InferenceSettings {
     fn default() -> Self {
@@ -71,6 +73,7 @@ impl Default for InferenceSettings {
             code_mode: false,
             web_search: false,
             agent_workspace: String::new(),
+            agent: String::new(),
         }
     }
 }
@@ -100,6 +103,9 @@ impl InferenceSettings {
             if !value.is_finite() || !(0.0..=maximum).contains(&value) {
                 return Err(format!("{name} phải là số hữu hạn từ 0 đến {maximum}."));
             }
+        }
+        if self.agent.len() > 64 || !self.agent.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+            return Err("Mã agent không hợp lệ.".into());
         }
         if self.top_k > 100 {
             return Err("topK phải là số nguyên từ 0 đến 100.".into());

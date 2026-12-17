@@ -1,0 +1,15 @@
+{
+  "id": "agent",
+  "name": "Agent",
+  "description": "Tra web, mở trang trong trình duyệt của app, dùng tệp trong thư mục đã chọn và tool của plugin.",
+  "base": "agent",
+  "permission": [
+    { "action": "*", "effect": "allow" },
+    { "action": "edit", "effect": "ask" },
+    { "action": "browser_act", "effect": "ask" }
+  ],
+  "maxRounds": 10,
+  "turnMinutes": 5,
+  "memory": true,
+  "guards": true
+}
