@@ -182,10 +182,12 @@ impl RegexDetector {
 impl Detector for RegexDetector {
     fn detect(&self, text: &str) -> Vec<Span> {
         let mut spans = Vec::new();
+        let ids = identifiers(text);
         for rule in &self.rules {
             for captures in rule.pattern.captures_iter(text) {
                 let found = captures.get(1).or_else(|| captures.get(0)).unwrap();
                 if digit_bounded(text, found.start(), found.end())
+                    && (rule.kind.is_secret() || !ids.iter().any(|id| found.start() < id.end && id.start < found.end()))
                     && (rule.check)(found.as_str())
                 {
                     spans.push(Span {
@@ -199,12 +201,26 @@ impl Detector for RegexDetector {
         spans
     }
 }
-/// The regex crate has no lookaround, so a number must not continue past either end here.
+/// The regex crate has no lookaround, so a number must not continue past either end here: not
+/// into another digit, and not into an ASCII letter, as in a hex hash (`a827-4387-9728-73e9`).
 fn digit_bounded(text: &str, start: usize, end: usize) -> bool {
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let glued = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     let value = &text[start..end];
-    !(digit(value.chars().next()) && digit(text[..start].chars().next_back())
-        || digit(value.chars().next_back()) && digit(text[end..].chars().next()))
+    !(digit(value.chars().next()) && glued(text[..start].chars().next_back())
+        || digit(value.chars().next_back()) && glued(text[end..].chars().next()))
+}
+
+/// UUIDs in the text (record ids, session ids). Their digit runs can look like a phone, card or
+/// CCCD number; masking them breaks the id (`memory_read` over MCP got `…-[CARD_1]e99…`).
+fn identifiers(text: &str) -> Vec<std::ops::Range<usize>> {
+    static UUID: OnceLock<Regex> = OnceLock::new();
+    UUID.get_or_init(|| {
+        Regex::new(r"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b").expect("valid uuid pattern")
+    })
+    .find_iter(text)
+    .map(|m| m.range())
+    .collect()
 }
 fn any(_: &str) -> bool {
     true
@@ -285,6 +301,30 @@ mod tests {
         assert_eq!(kinds("CCCD 012345678901")[0].0, Kind::Cccd);
         assert!(kinds("mã đơn 10123456789012345").is_empty(), "long numbers are not phones");
         assert_eq!(Kind::from_label("PERSON"), Some(Kind::Person));
+    }
+
+    #[test]
+    fn ids_and_hashes_are_not_numbers() {
+        // Real cases from 20 000 random record ids, each once masked as card, phone or CCCD.
+        for id in ["6fe83a43-a827-4387-9728-73e99349cb18", "58c5c9cd-ace9-4946-9941-0920b21cb4fc",
+            "242ec8bf-24da-4640-b4e6-097831335975", "b5299dd0-7923-4862-9bd7-f957595a91a8",
+            "07381976-14f3-4810-9f51-645c693ee3c0"] {
+            assert!(kinds(&format!("(id: {id})")).is_empty(), "{id}");
+        }
+        assert!(kinds("commit a0912345678f").is_empty(), "hex hash");
+        // A real number next to an id is still found.
+        assert_eq!(kinds("id 07381976-14f3-4810-9f51-645c693ee3c0, gọi 0912 345 678"), [(Kind::Phone, "0912 345 678".into())]);
+        for _ in 0..20_000 {
+            let id = uuid_like();
+            assert!(kinds(&id).is_empty(), "{id}");
+        }
+    }
+
+    /// A random v4-shaped UUID without a uuid dependency.
+    fn uuid_like() -> String {
+        use std::hash::{BuildHasher, RandomState};
+        let hex: String = (0..4).map(|i| format!("{:016x}", RandomState::new().hash_one(i))).collect();
+        format!("{}-{}-4{}-a{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32])
     }
 
     #[test]

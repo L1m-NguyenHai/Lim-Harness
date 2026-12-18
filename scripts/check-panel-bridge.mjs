@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setCueWords, stripCues, subscribe, turnStarted, turnText, turnEnded } from '../src/panel-bridge.ts';
 
 // Without panels nothing is touched.
@@ -28,4 +29,9 @@ assert.deepEqual(events.filter((e) => e.type === 'cue').map((e) => e.cue), ['hap
 const shown = events.filter((e) => e.type === 'turn' && e.phase === 'delta').map((e) => e.text).join('');
 assert.equal(shown, 'Xin chào! Hẹn gặp lại [link]');
 assert.deepEqual(events.filter((e) => e.type === 'turn').map((e) => e.phase).filter((p) => p !== 'delta'), ['start', 'end']);
+// The panel frame keeps an opaque origin: no allow-same-origin, no other sandbox tokens.
+const frames = readFileSync(new URL('../src/PluginPanels.tsx', import.meta.url), 'utf8');
+const sandboxes = [...frames.matchAll(/sandbox="([^"]*)"/g)].map((m) => m[1]);
+assert.ok(sandboxes.length > 0 && sandboxes.every((s) => s === 'allow-scripts'), sandboxes.join(', '));
+
 console.log('panel bridge: ok');

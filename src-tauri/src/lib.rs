@@ -25,6 +25,21 @@ use std::sync::Arc;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Every command goes through here: a call from a plugin panel (or any page with an opaque origin)
+/// is refused before the command runs. See `panels::foreign_caller`.
+fn guarded<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let origin = invoke.message.headers().get("origin").and_then(|v| v.to_str().ok());
+        if panels::foreign_caller(origin) {
+            invoke.resolver.reject("Lệnh này chỉ dùng được từ cửa sổ chính của app.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Plugin panels' own files, sandboxed (panels.rs).
@@ -72,7 +87,7 @@ pub fn run() {
             std::thread::spawn(searxng::start);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guarded(tauri::generate_handler![
             airllm::airllm_status,
             airllm::airllm_task,
             airllm::airllm_stop,
@@ -175,7 +190,7 @@ pub fn run() {
             browser::browser_select,
             browser::browser_close,
             browser::browser_focus_main
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("failed to build Lim Harness")
         .run(|_app, event| {
