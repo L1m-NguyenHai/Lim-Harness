@@ -37,6 +37,25 @@ fn base() -> &'static str {
     }
 }
 
+/// Whether an IPC call came from somewhere other than the app's own page: a plugin panel, or any
+/// page with an opaque origin (`null`, as a sandboxed frame has).
+///
+/// Tauri counts every scheme the app registers as local, so a panel page that ever got a real
+/// origin (say, a frame given `allow-same-origin`) could call every command. Today the sandbox
+/// alone stops that; `lib.rs` refuses these calls before any command runs as a second wall.
+pub fn foreign_caller(origin: Option<&str>) -> bool {
+    let Some(origin) = origin.map(str::trim) else {
+        return false;
+    };
+    if origin.eq_ignore_ascii_case("null") {
+        return true;
+    }
+    let Ok(url) = tauri::Url::parse(origin) else {
+        return true;
+    };
+    url.scheme() == "plugin" || url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("plugin.localhost"))
+}
+
 /// The policy of every file a panel loads: its own package and nothing else.
 fn policy(origin: &str, id: &str) -> String {
     let own = format!("{origin}/{id}/");
@@ -213,5 +232,17 @@ mod tests {
         assert!(policy.contains("script-src http://plugin.localhost/avatar/;"));
         assert!(policy.contains("connect-src http://plugin.localhost/avatar/ data: blob:;"));
         assert!(!policy.contains("unsafe-eval") && !policy.contains("ipc"));
+    }
+
+    #[test]
+    fn calls_from_panels_are_foreign() {
+        for origin in ["http://plugin.localhost", "https://plugin.localhost", "HTTP://Plugin.Localhost",
+            "plugin://localhost", "null", "not a url"] {
+            assert!(foreign_caller(Some(origin)), "{origin}");
+        }
+        for origin in ["http://tauri.localhost", "tauri://localhost", "http://localhost:1420"] {
+            assert!(!foreign_caller(Some(origin)), "{origin}");
+        }
+        assert!(!foreign_caller(None), "postMessage calls carry no Origin and come from the top page");
     }
 }
