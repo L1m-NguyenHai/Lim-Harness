@@ -534,3 +534,14 @@ button.plugin-row:focus-visible {
 .network-log li.blocked > span:first-child {
   color: var(--ochre);
 }
+
+/* The base set: installed with one button. */
+.plugin-section small { margin-left: 8px; font-size: 12px; font-weight: 400; }
+.plugin-base { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--accent-soft); }
+.plugin-base span { display: grid; flex: 1 1 260px; gap: 2px; font-size: 13px; }
+.plugin-base small { color: var(--muted); font-size: 12px; }
+
+/* A code block a plugin's panel can show (MarkdownReply.tsx). */
+.code-with-viewer { display: grid; gap: 6px; margin-block: 8px; }
+.code-with-viewer pre { margin: 0; }
+.code-with-viewer button { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }

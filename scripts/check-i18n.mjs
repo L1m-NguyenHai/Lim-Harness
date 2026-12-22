@@ -18,6 +18,17 @@ for (const [text, shown] of [...Object.entries(en), ...Object.entries(core)]) {
   assert.ok(shown.trim() && !accents.test(shown), `English version of: ${text}`);
 }
 
+// So has everything the Plugin window shows of the plugins that come with the app.
+const plugins = new URL('../plugins/', import.meta.url);
+const shown = new Set();
+for (const id of readdirSync(plugins)) {
+  const m = JSON.parse(readFileSync(new URL(`${id}/plugin.json`, plugins), 'utf8'));
+  const list = (items, ...keys) => (items ?? []).flatMap((item) => keys.map((key) => item[key]));
+  for (const text of [m.name, m.description, m.panel?.title, m.listener?.label, m.listener?.help, ...list(m.settings, 'label', 'help'),
+    ...list(m.actions, 'label', 'help'), ...list(m.agents, 'name', 'description'), ...list(m.tools, 'description')]) if (text) shown.add(text);
+}
+assert.deepEqual([...shown].filter((text) => accents.test(text) && !(text in core) && !(text in en)), [], 'plugin texts without an English version in data/en-core.json');
+
 globalThis.localStorage = { getItem: () => 'en' };
 const { t, tr, locale } = await import('../src/i18n.ts');
 assert.equal(locale, 'en-US');

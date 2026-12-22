@@ -1,12 +1,13 @@
 {
   "id": "gdrive",
   "name": "Google Drive",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": 1,
   "entry": "main.js",
   "description": "Đọc Google Docs hoặc tệp .md/.txt cậu đã chọn, và tạo tệp Markdown mới trên My Drive.",
   "author": "Open Harness",
   "icon": "icon.svg",
+  "category": "connect",
   "permissions": {
     "http": [
       "https://www.googleapis.com",

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sơ đồ</title>
+<style>
+  :root { --bg: #ffffff; --text: #1f2328; --muted: #59606a; --line: #d9dce1; --hover: #f0f1f4; --accent: #4650d2; --error: #a33a12; font: 13px/1.45 "Segoe UI", system-ui, sans-serif; }
+  body.dark { --bg: #18191d; --text: #e8e9ec; --muted: #a6abb5; --line: #34363d; --hover: #26282e; --accent: #a5acff; --error: #ff9d73; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  header .space { flex: 1; }
+  #count { min-width: 40px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  button { font: inherit; min-height: 28px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:focus-visible, textarea:focus-visible, #stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; cursor: grab; touch-action: none; }
+  #stage.moving { cursor: grabbing; }
+  #drawing { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #drawing svg { display: block; max-width: none !important; }
+  #empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; color: var(--muted); }
+  #empty p { margin: 0 0 6px; max-width: 320px; }
+  #code { display: block; width: 100%; height: 38%; min-height: 90px; padding: 8px 10px; border: 0; border-top: 1px solid var(--line); resize: none; background: var(--bg); color: var(--text); font: 12px/1.5 Consolas, ui-monospace, monospace; }
+  #status { margin: 0; padding: 6px 10px; border-top: 1px solid var(--line); color: var(--muted); white-space: pre-wrap; max-height: 110px; overflow: auto; font-size: 12px; }
+  #status.error { color: var(--error); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <button type="button" id="previous">‹</button><span id="count"></span><button type="button" id="next">›</button>
+  <span class="space"></span>
+  <button type="button" id="smaller">−</button><button type="button" id="larger">+</button><button type="button" id="fit"></button>
+  <button type="button" id="source" aria-pressed="false"></button>
+  <button type="button" id="svg">SVG</button><button type="button" id="png">PNG</button>
+</header>
+<main>
+  <div id="stage" tabindex="0"><div id="drawing"></div><div id="empty"></div></div>
+  <textarea id="code" spellcheck="false" hidden></textarea>
+  <p id="status" role="status" hidden></p>
+</main>
+<script src="panel.js"></script>
+</body>
+</html>

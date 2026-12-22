@@ -1,12 +1,13 @@
 {
   "id": "discord",
   "name": "Discord",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "api": 1,
   "entry": "main.js",
   "description": "Bot Discord hai chiều: trả lời khi được mention hoặc nhắn riêng, slash command, nút bấm và thread riêng; kèm tool đọc và gửi tin.",
   "author": "Open Harness",
   "icon": "icon.svg",
+  "category": "connect",
   "permissions": {
     "http": [
       "https://discord.com"

@@ -1,12 +1,13 @@
 {
   "id": "jira",
   "name": "Jira Cloud",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": 1,
   "entry": "main.js",
   "description": "Đọc issue và thêm bình luận trên Jira Cloud qua relay OAuth do cậu quản lý.",
   "author": "Open Harness",
   "icon": "icon.svg",
+  "category": "connect",
   "permissions": {
     "http": [
       "https://api.atlassian.com"

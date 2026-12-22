@@ -356,6 +356,7 @@ pub fn is_tool(name: &str) -> bool {
 pub const HELP: &str = "  open-harness plugins list                        Xem plugin đã cài
   open-harness plugins install <ZIP|THƯ MỤC>       Cài hoặc cập nhật plugin
   open-harness plugins restore <ID>                Cài lại plugin dựng sẵn đã gỡ
+  open-harness plugins base                        Cài các plugin cơ bản còn thiếu
   open-harness plugins remove <ID>                 Gỡ plugin, cài đặt và bí mật của nó
   open-harness plugins enable|disable <ID>         Bật hoặc tắt plugin
   open-harness plugins config <ID> set <KEY> [VALUE]  Lưu cài đặt (bỏ VALUE để nhập ẩn)
@@ -477,6 +478,15 @@ pub fn command(args: &[&str], root: &Path, model: Option<&str>) -> Result<u8, St
         ["restore", id] => {
             let manifest = host.install_bundled(id)?;
             println!("Đã cài lại {} {}.", manifest.name, manifest.version);
+        }
+        ["base"] => {
+            let added = host.install_base()?;
+            if added.is_empty() {
+                println!("Bộ plugin cơ bản đã có đủ.");
+            }
+            for manifest in added {
+                println!("Đã cài {} {}.", manifest.name, manifest.version);
+            }
         }
         ["remove", id] => {
             host.remove(id)?;

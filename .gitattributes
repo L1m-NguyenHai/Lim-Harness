@@ -11,3 +11,4 @@
 *.md text eol=lf
 Cargo.lock text eol=lf
 plugins/avatar/panel.js linguist-generated=true -diff
+plugins/diagram/panel.js linguist-generated=true -diff

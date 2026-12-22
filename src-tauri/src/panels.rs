@@ -113,14 +113,22 @@ pub fn cue_prompt() -> String {
     let Some(host) = host() else { return String::new() };
     let mut parts = Vec::new();
     for (id, panel) in host.panels() {
-        if !open.contains(&id) || panel.cues.is_empty() {
+        if !open.contains(&id) {
+            continue;
+        }
+        let hint = panel.cue_hint.trim();
+        if panel.cues.is_empty() {
+            // A panel that follows the answer itself (diagrams): only its own hint.
+            if !hint.is_empty() {
+                parts.push(format!("{} đang mở cạnh khung chat. {hint}", panel.title));
+            }
             continue;
         }
         let words = panel.cues.iter().map(|cue| format!("[{cue}]")).collect::<Vec<_>>().join(", ");
         let mut text = format!("{} đang hiển thị cùng câu trả lời. Bạn có thể chèn thẻ {words} vào câu trả lời, ngay trước câu liên quan; người dùng không thấy thẻ. Chỉ dùng thẻ trong danh sách, không giải thích thẻ, không đặt thẻ trong khối mã.", panel.title);
-        if !panel.cue_hint.trim().is_empty() {
+        if !hint.is_empty() {
             text.push(' ');
-            text.push_str(panel.cue_hint.trim());
+            text.push_str(hint);
         }
         parts.push(text);
     }
@@ -143,7 +151,7 @@ pub async fn plugin_panels(window: Webview) -> Result<Vec<Value>, String> {
     tokio::task::spawn_blocking(move || {
         host.panels()
             .into_iter()
-            .map(|(id, panel)| json!({"id": id, "title": panel.title, "cues": panel.cues, "url": format!("{}/{}/{}", base(), id, panel.entry)}))
+            .map(|(id, panel)| json!({"id": id, "title": panel.title, "cues": panel.cues, "languages": panel.languages, "url": format!("{}/{}/{}", base(), id, panel.entry)}))
             .collect()
     })
     .await
@@ -212,9 +220,59 @@ pub async fn plugin_panel_file(window: Webview, id: String, key: String) -> Resu
         .map_err(|_| "Không đọc được tệp.".to_string())?
 }
 
+/// File types a panel may save, and the largest file.
+const SAVED: [&str; 6] = ["svg", "png", "txt", "md", "json", "csv"];
+const MAX_SAVED: usize = 20 * 1024 * 1024;
+
+/// A plain file name with an allowed extension, from what a panel suggests.
+fn save_name(name: &str) -> Result<(String, &'static str), String> {
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    let extension = SAVED
+        .into_iter()
+        .find(|known| known.eq_ignore_ascii_case(extension))
+        .ok_or_else(|| format!("Panel chỉ lưu được tệp {}.", SAVED.join(", ")))?;
+    let stem: String = stem.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(60).collect();
+    let stem = stem.trim();
+    Ok((format!("{}.{extension}", if stem.is_empty() { "panel" } else { stem }), extension))
+}
+
+/// Saves what a panel made (a drawing, say) where the person chooses. The panel only suggests a
+/// name; it never learns the path. Returns false when the person cancels.
+#[tauri::command]
+pub async fn plugin_panel_save(window: Webview, id: String, name: String, data: String) -> Result<bool, String> {
+    use base64::Engine;
+    main_only(&window)?;
+    has_panel(&id)?;
+    let (name, extension) = save_name(&name)?;
+    if data.len() / 4 * 3 > MAX_SAVED {
+        return Err("Tệp panel muốn lưu quá lớn (tối đa 20 MB).".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "Dữ liệu panel gửi không hợp lệ.")?;
+    tokio::task::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(extension.to_uppercase(), &[extension]).save_file() else {
+            return Ok(false);
+        };
+        // Whatever the person types, the file keeps the type the panel was allowed to write.
+        let path = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) { path } else { PathBuf::from(format!("{}.{extension}", path.display())) };
+        std::fs::write(&path, bytes).map(|()| true).map_err(|_| format!("Không ghi được {}.", path.display()))
+    })
+    .await
+    .map_err(|_| "Không mở được hộp lưu tệp.".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_save_only_plain_names_of_known_types() {
+        assert_eq!(save_name("sơ đồ 1.svg").unwrap(), ("sơ đồ 1.svg".into(), "svg"));
+        assert_eq!(save_name("..\\..\\x/y.PNG").unwrap().0, "xy.png");
+        assert_eq!(save_name("???.md").unwrap().0, "panel.md");
+        for bad in ["run.exe", "a.svg.bat", "svg", ""] {
+            assert!(save_name(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn requests_name_a_plugin_and_a_file() {

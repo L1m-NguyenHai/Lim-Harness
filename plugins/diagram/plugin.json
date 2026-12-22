@@ -1,0 +1,17 @@
+{
+  "id": "diagram",
+  "name": "Sơ đồ",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Vẽ sơ đồ Mermaid model viết trong câu trả lời: lưu đồ, tuần tự, lớp, ERD, Gantt, mindmap… Sửa được mã, lưu SVG hoặc PNG, không cần mạng.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "category": "base",
+  "panel": {
+    "entry": "panel.html",
+    "title": "Sơ đồ",
+    "languages": ["mermaid"],
+    "cueHint": "Khi được nhờ vẽ, trả lời bằng đúng một khối mã mở bằng ```mermaid. Dòng đầu trong khối là loại sơ đồ: quy trình, thuật toán = flowchart TD; tuần tự = sequenceDiagram; lớp = classDiagram; ERD = erDiagram; trạng thái = stateDiagram-v2; tiến độ = gantt; mindmap. ID không dấu, không cách. Các mẫu:\n```mermaid\nflowchart TD\nA[\"Gửi\"] -->|\"đúng\"| B[\"Xong\"]\n```\n```mermaid\nsequenceDiagram\nA->>B: nội dung\n```\n```mermaid\nclassDiagram\nSach \"1\" --> \"*\" Phieu\nSach : +ten\n```\n```mermaid\nerDiagram\nKHACH ||--o{ DON : dat\n```\n```mermaid\nmindmap\n  Goc\n    Ý một\n    Ý hai\n```"
+  }
+}

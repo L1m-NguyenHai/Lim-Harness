@@ -120,6 +120,8 @@ pub fn run() {
             panels::plugin_panel_open,
             panels::plugin_panel_pick,
             panels::plugin_panel_file,
+            panels::plugin_panel_save,
+            plugins::plugin_install_base,
             report::report_search,
             report::report_draft,
             report::report_preview,

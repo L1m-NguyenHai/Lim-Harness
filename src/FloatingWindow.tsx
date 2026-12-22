@@ -8,7 +8,7 @@ export type WindowMode = "closed" | "open" | "minimized";
 type Bounds = { x: number; y: number; width: number; height: number };
 type Props = {
   id: string; title: string; mode: WindowMode; zIndex: number;
-  width?: number; height?: number; offset?: number; children: ReactNode;
+  width?: number; height?: number; offset?: number; side?: "left" | "right"; children: ReactNode;
   /** Fills the workspace like a page; `onDock(false)` detaches it as a window. */
   docked?: boolean; onDock?: (dock: boolean) => void;
   onFocus: () => void; onClose: () => void; onMinimize: () => void;
@@ -19,8 +19,8 @@ function clamp(bounds: Bounds): Bounds {
   return { width, height, x: Math.max(8, Math.min(bounds.x, window.innerWidth - width - 8)), y: Math.max(8, Math.min(bounds.y, window.innerHeight - height - 44)) };
 }
 
-export default function FloatingWindow({ id, title, mode, zIndex, width = 760, height = 640, offset = 0, children, docked = false, onDock, onFocus, onClose, onMinimize }: Props) {
-  const [bounds, setBounds] = useState<Bounds>(() => clamp({ x: window.innerWidth > 900 ? 230 + offset : 16, y: 56 + offset, width, height }));
+export default function FloatingWindow({ id, title, mode, zIndex, width = 760, height = 640, offset = 0, side = "left", children, docked = false, onDock, onFocus, onClose, onMinimize }: Props) {
+  const [bounds, setBounds] = useState<Bounds>(() => clamp({ x: side === "right" ? window.innerWidth - width - 16 - offset : window.innerWidth > 900 ? 230 + offset : 16, y: 56 + offset, width, height }));
   const [maximized, setMaximized] = useState(false);
   const element = useRef<HTMLElement>(null);
   const gesture = useRef<{ pointer: number; x: number; y: number; bounds: Bounds; kind: "move" | "resize" } | null>(null);

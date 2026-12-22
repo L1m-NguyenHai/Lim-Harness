@@ -17,6 +17,8 @@
     "test:thinking": "node scripts/check-thinking.mjs",
     "test:model-fit": "node scripts/check-model-fit.mjs",
     "build:avatar": "tsc -p plugins/avatar && vite build --config plugins/avatar/vite.config.ts",
+    "build:diagram": "tsc -p plugins/diagram && vite build --config plugins/diagram/vite.config.ts",
+    "test:diagram": "node scripts/check-diagram.mjs",
     "test:i18n": "node scripts/check-i18n.mjs",
     "test:sent": "node scripts/check-sent.mjs",
     "test:panel": "node scripts/check-panel-bridge.mjs"
@@ -39,6 +41,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "0.187.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "mermaid": "13.0.0",
     "three": "0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.4"
