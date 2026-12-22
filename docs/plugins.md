@@ -8,7 +8,9 @@ Plugin đi kèm app chia hai nhóm:
 | `diagram` | Sơ đồ | Cơ bản | Vẽ khối mã Mermaid trong câu trả lời, sửa mã, lưu SVG/PNG. Chỉ có trên desktop | Không |
 | `papers` | Tài liệu khoa học | Cơ bản | Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE/APA/BibTeX | Không |
 | `github` | GitHub | Cơ bản | Đọc repo, issue, pull request, CI; tạo issue và bình luận sau khi duyệt | Không với repo công khai; token cho repo riêng tư và khi ghi |
+| `kev` | Model quyết định Kev | Cơ bản | Model nhỏ chạy trên máy, đọc yêu cầu để chọn việc cho Agent. Bật trong Cookbook → Phòng thử. Chỉ có trên desktop | Tải model 2,7 GB |
 | `avatar` | Avatar 3D | Cơ bản | Nhân vật VRM đổi biểu cảm theo câu trả lời. Chỉ có trên desktop | Một tệp `.vrm` |
+| `jev` | Jev (online) | Kết nối | Model quyết định của TypeSafe AI; câu hỏi được che trước khi gửi. Chỉ có trên desktop | API key TypeSafe |
 | `discord` | Discord | Kết nối | Bot hai chiều, đọc và gửi tin | Bot token |
 | `slack` | Slack | Kết nối | Đọc và gửi tin trong kênh công khai | Slack app |
 | `gdrive` | Google Drive | Kết nối | Đọc tệp đã chọn, tạo tệp Markdown | OAuth client của Google |
@@ -206,6 +208,20 @@ Agent chỉ được **thu hẹp** base, không được nới rộng:
 - Plugin chỉ có agent vẫn cần `entry`. Một `main.js` rỗng là đủ.
 - Agent của plugin hiện trong ô chọn khi plugin đang bật. Tắt hoặc gỡ plugin thì phiên đang dùng agent đó quay về Chat, Agent hoặc Code theo base.
 - Ba agent của app (`chat`, `agent`, `code`) cũng là tệp cùng định dạng, nằm trong `src-tauri/agents/`.
+
+### Model quyết định (`decision`)
+
+Khai một model quyết định để người dùng đặt vào ổ cắm ở **Cookbook → Phòng thử**. Loại model này không viết chữ, chỉ chọn trong các đáp án cho sẵn kèm xác suất.
+
+~~~json
+"decision": { "url": "http://127.0.0.1:11434/v1/systemone", "model": "kev:4b-q4_K_M", "key": "api_key" }
+~~~
+
+- `url`: địa chỉ nhận định dạng System One, dùng chung cho Ollama (từ 0.35), Ollaya và TypeSafe. Phải là HTTPS, hoặc HTTP trên chính máy này.
+- `model`: tên model. Cài đặt có khoá `model` sẽ thay tên này. Cài đặt `device` bằng `GPU` cho model Ollama chạy trên GPU; mặc định chạy CPU.
+- `key` (tuỳ chọn): khoá của một cài đặt kiểu `secret`, app gửi dưới dạng Bearer.
+
+App tự gọi model, mã của plugin không thấy câu hỏi. App xem model chạy ở đâu theo địa chỉ và tên model, không theo lời khai của plugin: model online nhận câu đã che, bị chặn khi bật "chỉ chạy trên máy", và mọi lần gọi có trong nhật ký mạng. Tắt, gỡ plugin, hoặc model lỗi thì app dùng lại model mặc định. Chi tiết và số đo: [docs/agent-web.md](agent-web.md#model-ra-quyết-định).
 
 ### Các hàm export
 

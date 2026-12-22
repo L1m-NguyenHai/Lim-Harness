@@ -32,7 +32,7 @@ Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyê
 
 Desktop không gửi các tác vụ nền sau tới model online, vì các lời gọi này không qua bước xem lại:
 - tự ghi memory;
-- gọi model quyết định cho lượt Agent;
+- gọi model quyết định cho lượt Agent, trừ khi bạn tự bật một model quyết định online (Jev) trong **Cookbook → Phòng thử**. Khi đó app che câu hỏi như với model chat online, không gửi câu có khoá hay mật khẩu, và ghi nhật ký mạng. Lượt này không có trong mục **Xem bản đã gửi ra ngoài**. Trang **Thử JSON** che mọi chữ trong yêu cầu, kể cả tên đáp án, và cho xem bản đã che trước khi gửi;
 - soạn bản nháp cho plugin;
 - soạn báo cáo.
 

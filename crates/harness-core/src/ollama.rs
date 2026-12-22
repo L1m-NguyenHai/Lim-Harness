@@ -5,6 +5,8 @@ use std::{io, time::Duration};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use tokio_util::io::StreamReader;
 
+/// Models the app derives from an installed one, to change its defaults; not listed.
+pub const DERIVED: &str = "openharness-";
 pub const BASE: &str = "http://127.0.0.1:11434";
 const MAX_FRAME_BYTES: u64 = 1_000_000;
 
@@ -43,14 +45,19 @@ impl Ollama {
     }
 
     pub async fn model_names(&self) -> Result<Vec<String>, String> {
-        self.names("/api/tags").await
+        self.names("/api/tags", true).await
+    }
+
+    /// Models that can answer: decision models only pick from given answers.
+    pub async fn answering_model_names(&self) -> Result<Vec<String>, String> {
+        self.names("/api/tags", false).await
     }
 
     pub async fn running_model_names(&self) -> Result<Vec<String>, String> {
-        self.names("/api/ps").await
+        self.names("/api/ps", true).await
     }
 
-    async fn names(&self, path: &str) -> Result<Vec<String>, String> {
+    async fn names(&self, path: &str, all: bool) -> Result<Vec<String>, String> {
         let response = self
             .client
             .get(format!("{}{path}", self.base))
@@ -70,7 +77,9 @@ impl Ollama {
             .ok_or("Ollama không trả danh sách models")?;
         Ok(models
             .iter()
+            .filter(|model| all || model["capabilities"] != json!(["decision"]))
             .filter_map(|model| model["name"].as_str().map(str::to_owned))
+            .filter(|name| !name.starts_with(DERIVED))
             .collect())
     }
 

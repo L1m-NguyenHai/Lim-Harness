@@ -118,12 +118,12 @@ fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
     host.seed().unwrap();
     assert!(host.list().is_empty());
     let offered: Vec<String> = host.available().into_iter().map(|p| p.id).collect();
-    assert_eq!(offered, ["roles", "diagram", "papers", "github", "discord", "slack", "gdrive", "jira", "avatar"]);
+    assert_eq!(offered, ["roles", "diagram", "kev", "jev", "papers", "github", "discord", "slack", "gdrive", "jira", "avatar"]);
     assert!(host.tool_specs().is_empty());
 
     install_all(&host);
     let ids: Vec<String> = host.list().into_iter().map(|p| p.id).collect();
-    assert_eq!(ids, ["avatar", "diagram", "discord", "gdrive", "github", "jira", "papers", "roles", "slack"]);
+    assert_eq!(ids, ["avatar", "diagram", "discord", "gdrive", "github", "jev", "jira", "kev", "papers", "roles", "slack"]);
     for info in host.list() {
         assert!(info.error.is_none(), "{}: {:?}", info.id, info.error);
         // Only plugins with an account have a status() to report.
@@ -166,7 +166,7 @@ fn the_base_set_installs_at_once_and_respects_what_was_turned_off() {
     host.install_bundled("roles").unwrap();
     host.set_enabled("roles", false).unwrap();
     let added: Vec<String> = host.install_base().unwrap().into_iter().map(|m| m.id).collect();
-    assert_eq!(added, ["diagram", "papers", "github", "avatar"]);
+    assert_eq!(added, ["diagram", "kev", "papers", "github", "avatar"]);
     assert!(!host.list().iter().find(|p| p.id == "roles").unwrap().enabled);
     // Plugins that need an account are the person's own choice.
     assert!(host.available().iter().all(|p| p.category == Some(manifest::Category::Connect)));
@@ -1104,4 +1104,41 @@ fn papers_errors_say_what_to_do_and_private_values_stay_here() {
         host.override_origin(origin, &format!("http://{closed}"));
     }
     assert!(read(&host, "papers_search", json!({"query": "attention mechanism"})).unwrap_err().contains("Không kết nối được"));
+}
+
+#[test]
+fn a_decision_model_is_declared_and_follows_the_plugin() {
+    let good = json!({"url": "http://127.0.0.1:11434/v1/systemone", "model": "kev:4b"});
+    let parse = |decision: Value| {
+        let mut m = manifest("kev", json!({}), json!([]));
+        m["decision"] = decision;
+        Manifest::parse(&m.to_string())
+    };
+    assert!(parse(good).is_ok());
+    for bad in [
+        json!({"url": "http://192.168.1.5/v1/systemone", "model": "x"}),
+        json!({"url": "http://127.0.0.1.example.com/v1", "model": "x"}),
+        json!({"url": "https://me:pw@example.com/v1", "model": "x"}),
+        json!({"url": "https://example.com/v1?key=1", "model": "x"}),
+        json!({"url": "https://example.com/v1", "model": " "}),
+        json!({"url": "https://example.com/v1", "model": "x", "key": "api_key"}),
+        json!({"url": "https://example.com/v1", "model": "x", "local": true}),
+    ] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
+
+    let dir = temp();
+    let (host, _) = host(&dir.0);
+    install_all(&host);
+    let find = |id: &str| host.decisions().into_iter().find(|m| m.plugin == id);
+    let kev = find("kev").unwrap();
+    assert!(kev.model == "kev:4b-q4_K_M" && !kev.gpu && kev.key.is_none());
+    host.configure("kev", "model", Some("kev:0.8b-q8_0")).unwrap();
+    host.configure("kev", "device", Some("GPU")).unwrap();
+    assert!(find("kev").is_some_and(|m| m.model == "kev:0.8b-q8_0" && m.gpu));
+    assert_eq!(find("jev").unwrap().key.as_deref(), Some(""), "needs a key and has none");
+    host.configure("jev", "api_key", Some("k-1")).unwrap();
+    assert_eq!(find("jev").unwrap().key.as_deref(), Some("k-1"));
+    host.set_enabled("kev", false).unwrap();
+    assert!(find("kev").is_none());
 }

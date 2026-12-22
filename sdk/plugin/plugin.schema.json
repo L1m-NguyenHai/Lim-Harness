@@ -42,6 +42,17 @@
         "languages": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Code block languages the panel shows, e.g. mermaid: these blocks get a button that opens the panel." }
       }
     },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "model"],
+      "description": "A decision model in the System One format that the person can put in the app's decision slot (Cookbook → Phòng thử). The app makes the call: docs/plugins.md, Decision.",
+      "properties": {
+        "url": { "type": "string", "pattern": "^(https://|http://(127\\.0\\.0\\.1|localhost|\\[::1\\])[:/])", "description": "HTTPS, or HTTP on this machine, e.g. http://127.0.0.1:11434/v1/systemone" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Model name; a setting with key model overrides it" },
+        "key": { "type": "string", "description": "Key of the secret setting sent as a Bearer token" }
+      }
+    },
     "listener": {
       "type": "object",
       "additionalProperties": false,

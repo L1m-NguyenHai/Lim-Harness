@@ -189,7 +189,7 @@ pub async fn agent_setup_status(state: State<'_, Arc<Runtime>>) -> Result<Value,
 
 #[tauri::command]
 pub async fn list_models(state: State<'_, Arc<Runtime>>) -> Result<Vec<String>, String> {
-    state.ollama.model_names().await
+    state.ollama.answering_model_names().await
 }
 
 #[tauri::command]

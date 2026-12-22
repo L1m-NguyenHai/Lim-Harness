@@ -108,7 +108,7 @@ fn decision_live() {
     let mut right = 0;
     for (question, action, site) in cases {
         let started = std::time::Instant::now();
-        let intent = tauri::async_runtime::block_on(decide(&runtime, &model_name, thinks, 8192, question, &[])).expect("no decision");
+        let intent = tauri::async_runtime::block_on(decide(&runtime, "live", &model_name, thinks, 8192, question, &[])).expect("no decision");
         let ok = intent.action == action && (site.is_empty() || intent.query(question).to_lowercase().contains(site));
         right += ok as usize;
         println!("{question} -> {} {} | query {:?} | {} ms {}", intent.action, intent.kind, intent.query(question), started.elapsed().as_millis(), if ok { "" } else { "<--" });
@@ -130,7 +130,7 @@ fn decision_live() {
     ];
     let mut follow_right = 0;
     for (history, question, must, must_not) in &follow {
-        let intent = tauri::async_runtime::block_on(decide(&runtime, &model_name, thinks, 8192, question, history)).expect("no decision");
+        let intent = tauri::async_runtime::block_on(decide(&runtime, "live", &model_name, thinks, 8192, question, history)).expect("no decision");
         let text = format!("{} {}", intent.subject, intent.query(question)).to_lowercase();
         let ok = must.is_none_or(|m| text.contains(m)) && must_not.is_none_or(|m| !text.contains(m));
         follow_right += ok as usize;
@@ -149,7 +149,7 @@ fn decision_live() {
     ];
     let mut ask_right = 0;
     for (history, question, action) in asks {
-        let intent = tauri::async_runtime::block_on(decide(&runtime, &model_name, thinks, 8192, question, history)).expect("no decision");
+        let intent = tauri::async_runtime::block_on(decide(&runtime, "live", &model_name, thinks, 8192, question, history)).expect("no decision");
         let ok = intent.action == action;
         ask_right += ok as usize;
         println!("{question} -> {} | query {:?} {}", intent.action, intent.query(question), if ok { "" } else { "<--" });

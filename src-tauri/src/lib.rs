@@ -9,6 +9,7 @@ mod embed;
 mod images;
 mod memory;
 mod memory_runtime;
+mod decision;
 mod memory_gate;
 mod ner;
 mod panels;
@@ -173,6 +174,11 @@ pub fn run() {
             runtime::list_models,
             runtime::list_running_models,
             runtime::agent_setup_status,
+            decision::decision_models,
+            decision::decision_select,
+            decision::decision_cases,
+            decision::decision_try,
+            decision::decision_send,
             runtime::install_ollama,
             searxng::install_searxng,
             searxng::start_searxng,

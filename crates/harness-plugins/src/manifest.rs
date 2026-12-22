@@ -51,6 +51,24 @@ pub struct Manifest {
     /// A page the app shows in its own window (`panel.html`), sandboxed: see `docs/plugins.md`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<Panel>,
+    /// A decision model the person can put in place of the app's own: see `docs/plugins.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Decision>,
+}
+
+/// A model that picks answers with probabilities instead of writing text, spoken to in the
+/// System One format (TypeSafe Jev, Ollama and Ollaya share it). Only declared: the app makes the
+/// call, so it can tell a model on this machine from an online one, and mask what goes online.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Decision {
+    /// HTTPS, or HTTP on this machine.
+    pub url: String,
+    /// The model's name; a setting with key `model` overrides it.
+    pub model: String,
+    /// The secret setting sent as a Bearer token.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -412,6 +430,21 @@ impl Manifest {
             }
             if setting.kind == SettingKind::Select && setting.options.is_empty() {
                 return Err(format!("Cài đặt {} cần danh sách options.", setting.key));
+            }
+        }
+        if let Some(decision) = &self.decision {
+            let local = harness_privacy::is_loopback(&decision.url);
+            let url_ok = url::Url::parse(&decision.url).is_ok_and(|u| {
+                u.host_str().is_some() && u.username().is_empty() && u.password().is_none() && u.query().is_none() && (u.scheme() == "https" || u.scheme() == "http" && local)
+            });
+            if !url_ok {
+                return Err("decision.url phải là địa chỉ HTTPS, hoặc HTTP trên máy này.".into());
+            }
+            if decision.model.trim().is_empty() || decision.model.len() > 200 {
+                return Err("decision.model cần từ 1 đến 200 byte.".into());
+            }
+            if !decision.key.is_empty() && !self.setting(&decision.key).is_some_and(|s| s.kind == SettingKind::Secret) {
+                return Err("decision.key phải là một cài đặt kiểu secret.".into());
             }
         }
         let mut actions = std::collections::HashSet::new();
