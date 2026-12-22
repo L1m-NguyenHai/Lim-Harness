@@ -119,7 +119,7 @@ fn an_online_model_gets_the_message_masked_and_never_a_key() {
     tauri::async_runtime::block_on(ask(&runtime, &cloud, "s", "gửi mail cho lan.pham@example.test giúp mình")).unwrap();
     let sent = sent.join().unwrap();
     assert!(!sent.contains("lan.pham") && sent.contains("[EMAIL_1]"), "{sent}");
-    let error = tauri::async_runtime::block_on(ask(&runtime, &cloud, "s", "token là sk-ant-REDACTED")).unwrap_err();
+    let error = tauri::async_runtime::block_on(ask(&runtime, &cloud, "s", "token là sk-ant-abcdefghijklmnopqrstuvwxyz")).unwrap_err();
     assert!(error.contains("khoá hoặc mật khẩu"), "{error}");
 }
 
