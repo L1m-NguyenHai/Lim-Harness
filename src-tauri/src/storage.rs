@@ -179,6 +179,9 @@ pub struct Message {
     /// Images sent with a user message (message_images); fetched one by one for display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<usize>,
+    /// The request this answer's turn sent to an online model is kept (`sent_request`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent: bool,
 }
 /// Every run setting of one session: its context window plus all inference parameters.
 #[derive(Clone, Serialize, Deserialize)]
@@ -216,6 +219,31 @@ pub struct Snapshot {
 pub struct Store {
     connection: Mutex<Connection>,
     path: std::path::PathBuf,
+    /// `PRAGMA data_version` at the last `changed_snapshot`: it moves when another connection
+    /// (the CLI) writes.
+    seen: std::sync::atomic::AtomicI64,
+}
+
+/// Turns the CLI left running when it was killed; none while a CLI is open.
+fn close_dead_cli_turns(connection: &Connection) -> Result<(), String> {
+    let running: bool = connection
+        .query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE status='running' AND origin='cli')", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if !running {
+        return Ok(());
+    }
+    let open = harness_store::chats::cli_dir().is_some_and(|dir| harness_store::chats::cli_open(&harness_store::chats::cli_lock(&dir)));
+    if open { Ok(()) } else { harness_store::chats::interrupt(connection, true, &now()) }
+}
+fn data_version(connection: &Connection) -> Result<i64, String> {
+    connection.query_row("PRAGMA data_version", [], |r| r.get(0)).map_err(|e| e.to_string())
+}
+/// A second run in a session breaks the one_running_session index.
+fn run_error(error: rusqlite::Error) -> String {
+    match error.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::ConstraintViolation) => "Phiên này đang có một lượt chạy, có thể ở CLI. Chờ lượt đó xong.".into(),
+        _ => error.to_string(),
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -242,17 +270,11 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {
         // Encrypted with SQLCipher; a plain database from before is converted here.
         let connection = harness_store::open(path)?;
-        // secure_delete: deleted rows are overwritten in the file, not only marked free.
-        connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-          CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),model TEXT NOT NULL,status TEXT NOT NULL,started TEXT NOT NULL,ended TEXT,error TEXT);
-          CREATE UNIQUE INDEX IF NOT EXISTS one_running_session ON runs(session_id) WHERE status='running';
-          CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),run_id TEXT REFERENCES runs(id),role TEXT NOT NULL,text TEXT NOT NULL,source TEXT NOT NULL,status TEXT,created TEXT NOT NULL,position INTEGER NOT NULL,sources TEXT,model TEXT,thinking TEXT NOT NULL DEFAULT '',metrics TEXT);
-          CREATE INDEX IF NOT EXISTS ordered_messages ON messages(session_id,position);
+        // Sessions, runs and messages, shared with the CLI.
+        harness_store::chats::prepare(&connection)?;
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS memory_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL,error TEXT,changed_count INTEGER NOT NULL DEFAULT 0);
-          CREATE TABLE IF NOT EXISTS memory_turn_targets(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,target TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS message_images(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,position INTEGER NOT NULL,mime TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(message_id,position));").map_err(|e| e.to_string())?;
+          CREATE TABLE IF NOT EXISTS memory_turn_targets(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,target TEXT NOT NULL);").map_err(|e| e.to_string())?;
         // The default memory store when no Obsidian vault is used (see memory.rs).
         connection.execute_batch(crate::memory::MEMORY_TABLE).map_err(|e| e.to_string())?;
         // Ranking signals stay outside the notes so recall never rewrites a file the user may be editing.
@@ -265,28 +287,13 @@ impl Store {
                 [],
             )
             .map_err(|e| e.to_string())?;
-        for migration in [
-            "ALTER TABLE messages ADD COLUMN model TEXT",
-            "ALTER TABLE messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''",
-            "ALTER TABLE messages ADD COLUMN metrics TEXT",
-            "ALTER TABLE messages ADD COLUMN steps TEXT",
-            "ALTER TABLE sessions ADD COLUMN config TEXT",
-            "ALTER TABLE sessions ADD COLUMN summary TEXT",
-            "ALTER TABLE sessions ADD COLUMN summary_until TEXT",
-        ] {
-            let _ = connection.execute(migration, []);
-        }
-        connection
-            .execute(
-                "UPDATE messages SET status='interrupted' WHERE status='running'",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
-        connection.execute("UPDATE runs SET status='interrupted',ended=?1,error='Ứng dụng đóng trước khi lượt hoàn tất' WHERE status='running'", [now()]).map_err(|e|e.to_string())?;
+        harness_store::chats::interrupt(&connection, false, &now())?;
+        close_dead_cli_turns(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
             // Absolute, so the memory store's own connection opens the same file.
             path: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+            seen: Default::default(),
         })
     }
     /// The database file (the memory store opens its own connection to it).
@@ -368,6 +375,19 @@ impl Store {
         db.execute("DELETE FROM privacy_log WHERE id <= (SELECT MAX(id) FROM privacy_log) - 2000", []).map_err(|e| e.to_string())?;
         Ok(())
     }
+    pub fn save_sent(&self, run: &str, body: &serde_json::Value) -> Result<(), String> {
+        harness_store::chats::save_sent(&*self.db()?, run, &body.to_string())
+    }
+    pub fn sent_answered(&self, run: &str) -> Result<(), String> {
+        harness_store::chats::sent_answered(&*self.db()?, run)
+    }
+    /// What a turn sent to its online model: `parts`, `values`, `tools` and `answered`.
+    pub fn sent_request(&self, run: &str) -> Result<Option<serde_json::Value>, String> {
+        let Some((body, answered)) = harness_store::chats::sent(&*self.db()?, run)? else { return Ok(None) };
+        let mut body: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        body["answered"] = answered.into();
+        Ok(Some(body))
+    }
     /// Newest first: (at, provider, model, counts JSON, ner, approved).
     pub fn privacy_log(&self, limit: usize) -> Result<Vec<serde_json::Value>, String> {
         let db = self.db()?;
@@ -399,6 +419,21 @@ impl Store {
             tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).map_err(|e|e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
+    }
+    /// The snapshot again when another program changed the database since the last one.
+    pub fn changed_snapshot(&self) -> Result<Option<Snapshot>, String> {
+        let version = {
+            let db = self.db()?;
+            close_dead_cli_turns(&db)?;
+            data_version(&db)?
+        };
+        if version == self.seen.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let snapshot = self.snapshot()?;
+        // The version from before the read: a write in between only causes one more refresh.
+        self.seen.store(version, std::sync::atomic::Ordering::Relaxed);
+        Ok(Some(snapshot))
     }
     pub fn snapshot(&self) -> Result<Snapshot, String> {
         let sessions = {
@@ -506,7 +541,7 @@ impl Store {
     }
     pub fn messages(&self, session: &str) -> Result<Vec<Message>, String> {
         let db = self.db()?;
-        let mut stmt=db.prepare("SELECT m.id,m.role,m.text,m.source,m.run_id,m.status,m.sources,m.model,m.thinking,m.metrics,CASE WHEN m.role='assistant' AND m.status='failed' THEN r.error END,m.steps,(SELECT COUNT(*) FROM message_images i WHERE i.message_id=m.id) FROM messages m LEFT JOIN runs r ON r.id=m.run_id WHERE m.session_id=?1 ORDER BY m.position,m.rowid").map_err(|e|e.to_string())?;
+        let mut stmt=db.prepare("SELECT m.id,m.role,m.text,m.source,m.run_id,m.status,m.sources,m.model,m.thinking,m.metrics,CASE WHEN m.role='assistant' AND m.status='failed' THEN r.error END,m.steps,(SELECT COUNT(*) FROM message_images i WHERE i.message_id=m.id),(m.role='assistant' AND EXISTS(SELECT 1 FROM sent_requests q WHERE q.run_id=m.run_id)) FROM messages m LEFT JOIN runs r ON r.id=m.run_id WHERE m.session_id=?1 ORDER BY m.position,m.rowid").map_err(|e|e.to_string())?;
         let rows = stmt
             .query_map([session], |r| {
                 let raw: Option<String> = r.get(6)?;
@@ -527,6 +562,7 @@ impl Store {
                     error: r.get(10).unwrap_or(None),
                     steps: r.get::<_, Option<String>>(11).unwrap_or(None).and_then(|s| serde_json::from_str(&s).ok()),
                     images: r.get::<_, i64>(12).ok().filter(|n| *n > 0).map(|n| n as usize),
+                    sent: r.get(13)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -635,6 +671,7 @@ impl Store {
     /// without, older backups go too, since they hold what is being erased.
     pub fn reset_data(&self, keep_backup: bool) -> Result<Option<String>, String> {
         let mut db = self.db()?;
+        close_dead_cli_turns(&db)?;
         let running: i64 = db
             .query_row("SELECT COUNT(*) FROM runs WHERE status='running'", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -689,6 +726,7 @@ impl Store {
     }
     pub fn delete_session(&self, session: &str) -> Result<Option<Session>, String> {
         let mut db = self.db()?;
+        close_dead_cli_turns(&db)?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -807,7 +845,7 @@ impl Store {
         images: &[crate::images::Image],
     ) -> Result<(Message, Message), String> {
         let mut db = self.db()?;
-        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
         let exists: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)",
@@ -830,7 +868,7 @@ impl Store {
             "INSERT INTO runs(id,session_id,model,status,started) VALUES(?1,?2,?3,'running',?4)",
             params![run, session, model, timestamp],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(run_error)?;
         let user = Message {
             id: Uuid::new_v4().to_string(),
             role: "user".into(),
@@ -845,6 +883,7 @@ impl Store {
             error: None,
             steps: None,
             images: (!images.is_empty()).then_some(images.len()),
+            sent: false,
         };
         let assistant = Message {
             id: Uuid::new_v4().to_string(),
@@ -860,6 +899,7 @@ impl Store {
             error: None,
             steps: None,
             images: None,
+            sent: false,
         };
         for (offset, message) in [&user, &assistant].iter().enumerate() {
             tx.execute("INSERT INTO messages(id,session_id,run_id,role,text,source,status,created,position,model,thinking) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'')",params![message.id,session,run,message.role,message.text,message.source,message.status,timestamp,position+offset as i64,message.model]).map_err(|e|e.to_string())?;
@@ -1001,7 +1041,7 @@ impl Store {
     ) -> Result<Message, String> {
         {
             let mut db = self.db()?;
-            let tx = db.transaction().map_err(|e| e.to_string())?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
             let status: Option<String> = tx
                 .query_row(
                     "SELECT status FROM messages WHERE id=?1 AND session_id=?2 AND role='assistant'",
@@ -1028,7 +1068,7 @@ impl Store {
                 "INSERT INTO runs(id,session_id,model,status,started) VALUES(?1,?2,?3,'running',?4)",
                 params![run, session, model, now()],
             )
-            .map_err(|_| "Phiên này đang có một lượt chạy".to_string())?;
+            .map_err(run_error)?;
             tx.execute(
                 "UPDATE messages SET status='running',run_id=?2 WHERE id=?1",
                 params![message_id, run],
@@ -1243,6 +1283,57 @@ mod delete_tests {
             .iter()
             .all(|s| s.id != idle));
         drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_answer_says_its_request_is_kept_until_the_chat_is_deleted() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let session = store.create_session().unwrap().id;
+        store.begin(&session, "run", "x-cloud", "chào chị Lan").unwrap();
+        assert!(store.messages(&session).unwrap().iter().all(|m| !m.sent));
+        store.save_sent("run", &serde_json::json!({"parts": [], "values": {}, "tools": 0})).unwrap();
+        let flags: Vec<_> = store.messages(&session).unwrap().iter().map(|m| (m.role.clone(), m.sent)).collect();
+        assert_eq!(flags, [("user".to_string(), false), ("assistant".to_string(), true)]);
+        assert_eq!(store.sent_request("run").unwrap().unwrap()["answered"], false);
+        store.sent_answered("run").unwrap();
+        assert_eq!(store.sent_request("run").unwrap().unwrap()["answered"], true);
+        let answer = store.messages(&session).unwrap().remove(1);
+        store.finish(&session, &answer, "completed", None).unwrap();
+        store.delete_session(&session).unwrap();
+        assert!(store.sent_request("run").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_cli_turn_shows_up_and_blocks_a_second_one() {
+        let dir = std::env::temp_dir().join(format!("lim-cli-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.sqlite3");
+        let store = Store::open(&file).unwrap();
+        store.changed_snapshot().unwrap();
+        assert!(store.changed_snapshot().unwrap().is_none(), "nothing new");
+        store.create_session().unwrap();
+        assert!(store.changed_snapshot().unwrap().is_none(), "the app's own writes are not news");
+
+        // What the CLI writes, through a connection of its own: a partial config with the folder.
+        let cli = harness_store::open(&file).unwrap();
+        cli.execute_batch("INSERT INTO sessions(id,title,created,updated,config) VALUES('c','từ CLI','2026-12-22T00:00:00Z','2099-01-01T00:00:00Z','{\"agentWorkspace\":\"D:/du-an\"}');
+          INSERT INTO runs(id,session_id,model,status,started,origin) VALUES('r','c','qwen3:4b','completed','','cli');
+          INSERT INTO messages(id,session_id,run_id,role,text,source,status,created,position,model,metrics,steps) VALUES('u','c','r','user','hỏi','user','completed','',0,NULL,NULL,NULL),
+          ('a','c','r','assistant','đáp','model','completed','',1,'qwen3:4b','{\"totalDurationMs\":1500,\"tokensPerSecond\":null,\"mode\":\"Plan\"}','[{\"id\":\"s\",\"tool\":\"cli\",\"title\":\"Đọc a.rs\",\"args\":{},\"status\":\"done\",\"output\":\"\"}]');").unwrap();
+        let session = store.changed_snapshot().unwrap().expect("the CLI's chat").sessions.remove(0);
+        assert_eq!((session.id.as_str(), session.messages.len()), ("c", 2));
+        let config = session.config.unwrap();
+        assert_eq!((config.settings.agent_workspace.as_str(), config.settings.num_predict), ("D:/du-an", 2048));
+        assert_eq!(session.messages[1].metrics.as_ref().unwrap().total_duration_ms, Some(1500));
+        assert_eq!(session.messages[1].steps.as_ref().unwrap()[0]["title"], "Đọc a.rs");
+
+        cli.execute_batch("INSERT INTO runs(id,session_id,model,status,started,origin) VALUES('live','c','m','running','','cli');").unwrap();
+        assert!(store.begin("c", "x", "m", "hi").err().unwrap().contains("CLI"));
+        // No CLI turn is running once its process is gone; the app closes it and carries on.
+        cli.execute_batch("UPDATE runs SET status='interrupted' WHERE id='live';").unwrap();
+        store.begin("c", "x", "m", "hi").unwrap();
+        drop((store, cli));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

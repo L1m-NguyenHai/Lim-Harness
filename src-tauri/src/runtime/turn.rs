@@ -288,7 +288,13 @@ pub(crate) async fn run_turn(
                     let slug = model.strip_prefix(chatgpt::MODEL_PREFIX).ok_or("Model ChatGPT không hợp lệ.")?;
                     // The answer speaks in placeholders; real values are put back here, on the machine.
                     let mut restore = runtime.privacy.shield.restorer(&session);
+                    let request = json!({"messages": [{"role": "user", "content": cloud.outgoing}]});
+                    runtime.store.save_sent(&run, &runtime.privacy.shield.sent(&session, &request))?;
+                    let mut answered = false;
                     cloud.access.respond(slug, &cloud.outgoing, cloud.reasoning_effort.as_deref(), |delta| {
+                        if !std::mem::replace(&mut answered, true) {
+                            runtime.store.sent_answered(&run)?;
+                        }
                         let delta = restore.push_content(delta);
                         content.push_str(&delta);
                         emit(&channel, &run, &session, &mut sequence, json!({"type":"text_delta","delta":delta}))
@@ -1336,6 +1342,7 @@ mod history_tests {
             error: None,
             steps: None,
             images: None,
+            sent: false,
         }
     }
     #[test]

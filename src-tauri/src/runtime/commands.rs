@@ -11,6 +11,12 @@ pub fn get_snapshot(state: State<'_, Arc<Runtime>>) -> Result<Snapshot, String> 
     state.store.snapshot()
 }
 
+/// For the CLI's chats: the snapshot when something outside the app changed the database, else null.
+#[tauri::command]
+pub async fn get_changed_snapshot(state: State<'_, Arc<Runtime>>) -> Result<Option<Snapshot>, String> {
+    state.store.changed_snapshot()
+}
+
 #[tauri::command]
 pub fn create_session(state: State<'_, Arc<Runtime>>) -> Result<Session, String> {
     state.store.create_session()

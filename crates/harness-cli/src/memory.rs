@@ -8,8 +8,10 @@ use harness_memory::{
     recall::{self, select_hits},
     vault::VaultHit,
 };
+use crate::tui::{Row, Tone};
+use harness_store::chats::desktop_db;
 use rusqlite::OptionalExtension;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const HELP: &str = "\
 Bộ nhớ (dùng chung với app desktop: vault Obsidian hoặc DB của app)
@@ -51,14 +53,6 @@ pub fn accept(store: &Store, target: &str, prefix: &str) -> Result<MemoryRecord,
 /// Bytes of memory context per turn; the CLI chat context is 8192 tokens.
 const BUDGET: usize = 6000;
 const SETTING: &str = "memory_target";
-
-/// The app's database: `%APPDATA%\dev.lim.harness\harness.sqlite3`, or `LIM_HARNESS_DESKTOP_DB`.
-fn desktop_db() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("LIM_HARNESS_DESKTOP_DB") {
-        return Some(PathBuf::from(path));
-    }
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("dev.lim.harness").join("harness.sqlite3"))
-}
 
 /// The desktop app's memory target and whether it lets chats use memory, read-only.
 fn desktop_target(db: &Path) -> Option<String> {
@@ -106,6 +100,69 @@ pub fn note_usage(store: &Store, target: &str, hits: &[VaultHit], answer: &str) 
     if !recalled.is_empty() {
         harness_memory::recall::Index::record_usage(store, target, &recalled, &cited);
     }
+}
+
+const NO_STORE: &str = "Bộ nhớ đang tắt hoặc chưa chọn kho. Mở app để chọn, hoặc chạy: open-harness memory use ĐƯỜNG-DẪN-VAULT";
+
+/// `/memory`: the memories in use, as the chat prints them.
+pub fn panel(store: &Store) -> Result<Vec<Row>, String> {
+    let Some((target, _)) = target(store)? else {
+        return Ok(vec![vec![(Tone::Muted, NO_STORE.into())]]);
+    };
+    let list = memory::list(&target)?;
+    let mut rows = Vec::new();
+    for record in list.records.iter().filter(|r| r.status == "active") {
+        let pin = if record.pinned { "  ghim" } else { "" };
+        rows.push(vec![
+            (Tone::Muted, format!("{}  ", short(&record.id))),
+            (Tone::Bold, record.title.clone()),
+            (Tone::Muted, format!(" · {}{pin}", record.category)),
+        ]);
+        let content: String = record.content.chars().take(160).collect();
+        rows.push(vec![(Tone::Plain, format!("          {}", content.replace('\n', " ")))]);
+    }
+    if rows.is_empty() {
+        rows.push(vec![(Tone::Muted, "Chưa có ghi nhớ nào.".into())]);
+    } else {
+        rows.push(Vec::new());
+        rows.push(vec![(Tone::Muted, "/memory show ID xem đủ · /memory forget ID thu hồi".into())]);
+    }
+    if !list.diagnostics.is_empty() {
+        rows.push(vec![(Tone::Orange, format!("{} tệp trong kho bị lỗi, xem trong app.", list.diagnostics.len()))]);
+    }
+    Ok(rows)
+}
+
+/// `/memory show ID`.
+pub fn panel_one(store: &Store, id: &str) -> Result<Vec<Row>, String> {
+    let record = lookup(store, id)?;
+    let state = if record.status == "active" { "" } else { " · đã thu hồi" };
+    let mut rows = vec![
+        vec![(Tone::Bold, record.title.clone()), (Tone::Muted, format!(" · {}{state}", record.category))],
+        vec![(Tone::Muted, format!("{} · cập nhật {}", record.id, record.updated_at))],
+        Vec::new(),
+    ];
+    rows.extend(record.content.lines().map(|line| vec![(Tone::Plain, line.to_string())]));
+    Ok(rows)
+}
+
+pub fn lookup(store: &Store, id: &str) -> Result<MemoryRecord, String> {
+    find(&target(store)?.ok_or(NO_STORE)?.0, id)
+}
+
+/// Retracts a memory the user confirmed in the chat; returns its title.
+pub fn forget(store: &Store, id: &str) -> Result<String, String> {
+    let (target, _) = target(store)?.ok_or(NO_STORE)?;
+    let record = find(&target, id)?;
+    if record.status != "active" {
+        return Err("Ghi nhớ này đã được thu hồi.".into());
+    }
+    retract(&target, &record)?;
+    Ok(record.title)
+}
+
+fn short(id: &str) -> &str {
+    &id[..8.min(id.len())]
 }
 
 fn line(record: &MemoryRecord) -> String {

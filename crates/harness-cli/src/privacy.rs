@@ -1,6 +1,7 @@
 //! `open-harness privacy`: the filter in front of online models (`crates/harness-privacy`),
 //! shared with the desktop app (same NER install and settings).
 use crate::store::Store;
+use crate::tui::{Row, Tone};
 use harness_privacy::{
     ner::{default_root, Config, Engine, Entities, Ner},
     Report, Shield,
@@ -33,6 +34,34 @@ Bộ lọc cho model online (Ollama -cloud, ChatGPT…)
 
 pub fn online(model: &str) -> bool {
     harness_privacy::is_online(model, harness_core::ollama::BASE)
+}
+
+/// `/privacy`: the local-only switch and the latest connections out of this machine.
+pub fn panel() -> Vec<Row> {
+    let on = harness_privacy::network::local_only();
+    let mut rows = vec![
+        vec![
+            (Tone::Plain, "Chỉ chạy trên máy: ".into()),
+            if on { (Tone::Green, "bật (không kết nối ra ngoài)".into()) } else { (Tone::Bold, "tắt".into()) },
+        ],
+        Vec::new(),
+    ];
+    let recent = harness_privacy::network::recent(12);
+    if recent.is_empty() {
+        rows.push(vec![(Tone::Muted, "Chưa có kết nối ra ngoài nào.".into())]);
+    }
+    for entry in recent {
+        let blocked = entry.outcome == "blocked";
+        let kinds = if entry.kinds.is_empty() { String::new() } else { format!(" · {}", entry.kinds.join(", ")) };
+        rows.push(vec![
+            (Tone::Muted, format!("{:<15}{:<9}", when(entry.at as i64), if entry.surface == "desktop" { "app" } else { entry.surface.as_str() })),
+            if blocked { (Tone::Red, "đã chặn  ".into()) } else { (Tone::Green, "đã gửi   ".into()) },
+            (Tone::Plain, format!("{} · {}{kinds}", entry.purpose.map_or("?", |p| p.label()), entry.target)),
+        ]);
+    }
+    rows.push(Vec::new());
+    rows.push(vec![(Tone::Muted, format!("/privacy local-only {} để {}, áp dụng cho cả app", if on { "off" } else { "on" }, if on { "tắt" } else { "bật" }))]);
+    rows
 }
 
 fn ner() -> Arc<Ner> {
@@ -208,7 +237,7 @@ fn short(revision: &str) -> &str {
     &revision[..revision.len().min(12)]
 }
 
-fn when(unix: i64) -> String {
+pub(crate) fn when(unix: i64) -> String {
     let age = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) - unix;
     match age {
         ..=59 => "vừa xong".into(),

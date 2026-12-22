@@ -16,6 +16,7 @@ import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
 import { CONTEXT_SIZES, core, native, defaultInference, browser, builtinAgents } from "./core";
+import SentCompare from "./SentCompare";
 import type { AgentOption, ChatGptModel, InferenceSettings, ProviderModel, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
@@ -190,6 +191,8 @@ export default function App() {
   const [pendingDelete, setPendingDelete] = useState("");
   const [streamMeta, setStreamMeta] = useState<Record<string, { startedAt: number; chars: number; usage?: RunUsage; compacting?: boolean }>>({});
   const runLock = useRef(new Set<string>());
+  const sessionIds = useRef<string[]>([]);
+  sessionIds.current = state.sessions.map((s) => s.id);
   const sessionChange = useRef(false);
   const attachmentRequest = useRef(0);
   const [vaultPath, setVaultPath] = useState("");
@@ -367,6 +370,33 @@ export default function App() {
     void loadCore();
     return () => { alive = false; };
   }, [loaded]);
+
+  // The CLI keeps its chats in the same database: show what it wrote while the app is open.
+  useEffect(() => {
+    if (!native || !ready) return;
+    let checking = false;
+    const refresh = async () => {
+      if (checking || document.hidden) return;
+      checking = true;
+      const before = new Set(sessionIds.current);
+      try {
+        const snapshot = await core.changedSnapshot();
+        // Sessions answering here keep the streamed copy; ones created or deleted meanwhile stay so.
+        if (snapshot) setState((c) => {
+          const fresh = new Set(snapshot.sessions.map((s) => s.id));
+          const now = new Set(c.sessions.map((s) => s.id));
+          return { ...c, sessions: [
+            ...c.sessions.filter((s) => !fresh.has(s.id)),
+            ...snapshot.sessions.filter((s) => now.has(s.id) || !before.has(s.id)).map((s) => runLock.current.has(s.id) ? c.sessions.find((o) => o.id === s.id) ?? s : s),
+          ] };
+        });
+      } catch { /* The next check tries again. */ } finally { checking = false; }
+    };
+    const timer = window.setInterval(() => void refresh(), 3000);
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", onFocus); };
+  }, [ready]);
 
   async function refreshModels() {
     setModelError("");
@@ -1067,6 +1097,7 @@ export default function App() {
                             {!isUser && m.metrics && (m.status === "completed" || m.status === "truncated") && formatMetrics(m.metrics, effective.numPredict) && (
                               <small className="message-metrics" title={metricsDetail(m.metrics, effective.numPredict)}>{formatMetrics(m.metrics, effective.numPredict)}</small>
                             )}
+                            {!isUser && m.sent && !!m.runId && !isRunning && <SentCompare runId={m.runId} model={modelLabel} />}
                             {!!m.sources?.length && <details className="message-sources"><summary>Nguồn từ Obsidian · {m.sources[0].title}{m.sources.length > 1 ? ` +${m.sources.length - 1}` : ""}</summary>{m.sources.map((source, i) => <div key={source.path}><strong>[vault:{i + 1}] {source.title}</strong><small>{source.path}{source.memoryId ? ` · memory ${source.memoryId} · bản ${source.revision?.slice(0, 12) ?? ""}` : ""}</small><p>{source.excerpt}</p></div>)}</details>}
                             <button
                               className="message-copy"

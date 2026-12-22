@@ -115,6 +115,10 @@ pub(crate) async fn stream_from(
     let mut masked = request.clone();
     let online = crate::privacy::guard(runtime, session, model, &mut masked).await?;
     let mut restore = online.then(|| runtime.privacy.shield.restorer(session));
+    if online {
+        runtime.store.save_sent(run, &runtime.privacy.shield.sent(session, &masked))?;
+    }
+    let mut unanswered = online;
     let frames: harness_core::providers::Frames = if crate::providers::is_provider_model(model) {
         if path != "/api/chat" {
             return Err("Model của nhà cung cấp chỉ nhận hội thoại dạng chat.".into());
@@ -126,6 +130,9 @@ pub(crate) async fn stream_from(
     pin_mut!(frames);
     while let Some(frame) = frames.next().await {
         let mut frame = frame?;
+        if std::mem::take(&mut unanswered) {
+            runtime.store.sent_answered(run)?;
+        }
         if let Some(split) = split.as_deref_mut() {
             raw_frame(&mut frame, split);
         }

@@ -45,8 +45,11 @@ const APPROVAL: [&[u8]; 8] = [
     b"           ",
 ];
 
+pub(super) const WIDTH: u16 = 11;
+
+/// Room for the mascot beside the chat without squeezing the text.
 pub(super) fn fits(width: u16, height: u16) -> bool {
-    width >= 48 && height >= 17
+    width >= 90 && height >= 18
 }
 
 fn pixel(value: u8) -> Option<Color> {

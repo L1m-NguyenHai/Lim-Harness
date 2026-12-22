@@ -249,7 +249,7 @@ def main():
         for number in range(options.samples):
             width = [80, 120][number % 2]
             with ConPty(options.exe, workspace, root / f"data-{number}", width) as terminal:
-                first_frame = terminal.wait("OPEN HARNESS")
+                first_frame = terminal.wait("open-harness")
                 samples.append((first_frame - terminal.started) * 1000)
                 terminal.wait("Hỏi về mã")
                 if number < 2:
@@ -259,14 +259,14 @@ def main():
                     terminal.wait("duyệt chỉnh sửa", marker)
                     terminal.key(0x28)
                     terminal.key(13, 13)
-                    terminal.wait("BUILD", marker)
+                    terminal.wait("Build", marker)
                     marker = terminal.mark()
                     terminal.type("@")
                     terminal.wait("ghi-chú.md", marker)
                     terminal.key(27, 27)
                     marker = terminal.mark()
                     terminal.resize(120 if width == 80 else 80)
-                    terminal.wait("OPEN HARNESS", marker)
+                    terminal.wait("open-harness", marker)
                 terminal.exit()
         if options.model:
             for number in range(options.model_samples):

@@ -21,6 +21,8 @@ use ratatui::{
     Frame, Terminal,
 };
 use tokio::sync::mpsc;
+
+use crate::store::Entry;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod mascot;
@@ -75,12 +77,28 @@ impl Theme {
 }
 const MENU_SIZE: usize = 7;
 
-const SLASH: [(&str, &str); 8] = [
+/// How a piece of a panel row is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Bold,
+    Muted,
+    Green,
+    Orange,
+    Red,
+}
+
+/// One row of a panel (`/memory`, `/privacy`) printed in the chat.
+pub type Row = Vec<(Tone, String)>;
+
+const SLASH: [(&str, &str); 10] = [
     ("/new", "Tạo phiên"),
     ("/sessions", "Mở lại phiên"),
     ("/connect", "Kết nối ChatGPT, OpenCode Zen, OpenRouter…"),
     ("/models", "Chọn model (Ollama và nhà cung cấp đã kết nối)"),
     ("/cookbook", "Gợi ý model vừa máy, tải và dùng"),
+    ("/memory", "Xem hoặc thu hồi ghi nhớ"),
+    ("/privacy", "Xem những gì đã rời máy, bật chỉ chạy trên máy"),
     ("/mode", "Đổi chế độ Plan / Build"),
     ("/plugins", "Thêm, bật/tắt hoặc gỡ plugin"),
     ("/theme", "Nền tối, sáng hoặc theo terminal"),
@@ -119,6 +137,13 @@ pub enum Command {
     PluginAction { id: String, action: String },
     /// `/plugins install PATH`: a .zip or folder.
     PluginInstall(String),
+    /// `/memory`, or one memory with `/memory show ID`.
+    Memory(Option<String>),
+    /// `/memory forget ID`: ask first, then `MemoryForget`.
+    MemoryAsk(String),
+    MemoryForget(String),
+    /// `/privacy`, after switching local-only when a value is given.
+    Privacy(Option<bool>),
     /// `/theme`: keep the chosen background ("auto", "dark", "light").
     SetTheme(String),
     Quit,
@@ -138,8 +163,14 @@ pub enum Update {
     },
     Session {
         title: String,
-        history: Vec<(String, String)>,
+        history: Vec<Entry>,
     },
+    /// The app added to the open session: the whole conversation again.
+    History(Vec<Entry>),
+    /// A command's result, printed in the chat.
+    Panel { command: String, rows: Vec<Row> },
+    /// Confirm retracting one memory.
+    AskForget { id: String, title: String },
     Sessions(Vec<(String, String)>),
     /// Model picker rows: (model id, label).
     Models(Vec<(String, String)>),
@@ -187,6 +218,8 @@ enum MenuKind {
     Providers,
     /// What to do with a connected provider.
     ProviderActions,
+    /// `/memory forget ID`: keep or retract.
+    Forget,
     /// Ctrl+P: every command, filtered by what is typed.
     Palette,
 }
@@ -245,9 +278,14 @@ struct Approval {
     detail: String,
 }
 
+#[derive(Default)]
 struct Transcript {
     role: String,
     text: String,
+    /// A turn answered by an online model: its question gets a dashed bar.
+    online: bool,
+    /// Rows of a "panel" entry; `text` is the command.
+    rows: Vec<Row>,
 }
 
 pub struct UiState {
@@ -312,20 +350,14 @@ impl UiState {
         workspace: String,
         model: String,
         title: String,
-        history: Vec<(String, String)>,
+        history: Vec<Entry>,
     ) -> Self {
-        Self {
+        let mut ui = Self {
             workspace: safe(&workspace),
             branch: String::new(),
             model: safe(&model),
             title: safe(&title),
-            history: history
-                .into_iter()
-                .map(|(role, text)| Transcript {
-                    role,
-                    text: safe(&text),
-                })
-                .collect(),
+            history: Vec::new(),
             wrapped: Vec::new(),
             wrapped_count: 0,
             wrap_width: 0,
@@ -365,6 +397,42 @@ impl UiState {
             secret: None,
             connected: Default::default(),
             answer_meta: std::collections::HashMap::new(),
+        };
+        ui.load(history);
+        ui
+    }
+
+    /// Shows a stored conversation: questions, the steps of each answer, answers and who gave them.
+    pub fn load(&mut self, entries: Vec<Entry>) {
+        self.history.clear();
+        self.answer_meta.clear();
+        self.wrapped.clear();
+        self.wrapped_count = 0;
+        self.scroll = None;
+        for entry in entries {
+            let text = safe(&entry.text);
+            if entry.role == "user" {
+                self.history.push(Transcript { role: entry.role, text: question(&text), ..Default::default() });
+                continue;
+            }
+            if !entry.model.is_empty() && crate::privacy::online(&entry.model) {
+                if let Some(asked) = self.history.last_mut().filter(|last| last.role == "user") {
+                    asked.online = true;
+                }
+            }
+            if !entry.steps.is_empty() {
+                let steps: Vec<_> = entry.steps.iter().map(|step| safe(step).replace(['\n', '\t'], " ")).collect();
+                self.history.push(Transcript { role: "activity".into(), text: steps.join("\n"), ..Default::default() });
+            }
+            let mut meta = Vec::new();
+            if !entry.model.is_empty() {
+                meta.push(short_model(&safe(&entry.model)));
+                meta.extend((!entry.mode.is_empty()).then(|| safe(&entry.mode)));
+                meta.extend(entry.seconds.filter(|s| *s > 0.0).map(|s| format!("{} giây", decimal(s))));
+                meta.extend(entry.tokens_per_sec.filter(|s| *s > 0.0).map(|s| format!("{} tok/s", decimal(s))));
+            }
+            self.answer_meta.insert(self.history.len(), meta.join(" · "));
+            self.history.push(Transcript { role: entry.role, text, ..Default::default() });
         }
     }
 
@@ -436,7 +504,7 @@ impl UiState {
             Update::Activity(value) => {
                 let label = safe(&value).replace(['\n', '\t'], " ");
                 if self.activity.last() != Some(&label) {
-                    if self.activity.len() == 5 {
+                    if self.activity.len() == 40 {
                         self.activity.remove(0);
                     }
                     self.activity.push(label);
@@ -463,23 +531,33 @@ impl UiState {
             Update::Session { title, history } => {
                 self.title = safe(&title);
                 self.build = false;
-                self.answer_meta.clear();
-                self.history = history
-                    .into_iter()
-                    .map(|(role, text)| Transcript {
-                        role,
-                        text: safe(&text),
-                    })
-                    .collect();
-                self.wrapped.clear();
-                self.wrapped_count = 0;
+                self.load(history);
                 self.stream.clear();
                 self.activity.clear();
                 self.thinking.clear();
                 self.files.clear();
                 self.menu = None;
                 self.approval = None;
+            }
+            // A question already on its way is on screen but not stored yet; its turn catches up.
+            Update::History(entries) => {
+                if !self.busy {
+                    self.load(entries);
+                }
+            }
+            Update::Panel { command, rows } => {
+                self.notice.clear();
+                let rows = rows.into_iter().map(|row| row.into_iter().map(|(tone, text)| (tone, safe(&text))).collect()).collect();
+                self.history.push(Transcript { role: "panel".into(), text: safe(&command), rows, ..Default::default() });
                 self.scroll = None;
+            }
+            Update::AskForget { id, title } => {
+                let title = fit(&safe(&title), 60);
+                self.menu = Some(Menu::new(
+                    MenuKind::Forget,
+                    String::new(),
+                    vec![Choice { id: String::new(), label: "Giữ lại".into() }, Choice { id, label: format!("Thu hồi · {title}") }],
+                ));
             }
             Update::Sessions(entries) => {
                 let items = entries
@@ -523,7 +601,18 @@ impl UiState {
                 self.busy = true;
                 self.working = Some(safe(&text));
             }
-            Update::Model(model) => self.model = safe(&model),
+            Update::Model(model) => {
+                self.model = safe(&model);
+                // The first question picked the model: mark where its answer comes from.
+                if self.busy && self.stream.is_empty() {
+                    let online = crate::privacy::online(&self.model);
+                    if let Some(asked) = self.history.last_mut().filter(|last| last.role == "user") {
+                        asked.online = online;
+                    }
+                    self.wrapped.clear();
+                    self.wrapped_count = 0;
+                }
+            }
             Update::Files { query, paths } => {
                 if let Some(menu) = &mut self.menu {
                     if menu.kind == MenuKind::Files && menu.query == query {
@@ -552,18 +641,15 @@ impl UiState {
                         .activity
                         .drain(..)
                         .map(|label| {
-                            if label == "Model đang suy luận" {
+                            if label == crate::engine::THINKING {
                                 "Suy luận".into()
                             } else {
                                 label
                             }
                         })
                         .collect::<Vec<_>>()
-                        .join(" · ");
-                    self.history.push(Transcript {
-                        role: "activity".into(),
-                        text,
-                    });
+                        .join("\n");
+                    self.history.push(Transcript { role: "activity".into(), text, ..Default::default() });
                 }
                 if !self.stream.is_empty() {
                     let mut meta = vec![short_model(&self.model), if self.build { "Build".into() } else { "Plan".into() }];
@@ -577,6 +663,7 @@ impl UiState {
                     self.history.push(Transcript {
                         role: "assistant".into(),
                         text: std::mem::take(&mut self.stream),
+                        ..Default::default()
                     });
                 }
                 self.busy = false;
@@ -672,6 +759,26 @@ impl UiState {
                 self.dispatch(commands, Command::Models)
             }
             "/connect" => self.dispatch(commands, Command::Providers),
+            "/memory" => self.dispatch(commands, Command::Memory(None)),
+            other if other.starts_with("/memory ") => {
+                let mut words = other.split_whitespace().skip(1);
+                match (words.next(), words.next(), words.next()) {
+                    (Some("list"), None, _) => self.dispatch(commands, Command::Memory(None)),
+                    (Some("show"), Some(id), None) => self.dispatch(commands, Command::Memory(Some(id.into()))),
+                    (Some("forget"), Some(id), None) => self.dispatch(commands, Command::MemoryAsk(id.into())),
+                    _ => {
+                        self.notice = "Dùng /memory, /memory show ID hoặc /memory forget ID.".into();
+                        false
+                    }
+                }
+            }
+            "/privacy" => self.dispatch(commands, Command::Privacy(None)),
+            "/privacy local-only on" => self.dispatch(commands, Command::Privacy(Some(true))),
+            "/privacy local-only off" => self.dispatch(commands, Command::Privacy(Some(false))),
+            other if other.starts_with("/privacy ") => {
+                self.notice = "Dùng /privacy hoặc /privacy local-only on|off.".into();
+                false
+            }
             "/plugins" => {
                 self.notice = "Đang đọc danh sách plugin…".into();
                 self.dispatch(commands, Command::Plugins)
@@ -808,6 +915,11 @@ impl UiState {
                 MenuKind::Modes => {
                     self.set_mode(commands, id == "build");
                 }
+                MenuKind::Forget => {
+                    if !id.is_empty() {
+                        self.dispatch(commands, Command::MemoryForget(id));
+                    }
+                }
                 MenuKind::Plugins => {
                     let name = self.menu_label_of(&id);
                     let name = name.trim_start_matches(['✓', '○', '+', ' ']).split(" · ").next().unwrap_or(&id).trim().to_string();
@@ -868,6 +980,8 @@ impl UiState {
             self.history.push(Transcript {
                 role: "user".into(),
                 text: display,
+                online: crate::privacy::online(&self.model),
+                ..Default::default()
             });
             self.files.clear();
             self.clear_prompt();
@@ -939,6 +1053,7 @@ impl UiState {
                             self.history.push(Transcript {
                                 role: "tool".into(),
                                 text: format!("{decision} · {}", approval.title),
+                                ..Default::default()
                             });
                         }
                         self.scroll = None;
@@ -1034,7 +1149,7 @@ impl UiState {
                 // the picker and the keys go to the prompt.
                 _ if matches!(
                     menu.kind,
-                    MenuKind::Sessions | MenuKind::Modes | MenuKind::ProviderActions
+                    MenuKind::Sessions | MenuKind::Modes | MenuKind::ProviderActions | MenuKind::Forget
                 ) =>
                 {
                     self.menu = None;
@@ -1158,8 +1273,8 @@ impl UiState {
         if home {
             self.draw_home(frame, prompt_rows, menu_rows, prompt_width);
         } else {
-            // Header and its rule, the chat, an open menu, the prompt box with its status row,
-            // then one row of notices and key hints.
+            // Header and its rule, the chat, an open menu, one row of notices and key hints, then
+            // the prompt box with its status row. The mascot sits on the box's right edge.
             let areas = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
@@ -1167,33 +1282,42 @@ impl UiState {
                     Constraint::Length(1),
                     Constraint::Min(1),
                     Constraint::Length(menu_rows),
-                    Constraint::Length(prompt_rows),
                     Constraint::Length(1),
+                    Constraint::Length(prompt_rows),
                 ])
                 .split(full);
             self.draw_header(frame, areas[0]);
             frame.render_widget(Paragraph::new(Line::styled("─".repeat(usize::from(full.width)), muted)), areas[1]);
-            let chat = Rect { x: areas[2].x + 1, width: areas[2].width.saturating_sub(2), ..areas[2] };
+            let pet = mascot::fits(full.width, full.height);
+            let side = if pet { mascot::WIDTH + 2 } else { 0 };
+            let chat = Rect { x: areas[2].x + 1, width: areas[2].width.saturating_sub(2 + side), ..areas[2] };
             self.draw_transcript(frame, chat);
             if menu_rows > 0 {
-                self.draw_menu(frame, areas[3]);
+                self.draw_menu(frame, Rect { width: areas[3].width.saturating_sub(side), ..areas[3] });
+            }
+            self.draw_hints(frame, Rect { width: areas[4].width.saturating_sub(side), ..areas[4] });
+            if pet {
+                let lines = mascot::draw(self.busy, self.approval.is_some(), self.mascot_phase, self.color);
+                let height = lines.len() as u16;
+                let area = Rect { x: full.width - side, y: areas[5].y.saturating_sub(height), width: mascot::WIDTH, height };
+                frame.render_widget(Paragraph::new(lines), area);
             }
             if self.approval.is_some() {
                 frame.render_widget(
                     Paragraph::new(Line::from(vec![
-                        Span::styled(" Y ", orange.add_modifier(Modifier::REVERSED | Modifier::BOLD)),
-                        Span::raw(" cho phép   "),
-                        Span::styled(" N ", muted.add_modifier(Modifier::REVERSED | Modifier::BOLD)),
+                        Span::styled(" ▌ ", orange),
+                        Span::styled("Y", orange.add_modifier(Modifier::BOLD)),
+                        Span::raw(" duyệt   "),
+                        Span::styled("N", orange.add_modifier(Modifier::BOLD)),
                         Span::raw(" từ chối   "),
-                        Span::styled("PgUp/PgDn xem diff", muted),
+                        Span::styled("PgUp/PgDn xem hết thay đổi", muted),
                     ])),
-                    areas[4],
+                    areas[5],
                 );
-                self.approval_visible = areas[4].height > 0;
+                self.approval_visible = areas[5].height > 0;
             } else {
-                self.draw_prompt(frame, areas[4]);
+                self.draw_prompt(frame, areas[5], true);
             }
-            self.draw_hints(frame, areas[5]);
         }
         if self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Palette) {
             self.draw_palette(frame);
@@ -1207,7 +1331,13 @@ impl UiState {
         let muted = self.style(MUTED);
         let brand = brand(full.width, self.busy, self.mascot_phase, self.color, blue, muted);
         let brand_rows = brand.len() as u16;
-        let block = brand_rows + 2 + prompt_rows + 2 + menu_rows.max(1);
+        const TRY: [(&str, &str); 3] = [
+            ("/sessions", "mở lại phiên, cả phiên từ app"),
+            ("/cookbook", "xem model vừa máy"),
+            ("/privacy", "xem những gì đã rời máy"),
+        ];
+        let below = if menu_rows > 0 { menu_rows } else if full.height >= 22 { 1 + TRY.len() as u16 } else { 0 };
+        let block = brand_rows + 2 + prompt_rows + 2 + below;
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -1231,7 +1361,7 @@ impl UiState {
             ])
             .split(column);
         frame.render_widget(Paragraph::new(brand).alignment(Alignment::Center), parts[0]);
-        self.draw_prompt(frame, parts[2]);
+        self.draw_prompt(frame, parts[2], false);
         if menu_rows > 0 {
             let menu_area = Rect { height: menu_rows.min(parts[5].height), ..parts[5] };
             self.draw_menu(frame, menu_area);
@@ -1246,6 +1376,14 @@ impl UiState {
                 .alignment(Alignment::Center),
                 parts[4],
             );
+            if below > 0 && parts[5].height >= below {
+                let rows: Vec<Line> = TRY
+                    .iter()
+                    .map(|(command, what)| Line::from(vec![Span::styled(format!("{command:<12}"), blue), Span::styled(*what, muted)]))
+                    .collect();
+                let area = Rect { y: parts[5].y + 1, height: TRY.len() as u16, ..parts[5] };
+                frame.render_widget(Paragraph::new(rows), centered(area, 42));
+            }
         }
         self.page = 1;
         self.max_top = 0;
@@ -1296,7 +1434,21 @@ impl UiState {
         }
         for (index, entry) in self.history.iter().enumerate().skip(self.wrapped_count) {
             let footer = self.answer_meta.get(&index).cloned().unwrap_or_else(|| short_model(&self.model));
-            append_transcript(&mut self.wrapped, &entry.role, &footer, &entry.text, wrap_width, blue, muted, panel);
+            match entry.role.as_str() {
+                "panel" => {
+                    self.wrapped.push(Line::from(vec![Span::styled("› ", blue), Span::styled(entry.text.clone(), Style::default().add_modifier(Modifier::BOLD))]));
+                    self.wrapped.push(Line::raw(""));
+                    for row in &entry.rows {
+                        let parts = row.iter().map(|(tone, text)| (text.clone(), tone_style(*tone, self.color))).collect();
+                        push_wrapped(&mut self.wrapped, "  ", parts, wrap_width);
+                    }
+                    self.wrapped.push(Line::raw(""));
+                }
+                role => {
+                    let role = if role == "user" && entry.online { "user-online" } else { role };
+                    append_transcript(&mut self.wrapped, role, &footer, &entry.text, wrap_width, blue, muted, panel);
+                }
+            }
         }
         self.wrapped_count = self.history.len();
         let mut live = Vec::new();
@@ -1332,15 +1484,9 @@ impl UiState {
         let approval_top = self.wrapped.len() + live.len();
         if let Some(approval) = &self.approval {
             let (green, red) = (self.style(GREEN), self.style(RED));
-            live.push(Line::from(vec![
-                Span::styled("╭─ ", orange),
-                Span::styled("Chờ duyệt", orange.add_modifier(Modifier::BOLD)),
-                Span::styled(" ─", orange),
-            ]));
             for line in wrap(&approval.title, wrap_width.saturating_sub(2)) {
-                live.push(Line::from(vec![Span::styled("│ ", orange), Span::styled(line, Style::default().add_modifier(Modifier::BOLD))]));
+                live.push(Line::from(vec![Span::styled("▌ ", orange), Span::styled(line, Style::default().add_modifier(Modifier::BOLD))]));
             }
-            live.push(Line::styled("│", orange));
             for line in approval.detail.split('\n') {
                 let style = if line.starts_with('+') {
                     green
@@ -1351,9 +1497,8 @@ impl UiState {
                 } else {
                     Style::default()
                 };
-                live.extend(wrap(line, wrap_width.saturating_sub(2)).into_iter().map(|text| Line::from(vec![Span::styled("│ ", orange), Span::styled(text, style)])));
+                live.extend(wrap(line, wrap_width.saturating_sub(2)).into_iter().map(|text| Line::from(vec![Span::styled("▌ ", orange), Span::styled(text, style)])));
             }
-            live.push(Line::from(vec![Span::styled("╰─ ", orange), Span::styled("Y cho phép · N từ chối", orange.add_modifier(Modifier::BOLD))]));
         }
         self.page = usize::from(area.height).max(1);
         self.max_top = (self.wrapped.len() + live.len()).saturating_sub(self.page);
@@ -1382,6 +1527,7 @@ impl UiState {
             MenuKind::Themes => "Nền · ↑↓ chọn · Enter dùng · Esc đóng",
             MenuKind::Plugins => "Plugin · gõ để lọc · Enter chọn · /plugins install ĐƯỜNG_DẪN để cài từ .zip",
             MenuKind::PluginActions => "Plugin · Enter làm · Esc đóng",
+            MenuKind::Forget => "Thu hồi ghi nhớ? · Enter chọn · Esc giữ lại",
             MenuKind::Palette => "Bảng lệnh",
         };
         let title = if menu.query.is_empty() || !matches!(menu.kind, MenuKind::Models | MenuKind::Providers | MenuKind::Plugins) {
@@ -1457,9 +1603,12 @@ impl UiState {
         let muted = self.style(MUTED);
         let mut keys = String::new();
         if !self.thinking.is_empty() && self.approval.is_none() {
-            keys.push_str("f2 suy luận  ");
+            keys.push_str("f2 suy luận · ");
         }
-        keys.push_str("tab chế độ  ctrl+p lệnh  pgup cuộn ");
+        // The opening screen lists its keys under the prompt, and an approval has its own.
+        if self.approval.is_none() && !(self.history.is_empty() && !self.busy) {
+            keys.push_str("tab chế độ · ctrl+p lệnh ");
+        }
         let width = usize::from(area.width);
         let (tag, text, style) = if !self.notice.is_empty() {
             // Plugin log lines ("Bot Discord: …") get a marker of their own.
@@ -1503,7 +1652,7 @@ impl UiState {
 
     /// The prompt in a rounded box in the mode's colour, and a status row under it:
     /// mode badge, model, where it runs, and the Discord bot when it runs.
-    fn draw_prompt(&self, frame: &mut Frame, area: Rect) {
+    fn draw_prompt(&self, frame: &mut Frame, area: Rect, version: bool) {
         if area.height < 3 || area.width < 10 {
             return;
         }
@@ -1547,7 +1696,7 @@ impl UiState {
             Span::styled(model, Style::default().add_modifier(Modifier::BOLD)),
         ];
         if harness_privacy::network::local_only() {
-            left.push(Span::styled("  ● chỉ trên máy", muted));
+            left.push(Span::styled("  ● chỉ trên máy", self.style(GREEN)));
         } else if crate::privacy::online(&self.model) {
             left.push(Span::styled("  ● online · lọc riêng tư", orange));
         } else if !self.model.is_empty() {
@@ -1563,8 +1712,12 @@ impl UiState {
                     orange
                 };
                 let (name, rest) = state.split_once(' ').unwrap_or((state.as_str(), ""));
-                Line::from(vec![Span::styled("● ", dot), Span::raw(format!("{name} ")), Span::styled(format!("{rest} "), muted)])
+                // Where the model runs matters more: on a narrow screen the bot keeps only its name.
+                let used: usize = left.iter().map(Span::width).sum();
+                let whole = used + name.width() + rest.width() + 6 <= usize::from(area.width);
+                Line::from(vec![Span::styled("● ", dot), Span::raw(format!("{name} ")), Span::styled(if whole { format!("{rest} ") } else { String::new() }, muted)])
             }
+            None if version => Line::styled(format!("open-harness {} ", env!("CARGO_PKG_VERSION")), muted),
             None => Line::raw(""),
         };
         split_line(frame, Rect { y: area.y + area.height - 1, height: 1, ..area }, Line::from(left), right);
@@ -1582,12 +1735,14 @@ impl UiState {
 }
 
 fn palette_items(query: &str, listeners: &[(String, String)]) -> Vec<Choice> {
-    const ITEMS: [(&str, &str); 10] = [
+    const ITEMS: [(&str, &str); 12] = [
         ("/new", "Phiên mới"),
         ("/sessions", "Mở lại phiên"),
         ("/connect", "Kết nối ChatGPT, OpenCode Zen…"),
         ("/models", "Chọn model"),
         ("/cookbook", "Cookbook · model vừa máy"),
+        ("/memory", "Bộ nhớ · xem ghi nhớ"),
+        ("/privacy", "Riêng tư · những gì đã rời máy"),
         ("/mode plan", "Chuyển sang Plan · chỉ đọc"),
         ("/mode build", "Chuyển sang Build · sửa, chạy kiểm tra"),
         ("/plugins", "Plugin · thêm, bật/tắt, gỡ"),
@@ -1753,6 +1908,46 @@ fn short_model(model: &str) -> String {
         _ => name.to_string(),
     }
 }
+
+fn tone_style(tone: Tone, color: bool) -> Style {
+    let ink = |c: Color| if color { Style::default().fg(c) } else { Style::default() };
+    match tone {
+        Tone::Plain => Style::default(),
+        Tone::Bold => Style::default().add_modifier(Modifier::BOLD),
+        Tone::Muted => ink(MUTED),
+        Tone::Green => ink(GREEN),
+        Tone::Orange => ink(ORANGE),
+        Tone::Red => ink(RED),
+    }
+}
+
+/// `text` cut or filled to exactly `width` columns.
+pub fn pad(text: &str, width: usize) -> String {
+    let text = fit(&text.replace(['\n', '\t'], " "), width);
+    let room = width.saturating_sub(text.width());
+    text + &" ".repeat(room)
+}
+
+/// A stored question as typed: the app keeps attached files inside the message after
+/// "Tệp: name", so only their names are shown.
+fn question(text: &str) -> String {
+    let mut parts = text.split("\n\nTệp: ");
+    let first = parts.next().unwrap_or_default();
+    let (mut shown, mut files) = match first.strip_prefix("Tệp: ") {
+        Some(file) => (String::new(), vec![file]),
+        None => (first.to_string(), Vec::new()),
+    };
+    files.extend(parts);
+    if !files.is_empty() {
+        let names: Vec<_> = files.iter().filter_map(|file| file.lines().next()).collect();
+        if !shown.is_empty() {
+            shown.push('\n');
+        }
+        shown.push_str(&format!("Đính kèm: {}", names.join(", ")));
+    }
+    shown
+}
+
 fn decimal(value: f64) -> String {
     format!("{value:.1}").replace('.', ",")
 }
@@ -1770,17 +1965,21 @@ fn append_transcript(
     let _ = panel;
     match role {
         "activity" => {
-            for (i, row) in wrap(text, width.saturating_sub(4)).into_iter().enumerate() {
-                let lead = if i == 0 { "  ↳ " } else { "    " };
-                rows.push(Line::styled(format!("{lead}{row}"), muted));
+            for step in text.split('\n') {
+                for (i, row) in wrap(step, width.saturating_sub(4)).into_iter().enumerate() {
+                    let lead = if i == 0 { "  ↳ " } else { "    " };
+                    rows.push(Line::styled(format!("{lead}{row}"), muted));
+                }
             }
             return;
         }
-        "user" => {
-            // The person's turn: a bar in the accent colour, text in bold.
+        "user" | "user-online" => {
+            // The person's turn, in bold. The bar is solid when the answer stayed on this machine
+            // and dashed when it went online: a shape, so it reads without colour too.
+            let bar = if role == "user" { "▌ " } else { "┋ " };
             for line in text.split('\n') {
                 for row in wrap(line, width.saturating_sub(2)) {
-                    rows.push(Line::from(vec![Span::styled("▌ ", blue), Span::styled(row, Style::default().add_modifier(Modifier::BOLD))]));
+                    rows.push(Line::from(vec![Span::styled(bar, blue), Span::styled(row, Style::default().add_modifier(Modifier::BOLD))]));
                 }
             }
             rows.push(Line::raw(""));
@@ -1794,9 +1993,10 @@ fn append_transcript(
         }
     }
     markdown(rows, text, width, blue, muted);
-    // `model` is the signature: "model · mode · time" for answers from this window.
-    let name = if model.is_empty() { "model" } else { model };
-    rows.push(Line::from(vec![Span::styled("  ◆ ", blue), Span::styled(name.to_string(), muted)]));
+    // `model` is the signature: "model · mode · time"; empty when the model was not recorded.
+    if !model.is_empty() {
+        rows.push(Line::from(vec![Span::styled("  ◆ ", blue), Span::styled(model.to_string(), muted)]));
+    }
     rows.push(Line::raw(""));
 }
 
@@ -2217,7 +2417,7 @@ mod tests {
         ui.update(Update::Delta("Kết quả".into()));
         ui.update(Update::Done);
         ui.tick(&mut terminal).unwrap();
-        assert!(render(&terminal).contains("Suy luận · Đọc main.rs"));
+        assert!(render(&terminal).contains("↳ Suy luận") && render(&terminal).contains("↳ Đọc main.rs"));
         assert_eq!(ui.history.last().unwrap().text, "Kết quả");
     }
 
@@ -2235,6 +2435,63 @@ mod tests {
         let mut unset = UiState::new("repo".into(), String::new(), "test".into(), Vec::new());
         unset.tick(&mut terminal).unwrap();
         assert!(render(&terminal).contains("Chưa chọn model"));
+    }
+
+    #[test]
+    fn a_chat_from_the_app_reads_like_one_from_here() {
+        let entry = |role: &str, text: &str, model: &str| Entry { role: role.into(), text: text.into(), model: model.into(), ..Default::default() };
+        let mut ui = UiState::new("repo".into(), "qwen3:4b".into(), "t".into(), vec![
+            entry("user", "tóm tắt\n\nTệp: luong.txt\nbí mật dài", ""),
+            Entry { steps: vec!["Đã che trước khi gửi: 1 PERSON".into(), "Đọc a.rs".into()], mode: "Build".into(), seconds: Some(2.0), ..entry("assistant", "xong", "openrouter:x/flint") },
+            entry("user", "còn gì", ""),
+            entry("assistant", "hết", "qwen3:8b"),
+            entry("user", "cũ", ""),
+            entry("assistant", "phiên cũ", ""),
+        ]);
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        ui.tick(&mut terminal).unwrap();
+        let screen = render(&terminal);
+        assert!(screen.contains("┋ tóm tắt") && screen.contains("┋ Đính kèm: luong.txt"), "{screen}");
+        assert!(!screen.contains("bí mật dài"));
+        assert!(screen.contains("↳ Đã che trước khi gửi: 1 PERSON") && screen.contains("↳ Đọc a.rs"));
+        assert!(screen.contains("◆ flint · Build · 2,0 giây") || screen.contains("flint · Build · 2,0 giây"), "{screen}");
+        assert!(screen.contains("▌ còn gì") && screen.contains("◆ qwen3:8b"));
+        assert_eq!(screen.matches("◆ ").count(), 3, "header and two signatures; an unknown model is not guessed");
+
+        // What the app adds is shown, except over a question that is already on its way.
+        ui.update(Update::History(vec![entry("user", "từ app", "")]));
+        assert_eq!(ui.history.len(), 1);
+        ui.busy = true;
+        ui.update(Update::History(Vec::new()));
+        assert_eq!(ui.history.len(), 1);
+    }
+
+    #[test]
+    fn memory_and_privacy_print_in_the_chat() {
+        let mut ui = UiState::new("repo".into(), "m".into(), "one".into(), Vec::new());
+        let (commands, mut rx) = mpsc::channel(8);
+        assert!(ui.slash(&commands, "/memory"));
+        assert!(matches!(rx.try_recv(), Ok(Command::Memory(None))));
+        assert!(ui.slash(&commands, "/privacy local-only on"));
+        assert!(matches!(rx.try_recv(), Ok(Command::Privacy(Some(true)))));
+        assert!(!ui.slash(&commands, "/privacy xoá") && !ui.slash(&commands, "/memory forget"));
+        ui.update(Update::Panel { command: "/memory".into(), rows: vec![vec![(Tone::Muted, "1a2b3c4d  ".into()), (Tone::Bold, "Thích trả lời ngắn".into())]] });
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        ui.tick(&mut terminal).unwrap();
+        let screen = render(&terminal);
+        assert!(screen.contains("› /memory") && screen.contains("1a2b3c4d  Thích trả lời ngắn"), "{screen}");
+
+        // Retracting asks first, with keeping preselected.
+        assert!(ui.slash(&commands, "/memory forget 1a2b"));
+        assert!(matches!(rx.try_recv(), Ok(Command::MemoryAsk(id)) if id == "1a2b"));
+        let ask = || Update::AskForget { id: "1a2b3c4d".into(), title: "Thích trả lời ngắn".into() };
+        ui.update(ask());
+        ui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &commands);
+        assert!(rx.try_recv().is_err());
+        ui.update(ask());
+        ui.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), &commands);
+        ui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::MemoryForget(id)) if id == "1a2b3c4d"));
     }
 
     #[test]
@@ -2358,12 +2615,12 @@ mod tests {
         };
         ui.tick(&mut terminal).unwrap();
         show(&terminal);
-        ui.history.push(Transcript { role: "user".into(), text: "giải thích registry.rs".into() });
-        ui.history.push(Transcript { role: "activity".into(), text: "Đọc registry.rs".into() });
+        ui.history.push(Transcript { role: "user".into(), text: "giải thích registry.rs".into(), ..Default::default() });
+        ui.history.push(Transcript { role: "activity".into(), text: "Đọc registry.rs".into(), ..Default::default() });
         ui.history.push(Transcript { role: "assistant".into(), text: "Tệp này cài và gỡ plugin.
-Nó giải nén zip có kiểm tra đường dẫn.".into() });
+Nó giải nén zip có kiểm tra đường dẫn.".into(), ..Default::default() });
         ui.busy = true;
-        ui.history.push(Transcript { role: "user".into(), text: "còn remove_tree?".into() });
+        ui.history.push(Transcript { role: "user".into(), text: "còn remove_tree?".into(), ..Default::default() });
         ui.tick(&mut terminal).unwrap();
         show(&terminal);
         ui.busy = false;
@@ -2442,11 +2699,11 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
         shot("Màn mở đầu", &mut ui, 100, 26);
         let mut ui = home();
         ui.title = "Giải thích registry".into();
-        ui.history.push(Transcript { role: "user".into(), text: "giải thích registry.rs làm gì, ngắn gọn thôi".into() });
-        ui.history.push(Transcript { role: "activity".into(), text: "Đọc crates/harness-plugins/src/registry.rs".into() });
-        ui.history.push(Transcript { role: "assistant".into(), text: "## registry.rs\nTệp này **cài và gỡ plugin**: giải nén gói `.zip`, kiểm tra đường dẫn để không ghi ra ngoài thư mục plugin, rồi chép vào `%APPDATA%\\OpenHarness\\plugins`.\n- `read_zip` đọc gói, giới hạn 200 tệp và 5 MB\n- `remove_tree` xoá thư mục mà không theo symlink\n```rust\npub fn remove_tree(path: &Path) -> io::Result<()> {\n    std::fs::remove_dir_all(path)\n}\n```\n> Plugin dựng sẵn được cài lại khi phiên bản trong app đổi.".into() });
+        ui.history.push(Transcript { role: "user".into(), text: "giải thích registry.rs làm gì, ngắn gọn thôi".into(), ..Default::default() });
+        ui.history.push(Transcript { role: "activity".into(), text: "Đọc crates/harness-plugins/src/registry.rs".into(), ..Default::default() });
+        ui.history.push(Transcript { role: "assistant".into(), text: "## registry.rs\nTệp này **cài và gỡ plugin**: giải nén gói `.zip`, kiểm tra đường dẫn để không ghi ra ngoài thư mục plugin, rồi chép vào `%APPDATA%\\OpenHarness\\plugins`.\n- `read_zip` đọc gói, giới hạn 200 tệp và 5 MB\n- `remove_tree` xoá thư mục mà không theo symlink\n```rust\npub fn remove_tree(path: &Path) -> io::Result<()> {\n    std::fs::remove_dir_all(path)\n}\n```\n> Plugin dựng sẵn được cài lại khi phiên bản trong app đổi.".into(), ..Default::default() });
         ui.answer_meta.insert(2, "qwen3:8b · Plan · 6,4 giây · 38,2 tok/s".into());
-        ui.history.push(Transcript { role: "user".into(), text: "còn validate thì sao?".into() });
+        ui.history.push(Transcript { role: "user".into(), text: "còn validate thì sao?".into(), ..Default::default() });
         ui.busy = true;
         ui.turn_started = Some(Instant::now());
         ui.context_tokens = 3200;
@@ -2458,6 +2715,21 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
         ui.update(Update::Models(vec![("qwen3:8b".into(), "Ollama · qwen3:8b".into()), ("mistral:7b".into(), "Ollama · mistral:7b".into()), ("opencode:big-pickle".into(), "OpenCode Zen · Big Pickle · miễn phí".into())]));
         shot("Menu chọn model", &mut ui, 100, 32);
         ui.menu = None;
+        ui.model = "openrouter:flint-latest".into();
+        ui.history.push(Transcript { role: "user".into(), text: "viết tin nhắn hẹn chị Lan, 0912 345 678".into(), online: true, ..Default::default() });
+        ui.history.push(Transcript { role: "activity".into(), text: "Dùng 1 ghi nhớ liên quan\nĐã che trước khi gửi: 1 PERSON, 1 PHONE".into(), ..Default::default() });
+        ui.answer_meta.insert(ui.history.len(), "flint-latest · Plan · 2,1 giây".into());
+        ui.history.push(Transcript { role: "assistant".into(), text: "Chào chị Lan, chiều mai 3 giờ mình gặp nhau nhé.".into(), ..Default::default() });
+        ui.update(Update::Panel { command: "/memory".into(), rows: vec![
+            vec![(Tone::Muted, "1a2b3c4d  ".into()), (Tone::Bold, "Trả lời ngắn".into()), (Tone::Muted, " · preference".into())],
+            vec![(Tone::Plain, "          Thích câu trả lời ngắn gọn, có ví dụ.".into())],
+        ] });
+        shot("Lượt online và /memory", &mut ui, 100, 32);
+        ui.history.truncate(4);
+        ui.wrapped.clear();
+        ui.wrapped_count = 0;
+        ui.model = "qwen3:8b".into();
+        ui.menu = None;
         ui.palette();
         shot("Bảng lệnh (Ctrl+P)", &mut ui, 100, 26);
         ui.menu = None;
@@ -2466,8 +2738,8 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
         shot("Thẻ duyệt (Build)", &mut ui, 100, 26);
         let mut ui = home();
         ui.set_theme(Theme::Dark);
-        ui.history.push(Transcript { role: "user".into(), text: "xin chào".into() });
-        ui.history.push(Transcript { role: "assistant".into(), text: "Chào cậu! Tớ giúp gì được?".into() });
+        ui.history.push(Transcript { role: "user".into(), text: "xin chào".into(), ..Default::default() });
+        ui.history.push(Transcript { role: "assistant".into(), text: "Chào cậu! Tớ giúp gì được?".into(), ..Default::default() });
         ui.palette();
         shot("/theme dark: CLI tự tô nền tối (trên cả terminal nền trắng)", &mut ui, 100, 22);
         ui.menu = None;
@@ -2483,7 +2755,7 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
     async fn cookbook_menu_preview() {
         let rows = crate::cookbook::menu_rows(&reqwest::Client::new()).await.unwrap();
         let mut ui = UiState::new("repo".into(), "hf.co/Qwen/Qwen3-VL-8B-Instruct-GGUF:Q4_K_M".into(), "t".into(), Vec::new());
-        ui.history.push(Transcript { role: "user".into(), text: "xin chào".into() });
+        ui.history.push(Transcript { role: "user".into(), text: "xin chào".into(), ..Default::default() });
         ui.update(Update::Cookbook(rows));
         let mut terminal = Terminal::new(TestBackend::new(110, 22)).unwrap();
         ui.tick(&mut terminal).unwrap();
@@ -2581,7 +2853,7 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
 
     #[test]
     fn long_notices_are_cut_and_never_run_into_the_hints() {
-        let mut ui = UiState::new("repo".into(), "qwen3:8b".into(), "t".into(), vec![("user".into(), "chào".into())]);
+        let mut ui = UiState::new("repo".into(), "qwen3:8b".into(), "t".into(), vec![Entry { role: "user".into(), text: "chào".into(), ..Default::default() }]);
         ui.update(Update::Notice("Bot Discord: → lỗi khi trả lời kênh 828843058929860618: Không kết nối được Ollama. Kiểm tra Ollama đang mở và model đã tải.".into()));
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         ui.tick(&mut terminal).unwrap();
@@ -2711,7 +2983,7 @@ Nó giải nén zip có kiểm tra đường dẫn.".into() });
             let content = render(&terminal);
             assert!(content.contains("Sửa mã nguồn"));
             assert!(content.contains("Dòng cũ"));
-            assert!(content.contains("Y cho phép"));
+            assert!(content.contains("Y duyệt"));
         }
     }
 

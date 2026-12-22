@@ -53,6 +53,20 @@ impl Masker {
             .into_owned()
     }
 
+    /// The placeholders in `text` with the values they stand for. A key or password is left
+    /// empty: the caller may store this.
+    pub fn values_in(&self, text: &str) -> Vec<(String, String)> {
+        placeholder_pattern()
+            .find_iter(text)
+            .filter_map(|found| {
+                let value = self.back.get(found.as_str())?;
+                let kind = found.as_str()[1..].rsplit_once('_').and_then(|(label, _)| Kind::from_label(label));
+                let secret = kind.map_or(true, Kind::is_secret);
+                Some((found.as_str().to_string(), if secret { String::new() } else { value.clone() }))
+            })
+            .collect()
+    }
+
     /// Kinds of the values masked in this session that `text` contains (case and accents as
     /// written after NFC; values shorter than 3 characters are ignored).
     pub fn found_in(&self, text: &str) -> Vec<Kind> {

@@ -7,9 +7,12 @@ Open Harness CLI chạy độc lập trên Windows x64. Giải nén ZIP, mở Po
 - **Nền:** CLI mặc định dùng nền của terminal. Gõ **/theme** để chọn **Tối** hoặc **Sáng** (CLI tự tô nền) hay **Theo terminal**; lựa chọn được lưu cho lần sau. Chạy một lần với `--theme dark|light|auto` cũng được.
 - **Plan** là chế độ mặc định. Đặt câu hỏi về mã, dùng **@** để chọn tệp. Chọn **/models** để đổi model và **/sessions** để mở phiên cũ.
 - **/mode** chuyển sang Build. Khi đề xuất ghi tệp hoặc chạy kiểm tra, app hiện diff hoặc lệnh thực tế. Cuộn để xem hết, rồi nhấn **Y** để duyệt hoặc **N** để từ chối. **Ctrl+C** dừng lượt đang chạy và giữ phần đã nhận.
-- **/new** tạo phiên. Phiên và model được lưu riêng theo workspace dưới **%LOCALAPPDATA%\OpenHarness\cli**. Có thể mở Desktop cùng lúc với một phiên CLI tương tác.
+- **/new** tạo phiên. Phiên chat nằm chung một kho với Desktop (**%APPDATA%\dev.lim.harness\harness.sqlite3**), nên chat ở bên nào cũng mở và nói tiếp được ở bên kia; phiên từ app có nhãn **app** trong **/sessions**. Model đã chọn, tác vụ và cài đặt của CLI vẫn lưu riêng theo workspace dưới **%LOCALAPPDATA%\OpenHarness\cli**. Có thể mở Desktop cùng lúc với một phiên CLI tương tác; mỗi phiên chỉ chạy một lượt tại một thời điểm.
+- Lần đầu mở, CLI chuyển các phiên cũ của nó sang kho chung rồi xoá bản cũ. Khi đặt **OPEN_HARNESS_DATA_DIR** mà không đặt **LIM_HARNESS_DESKTOP_DB**, phiên chat nằm trong **chats.sqlite3** ở thư mục đó, tách khỏi dữ liệu thật.
+- **/memory** liệt kê ghi nhớ, **/memory show ID** xem một mục, **/memory forget ID** thu hồi (có hỏi lại). **/privacy** xem những gì đã rời máy, **/privacy local-only on|off** bật hoặc tắt chế độ chỉ chạy trên máy cho cả app.
+- Vạch trước câu hỏi cho biết nơi model chạy: **▌** liền là trên máy, **┋** đứt là online.
 - **--workspace PATH** chọn thư mục khác. **NO_COLOR=1** tắt màu. CLI dùng dấu gạch chéo thông thường cho đường dẫn hiển thị.
-- **Mầm**, linh thú ở góc trái, đổi dáng khi Ollama đang chạy và khi có thao tác chờ duyệt. Đặt **OPEN_HARNESS_NO_ANIMATION=1** để giữ hình tĩnh. Terminal nhỏ dùng thanh tiêu đề gọn.
+- **Mầm**, linh thú ngồi ở mép phải ô nhập, đổi dáng khi Ollama đang chạy và khi có thao tác chờ duyệt. Đặt **OPEN_HARNESS_NO_ANIMATION=1** để giữ hình tĩnh. Terminal nhỏ dùng thanh tiêu đề gọn.
 - Chat hiển thị hoạt động như đọc tệp, tìm trong repo và chuẩn bị diff. Khi Ollama gửi phần suy luận, nhấn **F2** để mở hoặc thu gọn bản xem trước của lượt gần nhất. Bản xem trước ở trong bộ nhớ phiên mở và không đi vào đầu ra của lệnh **run**.
 
 ## Script và tác vụ

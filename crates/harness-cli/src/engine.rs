@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Instant};
 use tokio::sync::{mpsc, oneshot};
 
+/// Shown while the model reasons; not a step worth keeping.
+pub const THINKING: &str = "Model đang suy luận";
+
 pub enum Event {
     Activity(String),
     Thinking(String),
@@ -23,7 +26,8 @@ pub enum Event {
         reply: oneshot::Sender<bool>,
     },
     /// A request went to an online model after masking; what kinds were masked.
-    Masked(harness_privacy::Report),
+    /// What was masked, and the request as it is sent (`Shield::sent`).
+    Masked(harness_privacy::Report, Value),
 }
 
 pub struct Turn<'a> {
@@ -277,7 +281,7 @@ pub async fn generate(
             harness_privacy::network::allow(harness_privacy::network::Purpose::Model, turn.model, "model")?;
             let report = shield.protect_request(session, &mut request).await?;
             restore = Some(shield.restorer(session));
-            let _ = events.send(Event::Masked(report)).await;
+            let _ = events.send(Event::Masked(report, shield.sent(session, &request))).await;
         }
         let stream = backend.stream(&request).await?;
         futures_util::pin_mut!(stream);
@@ -294,7 +298,7 @@ pub async fn generate(
                 if !thinking_started && !text.trim().is_empty() {
                     thinking_started = true;
                     let _ = events
-                        .send(Event::Activity("Model đang suy luận".into()))
+                        .send(Event::Activity(THINKING.into()))
                         .await;
                 }
                 let preview = limit(text, thinking_budget);
@@ -583,7 +587,7 @@ mod tests {
         while let Ok(event) = rx.try_recv() {
             match event {
                 Event::Delta(text) => shown.push_str(&text),
-                Event::Masked(report) => masked = Some(report),
+                Event::Masked(report, _) => masked = Some(report),
                 _ => {}
             }
         }

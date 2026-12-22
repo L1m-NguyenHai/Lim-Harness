@@ -191,6 +191,13 @@ pub async fn ner_benchmark(view: Webview, runtime: State<'_, Arc<Runtime>>) -> R
 }
 
 /// Recent requests to online models: what kinds were masked, never the values.
+/// What the turn `run_id` sent to its online model, or null when it is no longer kept.
+#[tauri::command]
+pub fn sent_request(view: Webview, runtime: State<'_, Arc<Runtime>>, run_id: String) -> Result<Option<Value>, String> {
+    chatgpt::main_view(&view)?;
+    runtime.store.sent_request(&run_id)
+}
+
 #[tauri::command]
 pub fn privacy_log(view: Webview, runtime: State<'_, Arc<Runtime>>, limit: Option<usize>) -> Result<Vec<Value>, String> {
     chatgpt::main_view(&view)?;
