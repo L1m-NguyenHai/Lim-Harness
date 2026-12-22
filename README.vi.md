@@ -11,7 +11,7 @@
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-4650d2)
 ![Tauri 2, Rust, React](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React-4650d2)
 
-<a href="README.md">English</a> · <b>Tiếng Việt</b>
+<a href="README.md"><kbd>&nbsp;English&nbsp;</kbd></a> <kbd>&nbsp;<b>Tiếng Việt</b>&nbsp;</kbd>
 
 [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Quyền riêng tư](#quyền-riêng-tư) · [Plugin](#plugin) · [CLI](#cli) · [Kiến trúc](#kiến-trúc) · [Tài liệu](#tài-liệu)
 
@@ -141,20 +141,10 @@ Chế độ **Plan** chỉ đọc; **Build** sửa tệp và chạy tác vụ sa
 
 ```mermaid
 flowchart LR
-  APP["App desktop<br/>Tauri, React"] --> CORE
-  CLI["CLI"] --> CORE
-  subgraph Crate Rust dùng chung
-    CORE["harness-core<br/>model, Cookbook"]
-    MEM["harness-memory"]
-    PLUG["harness-plugins<br/>hộp cách ly QuickJS"]
-    STORE["harness-store<br/>SQLCipher"]
-    PRIV["harness-privacy<br/>che dữ liệu, kiểm soát kết nối"]
-  end
-  APP --> MEM & PLUG & STORE
-  CLI --> MEM & PLUG & STORE
-  CORE --> LOCAL["Ollama trên máy"]
-  CORE --> PRIV
-  PLUG --> PRIV
+  APP["App desktop<br/>Tauri, React"] --> SHARED["Crate Rust dùng chung<br/>model, bộ nhớ, plugin,<br/>lưu trữ mã hoá"]
+  CLI["CLI"] --> SHARED
+  SHARED --> LOCAL["Ollama<br/>trên máy"]
+  SHARED --> PRIV["Bộ lọc riêng tư<br/>che, ghi nhật ký, chặn"]
   PRIV --> NET["Model online<br/>và dịch vụ ngoài"]
 ```
 
@@ -165,7 +155,7 @@ flowchart LR
 | --- | --- |
 | `src/` | Giao diện React và bản dịch |
 | `src-tauri/` | App desktop: hội thoại, agent, công cụ, trình duyệt, panel plugin |
-| `crates/` | Các crate Rust dùng chung và CLI |
+| `crates/` | CLI và các crate dùng chung: `core` (model, Cookbook), `memory`, `plugins` (hộp cách ly QuickJS), `privacy`, `store` (SQLCipher) |
 | `plugins/` | Plugin đi kèm |
 | `extension/` | Tiện ích cho Chrome và Edge |
 | `sdk/plugin/` | Mẫu, kiểu và JSON Schema cho người viết plugin |

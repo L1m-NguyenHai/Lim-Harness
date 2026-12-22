@@ -11,7 +11,7 @@
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-4650d2)
 ![Tauri 2, Rust, React](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React-4650d2)
 
-<b>English</b> · <a href="README.vi.md">Tiếng Việt</a>
+<kbd>&nbsp;<b>English</b>&nbsp;</kbd> <a href="README.vi.md"><kbd>&nbsp;Tiếng Việt&nbsp;</kbd></a>
 
 [Quick start](#quick-start) · [Privacy](#privacy) · [Plugins](#plugins) · [CLI](#cli) · [Architecture](#architecture) · [Documentation](#documentation)
 
@@ -142,20 +142,10 @@ open-harness mcp                      # share the memory with other agents over 
 
 ```mermaid
 flowchart LR
-  APP["Desktop app<br/>Tauri, React"] --> CORE
-  CLI["CLI"] --> CORE
-  subgraph Shared Rust crates
-    CORE["harness-core<br/>models, Cookbook"]
-    MEM["harness-memory"]
-    PLUG["harness-plugins<br/>QuickJS sandbox"]
-    STORE["harness-store<br/>SQLCipher"]
-    PRIV["harness-privacy<br/>masking, connection control"]
-  end
-  APP --> MEM & PLUG & STORE
-  CLI --> MEM & PLUG & STORE
-  CORE --> LOCAL["Ollama on this machine"]
-  CORE --> PRIV
-  PLUG --> PRIV
+  APP["Desktop app<br/>Tauri, React"] --> SHARED["Shared Rust crates<br/>models, memory,<br/>plugins, encrypted storage"]
+  CLI["CLI"] --> SHARED
+  SHARED --> LOCAL["Ollama<br/>on this machine"]
+  SHARED --> PRIV["Privacy filter<br/>masks, logs, can block"]
   PRIV --> NET["Online models<br/>and services"]
 ```
 
@@ -166,7 +156,7 @@ flowchart LR
 | --- | --- |
 | `src/` | React interface and its translations |
 | `src-tauri/` | Desktop app: chats, agent, tools, browser, plugin panels |
-| `crates/` | Shared Rust crates and the CLI |
+| `crates/` | CLI and shared crates: `core` (models, Cookbook), `memory`, `plugins` (QuickJS sandbox), `privacy`, `store` (SQLCipher) |
 | `plugins/` | Bundled plugins |
 | `extension/` | Chrome and Edge extension |
 | `sdk/plugin/` | Template, types and JSON Schema for plugin authors |
