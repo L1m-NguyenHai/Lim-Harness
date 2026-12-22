@@ -164,11 +164,32 @@ pub async fn provider_test(view: Webview, id: String) -> Result<TestResult, Stri
     crate::chatgpt::main_view(&view)?;
     let provider = api_key_provider(&id)?;
     let models = list(provider).await?;
-    let model = models.iter().min_by_key(|m| !m.free).ok_or("Không có model dùng được.")?;
-    let request = json!({"model": model.id, "options": {"num_predict": 64},
-        "messages": [{"role": "user", "content": providers::chatgpt::TEST_PROMPT}]});
-    let answer = complete(&request).await?;
-    Ok(TestResult { model: model.name.clone(), text: answer["message"]["content"].as_str().unwrap_or_default().trim().to_string() })
+    let mut last = "Không có model dùng được.".to_string();
+    for model in test_models(&models) {
+        // Room for reasoning models, which spend tokens thinking before the answer.
+        let request = json!({"model": model.id, "options": {"num_predict": 1024},
+            "messages": [{"role": "user", "content": providers::chatgpt::TEST_PROMPT}]});
+        match complete(&request).await {
+            Ok(answer) => {
+                let text = answer["message"]["content"].as_str().unwrap_or_default().trim().to_string();
+                if !text.is_empty() {
+                    return Ok(TestResult { model: model.name.clone(), text });
+                }
+                last = format!("{}: model trả về câu rỗng.", model.name);
+            }
+            Err(e) => last = format!("{}: {e}", model.name),
+        }
+    }
+    Err(last)
+}
+
+/// Up to three models for the test sentence: OpenRouter's own free router first, then free
+/// models, then the rest. Some free models are busy or only answer with tool calls.
+fn test_models(models: &[RemoteModel]) -> Vec<&RemoteModel> {
+    let mut picked: Vec<&RemoteModel> = models.iter().collect();
+    picked.sort_by_key(|m| (m.id != "openrouter:openrouter/free", !m.free));
+    picked.truncate(3);
+    picked
 }
 
 #[cfg(test)]
