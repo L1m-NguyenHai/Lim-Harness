@@ -1,10 +1,24 @@
 # Plugin API v1
 
-Mọi tích hợp ngoài của Open Harness là plugin: Discord, Slack, Google Drive, Jira và Avatar 3D (nhân vật VRM, xem [Panel](#panel)) đi kèm app nhưng **không tự cài**: chúng chỉ có khi người dùng thêm (cửa sổ Plugin → **Có sẵn, chưa cài** → **Cài**; `/plugins` trong CLI; hoặc `open-harness plugins restore ID`), và gỡ, tắt được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
+Plugin đi kèm app chia hai nhóm:
+
+| ID | Tên | Nhóm | Làm được gì | Cần chuẩn bị |
+| --- | --- | --- | --- | --- |
+| `roles` | Vai trò | Cơ bản | Bốn chế độ: Review code (chỉ đọc), Dịch thuật, Gia sư, Biên tập. Chỉ có trên desktop | Không |
+| `diagram` | Sơ đồ | Cơ bản | Vẽ khối mã Mermaid trong câu trả lời, sửa mã, lưu SVG/PNG. Chỉ có trên desktop | Không |
+| `avatar` | Avatar 3D | Cơ bản | Nhân vật VRM đổi biểu cảm theo câu trả lời. Chỉ có trên desktop | Một tệp `.vrm` |
+| `discord` | Discord | Kết nối | Bot hai chiều, đọc và gửi tin | Bot token |
+| `slack` | Slack | Kết nối | Đọc và gửi tin trong kênh công khai | Slack app |
+| `gdrive` | Google Drive | Kết nối | Đọc tệp đã chọn, tạo tệp Markdown | OAuth client của Google |
+| `jira` | Jira Cloud | Kết nối | Đọc issue, thêm bình luận | Relay OAuth |
+
+Nút **Cài bộ cơ bản** trong cửa sổ Plugin (CLI: `open-harness plugins base`) cài các plugin nhóm Cơ bản còn thiếu. Plugin đã tắt vẫn để tắt.
+
+Các plugin này đi kèm app nhưng **không tự cài**: chúng chỉ có khi người dùng thêm (cửa sổ Plugin → **Cài**; `/plugins` trong CLI; hoặc `open-harness plugins restore ID`), và gỡ, tắt được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
 
 ## Dùng plugin
 
-**Desktop:** mở cửa sổ **Plugin**. Danh sách có ô tìm kiếm, bộ lọc **Tất cả / Đang bật / Chưa cài** và nút **Thêm** (import tệp .zip hoặc thư mục). Bấm một plugin để mở trang của nó: công tắc bật/tắt, form cài đặt và nút hành động sinh từ manifest, danh sách tool cho Agent, lịch sử thao tác và nút **Gỡ plugin**. Plugin dựng sẵn đã gỡ nằm trong **Có sẵn, chưa cài** và cài lại được. Báo cáo từ ghi chú vẫn là tính năng tích hợp sẵn, ở cuối cửa sổ.
+**Desktop:** mở cửa sổ **Plugin**. Danh sách có ô tìm kiếm, bộ lọc **Tất cả / Đang bật / Chưa cài** và nút **Thêm** (import tệp .zip hoặc thư mục). Bấm một plugin để mở trang của nó: công tắc bật/tắt, form cài đặt và nút hành động sinh từ manifest, danh sách tool cho Agent, lịch sử thao tác và nút **Gỡ plugin**. Plugin dựng sẵn đã gỡ vẫn nằm trong nhóm của nó và cài lại được. Báo cáo từ ghi chú vẫn là tính năng tích hợp sẵn, ở cuối cửa sổ.
 
 **CLI:**
 
@@ -13,6 +27,7 @@ open-harness plugins list
 open-harness plugins install .\artifacts\plugins\slack.zip
 open-harness plugins remove slack
 open-harness plugins restore slack
+open-harness plugins base
 open-harness plugins disable discord
 open-harness plugins config discord set token
 open-harness plugins action discord connect
@@ -106,6 +121,7 @@ Một plugin là một thư mục (hoặc `.zip` chứa thư mục đó) có `pl
 
 - `id`: bắt đầu bằng chữ thường, chỉ gồm chữ thường và số, tối đa 32 ký tự. Tên tool phải bắt đầu bằng `<id>_`.
 - `author` và `icon` (tuỳ chọn) hiện trong danh sách plugin. `icon` là đường dẫn tương đối tới tệp `.svg`, `.png`, `.jpg` hoặc `.webp` trong gói, tối đa 256 KB; thiếu hoặc lỗi thì app dùng icon mặc định.
+- `category` (tuỳ chọn): `base` hoặc `connect`, nhóm của plugin **đi kèm app**. Plugin tự thêm luôn nằm ở nhóm **Tự thêm**.
 - `api`: host hiện hỗ trợ `1`. Trường lạ trong manifest bị từ chối.
 - `permissions.http`: danh sách origin **https** được gọi. Mọi URL khác bị chặn; host không tự theo chuyển hướng. Request từ tool không cần duyệt mà mang email, số điện thoại, CCCD, khoá… bị chặn; mọi request được ghi nhật ký (xem [docs/privacy.md](privacy.md#tìm-web-mở-trang-và-plugin)).
 - `settings[].type`: `text`, `secret` (cần quyền `secrets`, lưu vào Credential Manager), `url` (chỉ nhận https), `select` (kèm `options`).
@@ -217,6 +233,8 @@ Plugin có thể kèm một trang HTML mà app mở trong cửa sổ nổi, ví 
 
 - Trang chạy trong iframe `sandbox="allow-scripts"`, nạp từ `plugin://<id>/` (Windows: `http://plugin.localhost/<id>/`). CSP chỉ cho nạp tệp trong gói của chính plugin: không gọi mạng, không gọi Tauri, không script inline. Đặt mã vào tệp `.js` riêng.
 - Tệp phục vụ được: `.html`, `.js`, `.css`, `.json` và ảnh, tối đa 5 MB mỗi tệp. Plugin phải đang bật.
+- `languages`: ngôn ngữ của khối mã mà panel hiển thị được, ví dụ `["mermaid"]`. Khối mã đó trong câu trả lời có nút **Mở trong …**; bấm vào thì app mở panel và gửi `harness:code`.
+- `cueHint` không kèm `cues`: khi panel đang mở, app thêm nguyên câu này vào hướng dẫn của model, để nói panel đang hiện gì và cần viết thế nào.
 - `cues`: chỉ khi panel đang mở, app thêm vào hướng dẫn của model rằng nó có thể viết `[cue]` trong câu trả lời (kèm `cueHint`). App ẩn các thẻ này khỏi câu trả lời hiển thị và gửi chúng tới panel. Không áp dụng ở chế độ code.
 
 Panel nói chuyện với app bằng `postMessage` tới `window.parent`; app chỉ nhận tin từ đúng iframe của panel.
@@ -224,9 +242,12 @@ Panel nói chuyện với app bằng `postMessage` tới `window.parent`; app ch
 | Hướng | Tin | Ý nghĩa |
 | --- | --- | --- |
 | panel → app | `{type: "harness:ready"}` | Panel sẵn sàng. App trả `harness:hello`. |
-| app → panel | `{type: "harness:hello", id, theme}` | `theme`: `light` hoặc `dark`. Đổi giao diện thì có `harness:theme`. |
+| app → panel | `{type: "harness:hello", id, theme, language}` | `theme`: `light` hoặc `dark`; `language`: `vi` hoặc `en`. Đổi giao diện thì có `harness:theme`. |
 | app → panel | `{type: "harness:turn", phase, text?}` | `phase`: `start`, `delta` (đoạn chữ mới, đã bỏ thẻ cue), `end`. |
 | app → panel | `{type: "harness:cue", cue}` | Model vừa viết `[cue]`. Mỗi thẻ gửi một lần. |
+| app → panel | `{type: "harness:code", language, code}` | Người dùng mở một khối mã trong câu trả lời. |
+| panel → app | `{type: "harness:saveFile", name, data}` | Mở hộp lưu tệp; `data` là base64, tối đa 20 MB, đuôi `svg`, `png`, `txt`, `md`, `json` hoặc `csv`. Mỗi lúc một hộp. |
+| app → panel | `{type: "harness:saved", name, saved, error?}` | `saved: false` khi người dùng huỷ. Panel không biết tệp nằm ở đâu. |
 | panel → app | `{type: "harness:pickFile", key, extensions}` | Mở hộp chọn tệp của hệ điều hành (tối đa 8 đuôi, không dấu chấm). App nhớ tệp đã chọn theo `key` và trả `harness:file`. |
 | panel → app | `{type: "harness:loadFile", key}` | Đọc lại tệp đã chọn cho `key`. |
 | app → panel | `{type: "harness:file", key, data, error?}` | `data` là `ArrayBuffer`, hoặc `null` khi chưa chọn hay đã huỷ. Tối đa 256 MB. |
@@ -234,6 +255,20 @@ Panel nói chuyện với app bằng `postMessage` tới `window.parent`; app ch
 `key` gồm chữ, số, `-`, `_`, tối đa 32 ký tự. Panel không đọc được tệp nào khác trên máy.
 
 Plugin `avatar` dựng `panel.js` từ `plugins/avatar/src/panel.ts` (three.js và @pixiv/three-vrm, giấy phép MIT, ghi ở đầu tệp): `npm run build:avatar`.
+
+Plugin `diagram` dựng `panel.js` và `NOTICES.txt` từ `plugins/diagram/src/` (mermaid, MIT): `npm run build:diagram`. Dựng lại sau khi sửa `src/` hoặc đổi phiên bản mermaid.
+
+### Tiêu chuẩn plugin đi kèm
+
+Một plugin chỉ được đưa vào app khi đạt đủ các mục sau. Phần tự kiểm tra được nằm trong test `bundled_plugins_meet_the_shipping_rules` và `npm run test:i18n`.
+
+1. Nhóm Cơ bản dùng được ngay sau khi cài: không có cài đặt bắt buộc, không đăng nhập. Nhóm Kết nối có hành động `connect` để thử kết nối.
+2. Quyền khai báo khớp với quyền mã thật sự dùng.
+3. Có icon, tác giả, mô tả, bản tiếng Anh cho mọi chữ hiển thị và một dòng trong bảng ở đầu trang này.
+4. Mọi tool ghi hoặc gửi ra ngoài có `"approval": true` và tiêu đề nói rõ sắp làm gì.
+5. Lỗi nói được cách xử lý: thiếu mạng, sai token, hết lượt gọi, đang bật "chỉ chạy trên máy".
+6. Có test với dịch vụ giả, gồm trường hợp lỗi.
+7. Tool hoặc hướng dẫn cho model đã thử với một model chạy trên máy.
 
 ### Đóng gói và cài thử
 

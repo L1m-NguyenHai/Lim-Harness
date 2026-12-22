@@ -1,12 +1,13 @@
 {
   "id": "avatar",
   "name": "Avatar 3D",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 1,
   "entry": "main.js",
   "description": "Nhân vật 3D (VRM) đứng cạnh khung chat: đổi biểu cảm và cử chỉ theo câu trả lời của model, mấp máy miệng khi model đang viết.",
   "author": "Open Harness",
   "icon": "icon.svg",
+  "category": "base",
   "panel": {
     "entry": "panel.html",
     "title": "Avatar",

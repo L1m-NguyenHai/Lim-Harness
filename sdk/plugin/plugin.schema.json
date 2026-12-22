@@ -16,6 +16,7 @@
     "description": { "type": "string" },
     "author": { "type": "string", "maxLength": 80 },
     "icon": { "type": "string", "pattern": "\\.(svg|png|jpe?g|webp)$", "maxLength": 100 },
+    "category": { "enum": ["base", "connect"], "description": "Group among the plugins that come with the app; base = works without an account" },
     "permissions": {
       "type": "object",
       "additionalProperties": false,
@@ -37,7 +38,8 @@
         "entry": { "type": "string", "pattern": "^[^\\\\]+\\.html$", "description": "HTML file in the package, e.g. panel.html" },
         "title": { "type": "string", "minLength": 1, "maxLength": 40 },
         "cues": { "type": "array", "maxItems": 24, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Words the model may write as [word] while the panel is open; the app hides them and sends them to the panel." },
-        "cueHint": { "type": "string", "maxLength": 600, "description": "When to use which cue, added to the model's instructions while the panel is open." }
+        "cueHint": { "type": "string", "maxLength": 800, "description": "When to use which cue, added to the model's instructions while the panel is open. Without cues: what the panel shows and how to write it." },
+        "languages": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Code block languages the panel shows, e.g. mermaid: these blocks get a button that opens the panel." }
       }
     },
     "listener": {

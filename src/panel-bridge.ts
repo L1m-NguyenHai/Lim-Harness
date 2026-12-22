@@ -1,10 +1,11 @@
 // What the chat tells plugin panels (src-tauri/src/panels.rs, PluginPanels.tsx): the turns as
 // they stream and the cues (`[happy]`) the model writes. Cues are taken out of the shown text.
 
-export type PanelInfo = { id: string; title: string; cues: string[]; url: string };
+export type PanelInfo = { id: string; title: string; cues: string[]; languages: string[]; url: string };
 export type PanelEvent =
   | { type: "turn"; phase: "start" | "delta" | "end"; sessionId: string; text?: string }
-  | { type: "cue"; sessionId: string; cue: string };
+  | { type: "cue"; sessionId: string; cue: string }
+  | { type: "code"; panel: string };
 
 let words = new Set<string>();
 const listeners = new Set<(event: PanelEvent) => void>();
@@ -25,6 +26,42 @@ export function stripCues(text: string, live = false): string {
   if (!words.size || !text.includes("[")) return text;
   const clean = text.replace(CUE, (match, word: string) => words.has(word) ? "" : match);
   return live ? clean.replace(PARTIAL, "") : clean;
+}
+
+/** Which panel shows a code block language (`mermaid`), and what opens that panel. */
+let viewers = new Map<string, PanelInfo>();
+let openPanel: (id: string) => void = () => undefined;
+const viewerListeners = new Set<() => void>();
+/** A block waiting for its panel: a panel just opened is not ready to take it yet. */
+const waiting = new Map<string, { language: string; code: string }>();
+
+export function setCodeViewers(panels: PanelInfo[], open: (id: string) => void) {
+  viewers = new Map(panels.flatMap((panel) => panel.languages.map((language) => [language, panel] as const)));
+  openPanel = open;
+  for (const listener of viewerListeners) listener();
+}
+
+export function onCodeViewers(listener: () => void) {
+  viewerListeners.add(listener);
+  return () => { viewerListeners.delete(listener); };
+}
+
+/** The title of the panel that shows `language`, if a plugin has one. */
+export const codeViewer = (language: string): string | undefined => viewers.get(language)?.title;
+
+/** Opens the panel for `language` with this code. */
+export function showCode(language: string, code: string) {
+  const panel = viewers.get(language);
+  if (!panel) return;
+  waiting.set(panel.id, { language, code });
+  openPanel(panel.id);
+  publish({ type: "code", panel: panel.id });
+}
+
+export function takeCode(panel: string) {
+  const code = waiting.get(panel);
+  waiting.delete(panel);
+  return code;
 }
 
 export function subscribe(listener: (event: PanelEvent) => void) {

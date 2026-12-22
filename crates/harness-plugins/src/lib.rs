@@ -65,6 +65,15 @@ pub struct Bundled {
 }
 
 pub const BUNDLED: &[Bundled] = &[
+    Bundled { id: "roles", manifest: include_str!("../../../plugins/roles/plugin.json"), source: include_str!("../../../plugins/roles/main.js"), icon: include_str!("../../../plugins/roles/icon.svg"), files: &[] },
+    Bundled {
+        id: "diagram",
+        manifest: include_str!("../../../plugins/diagram/plugin.json"),
+        source: include_str!("../../../plugins/diagram/main.js"),
+        icon: include_str!("../../../plugins/diagram/icon.svg"),
+        // panel.js is built from plugins/diagram/src (npm run build:diagram).
+        files: &[("panel.html", include_str!("../../../plugins/diagram/panel.html")), ("panel.js", include_str!("../../../plugins/diagram/panel.js")), ("NOTICES.txt", include_str!("../../../plugins/diagram/NOTICES.txt"))],
+    },
     Bundled { id: "discord", manifest: include_str!("../../../plugins/discord/plugin.json"), source: include_str!("../../../plugins/discord/main.js"), icon: include_str!("../../../plugins/discord/icon.svg"), files: &[] },
     Bundled { id: "slack", manifest: include_str!("../../../plugins/slack/plugin.json"), source: include_str!("../../../plugins/slack/main.js"), icon: include_str!("../../../plugins/slack/icon.svg"), files: &[] },
     Bundled { id: "gdrive", manifest: include_str!("../../../plugins/gdrive/plugin.json"), source: include_str!("../../../plugins/gdrive/main.js"), icon: include_str!("../../../plugins/gdrive/icon.svg"), files: &[] },
@@ -114,6 +123,7 @@ pub struct Available {
     pub version: String,
     pub description: String,
     pub author: String,
+    pub category: Option<manifest::Category>,
     pub icon: Option<String>,
 }
 
@@ -410,6 +420,7 @@ impl PluginHost {
                 version: m.version,
                 description: m.description,
                 author: m.author,
+                category: m.category,
             })
             .collect()
     }
@@ -438,6 +449,16 @@ impl PluginHost {
         state.removed.retain(|item| item != id);
         self.save_state(&state)?;
         Ok(manifest)
+    }
+
+    /// Installs the base plugins that are not installed yet and returns them. Installed ones are
+    /// left as they are, also when the person turned them off.
+    pub fn install_base(&self) -> Result<Vec<Manifest>, String> {
+        self.available()
+            .into_iter()
+            .filter(|item| item.category == Some(manifest::Category::Base))
+            .map(|item| self.install_bundled(&item.id))
+            .collect()
     }
 
     /// Deletes the code, settings, history and secrets of a plugin.

@@ -6,15 +6,18 @@ import { locale, t, tr } from "./i18n";
 
 // Mirrors crates/harness-plugins (manifest.rs, lib.rs). The UI is generated from the
 // manifest: no service-specific code lives here.
+/** Groups of the plugins that come with the app. */
+type Category = "base" | "connect";
 type Setting = { key: string; label: string; type: "text" | "secret" | "url" | "select"; required: boolean; help: string; placeholder: string; options: string[] };
 type Action = { id: string; label: string; help: string };
 type Tool = { name: string; description: string; approval: boolean; title: string };
 type Manifest = {
-  id: string; name: string; version: string; description: string; author: string; icon: string;
+  id: string; name: string; version: string; description: string; author: string; icon: string; category?: Category;
   permissions: { http: string[]; secrets: boolean; oauth: boolean; llm: boolean; ws?: string[]; chat?: boolean };
   settings: Setting[]; actions: Action[]; tools: Tool[];
   listener?: { label: string; help: string };
-  panel?: { entry: string; title: string; cues: string[]; cueHint: string };
+  panel?: { entry: string; title: string; cues: string[]; cueHint: string; languages: string[] };
+  agents: { id: string; name: string; description: string }[];
 };
 /** What the plugin writes about its background part (plugins/discord: setListener). */
 type ListenerReport = { state?: "connecting" | "running" | "stopped" | "error"; bot?: string | null; guilds?: number; error?: string | null } | null;
@@ -24,7 +27,7 @@ type Plugin = {
   config: Record<string, string>; secretsSet: string[];
   status: { connected?: boolean; account?: string } | null; error: string | null; icon: string | null;
 };
-type Available = { id: string; name: string; version: string; description: string; author: string; icon: string | null };
+type Available = { id: string; name: string; version: string; description: string; author: string; category: Category | null; icon: string | null };
 type Listing = { installed: Plugin[]; available: Available[]; root: string };
 type AuditEntry = { at: number; tool: string; title: string; outcome: string; detail: string };
 /** One request the plugin sent out (host.http); values are never kept. */
@@ -40,6 +43,12 @@ const filters: { id: Filter; label: string }[] = [
   { id: "all", label: t("Tất cả") },
   { id: "enabled", label: t("Đang bật") },
   { id: "available", label: t("Chưa cài") },
+];
+
+const groups: { id: Category | "other"; title: string; hint: string }[] = [
+  { id: "base", title: t("Cơ bản"), hint: t("Cài xong dùng được ngay, không cần tài khoản.") },
+  { id: "connect", title: t("Kết nối"), hint: t("Cần tài khoản ở dịch vụ khác; mở plugin để xem cách thiết lập.") },
+  { id: "other", title: t("Tự thêm"), hint: "" },
 ];
 
 function permissionText(permissions: Manifest["permissions"]) {
@@ -127,7 +136,7 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
   const install = (folder: boolean) => {
     setMenu(false);
     return run("install", "", () => invoke<Manifest | null>("plugin_install", { folder }),
-      (result) => result ? t("Đã cài {0} {1}.", (result as Manifest).name, (result as Manifest).version) : "");
+      (result) => result ? t("Đã cài {0} {1}.", tr((result as Manifest).name), (result as Manifest).version) : "");
   };
 
   const needle = query.trim().toLowerCase();
@@ -138,6 +147,10 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
   const notInstalled = listing.available
     .filter(() => filter !== "enabled")
     .filter((item) => matches(item.id, item.name, item.description, item.author));
+
+  const missingBase = listing.available.filter((item) => item.category === "base");
+  const installBase = () => run("base", "", () => invoke<string[]>("plugin_install_base"),
+    (names) => t("Đã cài {0}.", (names as string[]).map((name) => tr(name)).join(", ")));
 
   const current = selected ? listing.installed.find((plugin) => plugin.id === selected) : undefined;
   if (current) {
@@ -168,11 +181,20 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
     {!available && <p className="plugin-note">{t("Mở bản desktop để quản lý plugin.")}</p>}
     <Message feedback={feedback} target="" />
 
-    {installed.length > 0 && <>
-      <h3 className="plugin-section">{t("Đã cài")}</h3>
+    {missingBase.length > 0 && !needle && filter !== "enabled" && <div className="plugin-base">
+      <span><strong>{t("Bộ plugin cơ bản")}</strong><small>{t("Còn thiếu: {0}. Không cần tài khoản, gỡ lúc nào cũng được.", missingBase.map((item) => tr(item.name)).join(", "))}</small></span>
+      <button type="button" className="primary-button" disabled={!!busy} onClick={() => void installBase()}>{busy === "base" ? t("Đang cài…") : t("Cài bộ cơ bản")}</button>
+    </div>}
+
+    {groups.map((group) => {
+      const own = installed.filter((plugin) => (plugin.bundled && plugin.manifest?.category || "other") === group.id);
+      const offered = notInstalled.filter((item) => (item.category ?? "other") === group.id);
+      if (!own.length && !offered.length) return null;
+      return <section key={group.id}>
+      <h3 className="plugin-section">{group.title}{group.hint && <small>{group.hint}</small>}</h3>
       <div className="plugin-grid">
-        {installed.map((plugin) => {
-          const name = plugin.manifest?.name ?? plugin.id;
+        {own.map((plugin) => {
+          const name = tr(plugin.manifest?.name ?? plugin.id);
           return <button type="button" key={plugin.id} className="plugin-row" onClick={() => { setFeedback(null); setSelected(plugin.id); }}>
             <PluginIcon icon={plugin.icon} />
             <span className="plugin-row-text">
@@ -187,24 +209,19 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
             </span>
           </button>;
         })}
-      </div>
-    </>}
-
-    {notInstalled.length > 0 && <>
-      <h3 className="plugin-section">{t("Có sẵn, chưa cài")}</h3>
-      <div className="plugin-grid">
-        {notInstalled.map((item) => <div key={item.id} className="plugin-row static">
+        {offered.map((item) => <div key={item.id} className="plugin-row static">
           <PluginIcon icon={item.icon} />
           <span className="plugin-row-text">
-            <span className="plugin-row-title">{item.name}<BadgeCheck size={14} aria-label={t("Có sẵn trong Open Harness")} /></span>
+            <span className="plugin-row-title">{tr(item.name)}<BadgeCheck size={14} aria-label={t("Có sẵn trong Open Harness")} /></span>
             <span className="plugin-row-description">{tr(item.description)}</span>
-            <span className="plugin-row-meta">Plugin · {item.author || t("Không rõ tác giả")} · {item.version}</span>
+            <span className="plugin-row-meta">Plugin · {item.author || t("Không rõ tác giả")} · {t("Chưa cài")}</span>
           </span>
           <button type="button" className="secondary-button" disabled={!!busy}
-            onClick={() => void run(`bundled:${item.id}`, "", () => invoke("plugin_install_bundled", { id: item.id }), () => t("Đã cài {0}.", item.name))}>{t("Cài")}</button>
+            onClick={() => void run(`bundled:${item.id}`, "", () => invoke("plugin_install_bundled", { id: item.id }), () => t("Đã cài {0}.", tr(item.name)))}>{t("Cài")}</button>
         </div>)}
       </div>
-    </>}
+      </section>;
+    })}
 
     {available && !installed.length && !notInstalled.length && <p className="plugin-note">
       {needle || filter !== "all" ? t("Không có plugin nào khớp.") : t("Chưa có plugin nào. Bấm Thêm để import.")}
@@ -225,7 +242,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
   const [egress, setEgress] = useState<EgressEntry[] | null>(null);
   const working = busy !== "";
-  const title = manifest?.name ?? plugin.id;
+  const title = tr(manifest?.name ?? plugin.id);
   const account = plugin.status?.connected ? plugin.status.account : "";
 
   useEffect(() => {
@@ -272,7 +289,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
       </button>
     </header>
     <div className="plugin-body">
-      {plugin.error && <p className="plugin-message error" role="alert">{plugin.error}</p>}
+      {plugin.error && <p className="plugin-message error" role="alert">{tr(plugin.error)}</p>}
       {manifest && <>
         <p>{tr(manifest.description)}</p>
         <p className="plugin-muted">{t("Quyền: ")}{permissionText(manifest.permissions)}</p>
@@ -309,16 +326,22 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
         {manifest.panel && onOpenPanel && <div className="connection-actions">
           <button type="button" className="secondary-button" disabled={working || !plugin.enabled} onClick={() => onOpenPanel(plugin.id)}
             title={manifest.panel.cues.length ? t("Khi panel mở, model có thể dùng: {0}", manifest.panel.cues.map((cue) => `[${cue}]`).join(" ")) : undefined}>
-            <AppWindow size={14} aria-hidden="true" />{t(" Mở ")}{manifest.panel.title}
+            <AppWindow size={14} aria-hidden="true" />{t(" Mở ")}{tr(manifest.panel.title)}
           </button>
         </div>}
         {manifest.listener && <ListenerPanel plugin={plugin} listener={manifest.listener} session={session} working={working} />}
+        {manifest.agents.length > 0 && <div>
+          <h4>{t("Chế độ thêm vào ô chọn cạnh khung chat")}</h4>
+          <ul className="plugin-tools">
+            {manifest.agents.map((agent) => <li key={agent.id}><strong>{tr(agent.name)}</strong><span>{tr(agent.description)}</span></li>)}
+          </ul>
+        </div>}
         {manifest.tools.length > 0 && <div>
-          <h4>Tool cho Agent</h4>
+          <h4>{t("Tool cho Agent")}</h4>
           <ul className="plugin-tools">
             {manifest.tools.map((tool) => <li key={tool.name}>
               <code>{tool.name}</code>{tool.approval && <span className="plugin-tag">{t("Cần duyệt")}</span>}
-              <span>{tool.description}</span>
+              <span>{tr(tool.description)}</span>
             </li>)}
           </ul>
         </div>}

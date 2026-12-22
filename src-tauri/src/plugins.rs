@@ -287,6 +287,13 @@ pub async fn plugin_install_bundled(window: Webview, id: String) -> Result<Value
     blocking(move |host| host.install_bundled(&id).map(|manifest| json!(manifest))).await
 }
 
+/// Adds the base plugins that are not installed yet; returns their names.
+#[tauri::command]
+pub async fn plugin_install_base(window: Webview) -> Result<Vec<String>, String> {
+    main_only(&window)?;
+    blocking(|host| Ok(host.install_base()?.into_iter().map(|manifest| manifest.name).collect())).await
+}
+
 #[tauri::command]
 pub async fn plugin_remove(window: Webview, id: String) -> Result<(), String> {
     main_only(&window)?;

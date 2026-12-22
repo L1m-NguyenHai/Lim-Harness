@@ -15,12 +15,12 @@ Nguồn cài đặt: [Node.js](https://nodejs.org/), [Git](https://git-scm.com/d
 ## Clone và khởi động
 
 ```powershell
-git clone https://github.com/YOUR_USER/lim-harness.git
-cd lim-harness
+git clone https://github.com/L1m-NguyenHai/Lim-Harness.git
+cd Lim-Harness
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-Thay URL bằng repo thật. `ExecutionPolicy Bypass` chỉ áp dụng cho tiến trình chạy lệnh này, không đổi policy của máy.
+`ExecutionPolicy Bypass` chỉ áp dụng cho tiến trình chạy lệnh này, không đổi policy của máy.
 
 Script kiểm tra môi trường, chạy `npm ci` theo lockfile khi cần, rồi mở Tauri dev. Lần đầu Rust sẽ tải/biên dịch dependency nên có thể mất thời gian. Không tự cài công cụ hệ thống, không tạo Git repo, không thay remote, không sửa Odysseus/vault, không tải hoặc nạp model.
 
@@ -30,7 +30,7 @@ Tùy chọn — tìm web cho Agent mode (một lần mỗi máy; SearXNG nằm t
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-searxng.ps1
 ```
 
-App tự bật SearXNG khi mở và tự tắt khi đóng. Cách kiểm tra và xử lý sự cố: [README — Agent mode và tìm web](../README.md#agent-mode-và-tìm-web-searxng).
+App tự bật SearXNG khi mở và tự tắt khi đóng. Cách kiểm tra và xử lý sự cố: [Agent, trình duyệt và tìm web](agent-web.md).
 
 ### Các chế độ
 

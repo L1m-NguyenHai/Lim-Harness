@@ -31,6 +31,9 @@ pub struct Manifest {
     /// Optional icon inside the package: .svg, .png, .jpg or .webp. A default icon is used without one.
     #[serde(default)]
     pub icon: String,
+    /// The group it is listed under among the plugins that come with the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
     #[serde(default)]
     pub permissions: Permissions,
     #[serde(default)]
@@ -50,9 +53,19 @@ pub struct Manifest {
     pub panel: Option<Panel>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    /// Useful right after installing: no account, key or server of the person's own.
+    Base,
+    /// Works with an account at another service.
+    Connect,
+}
+
 /// Cues a panel can take from answers: at most this many, each this long.
 pub const MAX_CUES: usize = 24;
-const MAX_CUE_HINT: usize = 600;
+const MAX_CUE_HINT: usize = 800;
+const MAX_LANGUAGES: usize = 8;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -68,6 +81,10 @@ pub struct Panel {
     /// When to use the cues, added to the model's instructions with the list.
     #[serde(default)]
     pub cue_hint: String,
+    /// Languages of code blocks the panel can show (`mermaid`): such a block in an answer gets a
+    /// button that opens the panel with its code.
+    #[serde(default)]
+    pub languages: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -373,6 +390,9 @@ impl Manifest {
             if panel.cue_hint.len() > MAX_CUE_HINT {
                 return Err(format!("panel.cueHint tối đa {MAX_CUE_HINT} byte."));
             }
+            if panel.languages.len() > MAX_LANGUAGES || panel.languages.iter().any(|language| !simple_id(language, 24)) {
+                return Err(format!("panel.languages tối đa {MAX_LANGUAGES} tên ngôn ngữ, chữ thường, số hoặc gạch dưới."));
+            }
         }
         if let Some(listener) = &self.listener {
             if listener.label.trim().is_empty() || listener.label.len() > 40 {
@@ -556,6 +576,8 @@ mod tests {
             ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "cues": ["Happy"]})),
             ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "cues": ["a", "a"]})),
             ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "script": "y"})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "languages": ["C++"]})),
+            ("category", serde_json::json!("featured")),
         ];
         for (key, value) in cases {
             let mut manifest = sample();

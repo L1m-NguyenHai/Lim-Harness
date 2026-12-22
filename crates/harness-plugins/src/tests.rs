@@ -118,16 +118,16 @@ fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
     host.seed().unwrap();
     assert!(host.list().is_empty());
     let offered: Vec<String> = host.available().into_iter().map(|p| p.id).collect();
-    assert_eq!(offered, ["discord", "slack", "gdrive", "jira", "avatar"]);
+    assert_eq!(offered, ["roles", "diagram", "discord", "slack", "gdrive", "jira", "avatar"]);
     assert!(host.tool_specs().is_empty());
 
     install_all(&host);
     let ids: Vec<String> = host.list().into_iter().map(|p| p.id).collect();
-    assert_eq!(ids, ["avatar", "discord", "gdrive", "jira", "slack"]);
+    assert_eq!(ids, ["avatar", "diagram", "discord", "gdrive", "jira", "roles", "slack"]);
     for info in host.list() {
         assert!(info.error.is_none(), "{}: {:?}", info.id, info.error);
-        // The avatar has no account, so no status() to report.
-        if info.id != "avatar" {
+        // Only plugins with an account have a status() to report.
+        if info.manifest.unwrap().category == Some(manifest::Category::Connect) {
             assert_eq!(info.status["connected"], false);
         }
     }
@@ -139,10 +139,10 @@ fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
 
     // An installed bundled plugin is refreshed when the app ships another version.
     let manifest = dir.0.join("plugins/discord/plugin.json");
-    let older = std::fs::read_to_string(&manifest).unwrap().replace("\"version\": \"2.0.0\"", "\"version\": \"1.0.0\"");
+    let older = std::fs::read_to_string(&manifest).unwrap().replace("\"version\": \"2.0.1\"", "\"version\": \"1.0.0\"");
     std::fs::write(&manifest, older).unwrap();
     host.seed().unwrap();
-    assert!(std::fs::read_to_string(&manifest).unwrap().contains("\"version\": \"2.0.0\""));
+    assert!(std::fs::read_to_string(&manifest).unwrap().contains("\"version\": \"2.0.1\""));
 
     host.configure("discord", "token", Some("secret-token-value-123456")).unwrap();
     assert!(secrets.get("OpenHarness/Plugins/discord/token").unwrap().is_some());
@@ -157,6 +157,63 @@ fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
     assert_eq!(host.available()[0].id, "discord");
     host.install_bundled("discord").unwrap();
     assert!(host.tool("discord_send").is_some());
+}
+
+#[test]
+fn the_base_set_installs_at_once_and_respects_what_was_turned_off() {
+    let dir = temp();
+    let (host, _) = host(&dir.0);
+    host.install_bundled("roles").unwrap();
+    host.set_enabled("roles", false).unwrap();
+    let added: Vec<String> = host.install_base().unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(added, ["diagram", "avatar"]);
+    assert!(!host.list().iter().find(|p| p.id == "roles").unwrap().enabled);
+    // Plugins that need an account are the person's own choice.
+    assert!(host.available().iter().all(|p| p.category == Some(manifest::Category::Connect)));
+    assert!(host.install_base().unwrap().is_empty());
+}
+
+/// What every plugin shipped with the app must meet (docs/plugins.md, "Tiêu chuẩn plugin đi kèm").
+#[test]
+fn bundled_plugins_meet_the_shipping_rules() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let docs = std::fs::read_to_string(repo.join("docs/plugins.md")).unwrap();
+    for bundled in BUNDLED {
+        let id = bundled.id;
+        // The same checks as `plugins validate`: size, icon, module loads, exports.
+        let dir = temp();
+        std::fs::create_dir_all(&dir.0).unwrap();
+        for (path, text) in [("plugin.json", bundled.manifest), ("main.js", bundled.source), ("icon.svg", bundled.icon)].iter().chain(bundled.files) {
+            std::fs::write(dir.0.join(path), text).unwrap();
+        }
+        let m = kit::inspect(&dir.0).unwrap_or_else(|e| panic!("{id}: {e}")).manifest;
+        assert_eq!(m.id, id);
+        assert!(m.category.is_some(), "{id}: thiếu category");
+        assert!(!m.icon.is_empty() && !m.author.is_empty() && m.description.chars().count() >= 30, "{id}: thiếu icon, tác giả hoặc mô tả");
+        assert!(docs.contains(&format!("| `{id}` |")), "{id}: chưa có trong bảng plugin của docs/plugins.md");
+
+        // Rights it asks for are rights it uses.
+        let used = |call: &str| bundled.source.contains(call);
+        for (asked, call) in [
+            (!m.permissions.http.is_empty(), "host.http."),
+            (m.permissions.secrets, "host.secrets."),
+            (m.permissions.oauth, "host.oauth."),
+            (m.permissions.llm, "host.llm."),
+            (!m.permissions.ws.is_empty(), "host.ws."),
+            (m.permissions.chat, "host.chat."),
+        ] {
+            assert_eq!(asked, used(call), "{id}: quyền khai báo không khớp với {call} trong mã");
+        }
+        if m.category == Some(manifest::Category::Base) {
+            assert!(!m.settings.iter().any(|s| s.required), "{id}: plugin cơ bản phải dùng được khi chưa cài đặt gì");
+            assert!(!m.permissions.oauth, "{id}: plugin cơ bản không cần đăng nhập");
+        } else {
+            assert!(m.actions.iter().any(|a| a.id == "connect"), "{id}: plugin kết nối cần hành động connect");
+        }
+        for tool in &m.tools {
+            assert!(!tool.title.is_empty() && tool.description.chars().count() >= 20, "{id}: {} thiếu tiêu đề hoặc mô tả", tool.name);
+        }
+    }
 }
 
 #[test]

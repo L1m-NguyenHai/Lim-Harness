@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PluginPanels } from "./PluginPanels";
-import { setCueWords, stripCues, turnEnded, turnStarted, turnText } from "./panel-bridge";
+import { setCodeViewers, setCueWords, stripCues, turnEnded, turnStarted, turnText } from "./panel-bridge";
 import type { PanelInfo } from "./panel-bridge";
 import { MemoryStoreSettings } from "./MemoryStoreSettings";
 import type { MemoryStoreStatus, MemoryStoreKind } from "./core";
@@ -370,6 +370,7 @@ export default function App() {
       if (!alive) return;
       setPanels(list);
       setCueWords(list.flatMap((panel) => panel.cues));
+      setCodeViewers(list, openPanel);
       // A panel whose plugin was turned off or removed closes.
       setPanelModes((current) => Object.fromEntries(Object.entries(current).filter(([id]) => list.some((panel) => panel.id === id))));
     }).catch(() => undefined);
@@ -1332,7 +1333,7 @@ export default function App() {
                             if (picked) void saveTools({ agent: picked.id, agentMode: picked.base === "agent", codeMode: picked.base === "code" });
                           }}>
                           {agents.map((agent) => <option key={agent.id} value={agent.id} title={tr(agent.description ?? "") || undefined}>
-                            {agent.plugin ? `${agent.name} · plugin` : agent.name}</option>)}
+                            {agent.plugin ? `${tr(agent.name)} · plugin` : agent.name}</option>)}
                         </select>
                         <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
                           aria-pressed={effective.webSearch} aria-label={t("Tìm web")}
