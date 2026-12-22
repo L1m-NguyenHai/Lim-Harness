@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
 import FloatingWindow from "./FloatingWindow";
@@ -36,7 +37,7 @@ function Panel({ panel, mode, theme, zIndex, onMode }: { panel: PanelInfo; mode:
       const data = await work;
       post({ type: "harness:file", key, data: data.byteLength ? data : null }, data.byteLength ? [data] : []);
     } catch (error) {
-      post({ type: "harness:file", key, data: null, error: String(error) });
+      post({ type: "harness:file", key, data: null, error: tr(String(error)) });
     }
   }
 

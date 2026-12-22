@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AppWindow, ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Play, Puzzle, Search, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./plugins.css";
+import { locale, t, tr } from "./i18n";
 
 // Mirrors crates/harness-plugins (manifest.rs, lib.rs). The UI is generated from the
 // manifest: no service-specific code lives here.
@@ -33,22 +34,22 @@ type Feedback = { target: string; text: string; error: boolean };
 type Run = (label: string, target: string, work: () => Promise<unknown>, done?: (result: unknown) => string) => Promise<void>;
 type Filter = "all" | "enabled" | "available";
 
-const outcomeText: Record<string, string> = { done: "Hoàn tất", denied: "Đã từ chối", unknown: "Cần kiểm tra đích", error: "Lỗi" };
-const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bangkok" });
+const outcomeText: Record<string, string> = { done: t("Hoàn tất"), denied: t("Đã từ chối"), unknown: t("Cần kiểm tra đích"), error: t("Lỗi") };
+const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bangkok" });
 const filters: { id: Filter; label: string }[] = [
-  { id: "all", label: "Tất cả" },
-  { id: "enabled", label: "Đang bật" },
-  { id: "available", label: "Chưa cài" },
+  { id: "all", label: t("Tất cả") },
+  { id: "enabled", label: t("Đang bật") },
+  { id: "available", label: t("Chưa cài") },
 ];
 
 function permissionText(permissions: Manifest["permissions"]) {
   const parts = permissions.http.map((origin) => origin.replace(/^https:\/\//, ""));
-  if (permissions.secrets) parts.push("lưu bí mật");
-  if (permissions.oauth) parts.push("đăng nhập OAuth");
-  if (permissions.llm) parts.push("dùng model cục bộ");
-  for (const origin of permissions.ws ?? []) parts.push(origin.replace(/^wss:\/\//, "kết nối "));
-  if (permissions.chat) parts.push("trả lời bằng model (chỉ trò chuyện)");
-  return parts.length ? parts.join(" · ") : "Không cần quyền nào";
+  if (permissions.secrets) parts.push(t("lưu bí mật"));
+  if (permissions.oauth) parts.push(t("đăng nhập OAuth"));
+  if (permissions.llm) parts.push(t("dùng model cục bộ"));
+  for (const origin of permissions.ws ?? []) parts.push(origin.replace(/^wss:\/\//, t("kết nối ")));
+  if (permissions.chat) parts.push(t("trả lời bằng model (chỉ trò chuyện)"));
+  return parts.length ? parts.join(" · ") : t("Không cần quyền nào");
 }
 
 function Message({ feedback, target }: { feedback: Feedback | null; target: string }) {
@@ -65,12 +66,12 @@ function PluginIcon({ icon, size = 32 }: { icon: string | null; size?: number })
 }
 
 function stateText(plugin: Plugin) {
-  if (plugin.error) return "Lỗi";
-  if (!plugin.enabled) return "Đã tắt";
-  if (plugin.status?.connected) return plugin.status.account || "Đã kết nối";
+  if (plugin.error) return t("Lỗi");
+  if (!plugin.enabled) return t("Đã tắt");
+  if (plugin.status?.connected) return plugin.status.account || t("Đã kết nối");
   // A plugin without an account (only a panel, say) reports no status.
-  if (!plugin.status || plugin.status.connected === undefined) return "Đang bật";
-  return "Chưa kết nối";
+  if (!plugin.status || plugin.status.connected === undefined) return t("Đang bật");
+  return t("Chưa kết nối");
 }
 
 export function PluginManager({ available, visible, session, onCount, onOpenPanel }: {
@@ -96,7 +97,7 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
       if (cancelled) return;
       setListing(next);
       onCount(next.installed.filter((plugin) => plugin.enabled && plugin.manifest).length);
-    }).catch((reason: unknown) => { if (!cancelled) setFeedback({ target: "", text: String(reason), error: true }); });
+    }).catch((reason: unknown) => { if (!cancelled) setFeedback({ target: "", text: tr(String(reason)), error: true }); });
     return () => { cancelled = true; };
   }, [available, visible, revision, onCount]);
 
@@ -117,7 +118,7 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
       if (done) setFeedback({ target, text: done(result), error: false });
       reload();
     } catch (reason) {
-      setFeedback({ target, text: String(reason), error: true });
+      setFeedback({ target, text: tr(String(reason)), error: true });
     } finally {
       setBusy("");
     }
@@ -126,7 +127,7 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
   const install = (folder: boolean) => {
     setMenu(false);
     return run("install", "", () => invoke<Manifest | null>("plugin_install", { folder }),
-      (result) => result ? `Đã cài ${(result as Manifest).name} ${(result as Manifest).version}.` : "");
+      (result) => result ? t("Đã cài {0} {1}.", (result as Manifest).name, (result as Manifest).version) : "");
   };
 
   const needle = query.trim().toLowerCase();
@@ -148,27 +149,27 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
     <div className="plugin-toolbar">
       <label className="plugin-search">
         <Search size={15} aria-hidden="true" />
-        <input type="search" placeholder="Tìm plugin" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Tìm plugin" />
+        <input type="search" placeholder={t("Tìm plugin")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("Tìm plugin")} />
       </label>
-      <div className="plugin-filter" role="group" aria-label="Lọc plugin">
+      <div className="plugin-filter" role="group" aria-label={t("Lọc plugin")}>
         {filters.map((item) => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>{item.label}</button>)}
       </div>
       <div className="plugin-add" ref={menuRef}>
         <button type="button" className="plugin-add-button" aria-haspopup="menu" aria-expanded={menu} disabled={!available || !!busy}
           onClick={() => setMenu((open) => !open)}>
-          Thêm <ChevronDown size={14} aria-hidden="true" />
+          {t("Thêm ")}<ChevronDown size={14} aria-hidden="true" />
         </button>
         {menu && <div className="plugin-menu" role="menu">
-          <button type="button" role="menuitem" onClick={() => void install(false)}><PackagePlus size={15} aria-hidden="true" /> Import tệp .zip…</button>
-          <button type="button" role="menuitem" onClick={() => void install(true)}><FolderOpen size={15} aria-hidden="true" /> Import thư mục…</button>
+          <button type="button" role="menuitem" onClick={() => void install(false)}><PackagePlus size={15} aria-hidden="true" />{t(" Import tệp .zip…")}</button>
+          <button type="button" role="menuitem" onClick={() => void install(true)}><FolderOpen size={15} aria-hidden="true" />{t(" Import thư mục…")}</button>
         </div>}
       </div>
     </div>
-    {!available && <p className="plugin-note">Mở bản desktop để quản lý plugin.</p>}
+    {!available && <p className="plugin-note">{t("Mở bản desktop để quản lý plugin.")}</p>}
     <Message feedback={feedback} target="" />
 
     {installed.length > 0 && <>
-      <h3 className="plugin-section">Đã cài</h3>
+      <h3 className="plugin-section">{t("Đã cài")}</h3>
       <div className="plugin-grid">
         {installed.map((plugin) => {
           const name = plugin.manifest?.name ?? plugin.id;
@@ -177,11 +178,11 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
             <span className="plugin-row-text">
               <span className="plugin-row-title">
                 {name}
-                {plugin.bundled && <BadgeCheck size={14} aria-label="Có sẵn trong Open Harness" />}
+                {plugin.bundled && <BadgeCheck size={14} aria-label={t("Có sẵn trong Open Harness")} />}
               </span>
-              <span className="plugin-row-description">{plugin.error ?? plugin.manifest?.description}</span>
+              <span className="plugin-row-description">{tr(plugin.error ?? plugin.manifest?.description ?? "")}</span>
               <span className="plugin-row-meta">
-                Plugin · {plugin.manifest?.author || "Không rõ tác giả"} · <span className={plugin.error ? "plugin-state error" : plugin.enabled ? "plugin-state" : "plugin-state off"}>{stateText(plugin)}</span>
+                Plugin · {plugin.manifest?.author || t("Không rõ tác giả")} · <span className={plugin.error ? "plugin-state error" : plugin.enabled ? "plugin-state" : "plugin-state off"}>{stateText(plugin)}</span>
               </span>
             </span>
           </button>;
@@ -190,26 +191,26 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
     </>}
 
     {notInstalled.length > 0 && <>
-      <h3 className="plugin-section">Có sẵn, chưa cài</h3>
+      <h3 className="plugin-section">{t("Có sẵn, chưa cài")}</h3>
       <div className="plugin-grid">
         {notInstalled.map((item) => <div key={item.id} className="plugin-row static">
           <PluginIcon icon={item.icon} />
           <span className="plugin-row-text">
-            <span className="plugin-row-title">{item.name}<BadgeCheck size={14} aria-label="Có sẵn trong Open Harness" /></span>
-            <span className="plugin-row-description">{item.description}</span>
-            <span className="plugin-row-meta">Plugin · {item.author || "Không rõ tác giả"} · {item.version}</span>
+            <span className="plugin-row-title">{item.name}<BadgeCheck size={14} aria-label={t("Có sẵn trong Open Harness")} /></span>
+            <span className="plugin-row-description">{tr(item.description)}</span>
+            <span className="plugin-row-meta">Plugin · {item.author || t("Không rõ tác giả")} · {item.version}</span>
           </span>
           <button type="button" className="secondary-button" disabled={!!busy}
-            onClick={() => void run(`bundled:${item.id}`, "", () => invoke("plugin_install_bundled", { id: item.id }), () => `Đã cài ${item.name}.`)}>Cài</button>
+            onClick={() => void run(`bundled:${item.id}`, "", () => invoke("plugin_install_bundled", { id: item.id }), () => t("Đã cài {0}.", item.name))}>{t("Cài")}</button>
         </div>)}
       </div>
     </>}
 
     {available && !installed.length && !notInstalled.length && <p className="plugin-note">
-      {needle || filter !== "all" ? "Không có plugin nào khớp." : "Chưa có plugin nào. Bấm Thêm để import."}
+      {needle || filter !== "all" ? t("Không có plugin nào khớp.") : t("Chưa có plugin nào. Bấm Thêm để import.")}
     </p>}
     <p className="plugin-note">
-      Dùng chung với Open Harness CLI{listing.root ? ` tại ${listing.root}` : ""}. Bật Agent để model dùng tool của plugin; thao tác gửi ra ngoài luôn cần cậu duyệt.
+      {t("Dùng chung với Open Harness CLI{0}. Bật Agent để model dùng tool của plugin; thao tác gửi ra ngoài luôn cần cậu duyệt.", listing.root ? t(" tại {0}", listing.root) : "")}
     </p>
   </section>;
 }
@@ -242,13 +243,13 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
         await invoke("plugin_configure", { id: plugin.id, key: setting.key, value: values[setting.key] || null });
       }
       setValues({});
-    }, () => changed.length ? "Đã lưu cài đặt." : "Không có thay đổi.");
+    }, () => changed.length ? t("Đã lưu cài đặt.") : t("Không có thay đổi."));
   }
 
   // The page closes after removal, so the message goes to the list.
   const remove = async () => {
     await run(`remove:${plugin.id}`, "", () => invoke("plugin_remove", { id: plugin.id }),
-      () => `Đã gỡ ${title} cùng cài đặt và bí mật của plugin.`);
+      () => t("Đã gỡ {0} cùng cài đặt và bí mật của plugin.", title));
     removed();
   };
 
@@ -257,14 +258,14 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
     <header className="plugin-page-header">
       <PluginIcon icon={plugin.icon} size={44} />
       <div className="plugin-page-title">
-        <h3>{title}{plugin.bundled && <BadgeCheck size={16} aria-label="Có sẵn trong Open Harness" />}</h3>
+        <h3>{title}{plugin.bundled && <BadgeCheck size={16} aria-label={t("Có sẵn trong Open Harness")} />}</h3>
         <span className="plugin-row-meta">
-          Plugin · {manifest?.author || "Không rõ tác giả"}{manifest ? ` · ${manifest.version}` : ""} · {account
+          Plugin · {manifest?.author || t("Không rõ tác giả")}{manifest ? ` · ${manifest.version}` : ""} · {account
             ? <span className="plugin-state"><ShieldCheck size={13} aria-hidden="true" /> {account}</span>
             : <span className={plugin.error ? "plugin-state error" : "plugin-state"}>{stateText(plugin)}</span>}
         </span>
       </div>
-      <button type="button" className="toggle" role="switch" aria-checked={plugin.enabled} aria-label={`Bật ${title}`}
+      <button type="button" className="toggle" role="switch" aria-checked={plugin.enabled} aria-label={t("Bật {0}", title)}
         disabled={working || !manifest}
         onClick={() => void run(`toggle:${plugin.id}`, plugin.id, () => invoke("plugin_set_enabled", { id: plugin.id, enabled: !plugin.enabled }))}>
         <span />
@@ -273,8 +274,8 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
     <div className="plugin-body">
       {plugin.error && <p className="plugin-message error" role="alert">{plugin.error}</p>}
       {manifest && <>
-        <p>{manifest.description}</p>
-        <p className="plugin-muted">Quyền: {permissionText(manifest.permissions)}</p>
+        <p>{tr(manifest.description)}</p>
+        <p className="plugin-muted">{t("Quyền: ")}{permissionText(manifest.permissions)}</p>
         {manifest.settings.length > 0 && <form className="connection-fields" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           {manifest.settings.map((setting) => {
             const secret = setting.type === "secret";
@@ -282,33 +283,33 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
             const value = values[setting.key] ?? (secret ? "" : plugin.config[setting.key] ?? "");
             const change = (next: string) => setValues((current) => ({ ...current, [setting.key]: next }));
             return <label key={setting.key}>
-              {setting.label}{setting.required ? " *" : ""}
+              {tr(setting.label)}{setting.required ? " *" : ""}
               {setting.type === "select"
                 ? <select value={value} onChange={(event) => change(event.target.value)} disabled={working}>
-                  <option value="">Chọn…</option>
+                  <option value="">{t("Chọn…")}</option>
                   {setting.options.map((option) => <option key={option} value={option}>{option}</option>)}
                 </select>
                 : <input type={secret ? "password" : setting.type === "url" ? "url" : "text"} autoComplete="off" value={value}
-                  placeholder={saved ? "Đã lưu — nhập để thay" : setting.placeholder} onChange={(event) => change(event.target.value)} disabled={working} />}
-              {setting.help && <small>{setting.help}</small>}
+                  placeholder={saved ? t("Đã lưu — nhập để thay") : setting.placeholder} onChange={(event) => change(event.target.value)} disabled={working} />}
+              {setting.help && <small>{tr(setting.help)}</small>}
               {saved && <button type="button" className="link-button" disabled={working}
-                onClick={() => void run(`clear:${plugin.id}`, plugin.id, () => invoke("plugin_configure", { id: plugin.id, key: setting.key, value: null }), () => "Đã xoá bí mật.")}>Xoá giá trị đã lưu</button>}
+                onClick={() => void run(`clear:${plugin.id}`, plugin.id, () => invoke("plugin_configure", { id: plugin.id, key: setting.key, value: null }), () => t("Đã xoá bí mật."))}>{t("Xoá giá trị đã lưu")}</button>}
             </label>;
           })}
-          <div><button type="submit" className="primary-button" disabled={working || !Object.keys(values).length}>Lưu cài đặt</button></div>
+          <div><button type="submit" className="primary-button" disabled={working || !Object.keys(values).length}>{t("Lưu cài đặt")}</button></div>
         </form>}
         {manifest.actions.length > 0 && <div className="connection-actions">
-          {manifest.actions.map((action) => <button key={action.id} type="button" className="secondary-button" title={action.help || undefined}
+          {manifest.actions.map((action) => <button key={action.id} type="button" className="secondary-button" title={action.help ? tr(action.help) : undefined}
             disabled={working || !plugin.enabled}
             onClick={() => void run(`action:${plugin.id}:${action.id}`, plugin.id, () => invoke<string>("plugin_action", { id: plugin.id, action: action.id, session }), (result) => String(result))}>
-            {busy === `action:${plugin.id}:${action.id}` ? "Đang chạy…" : action.label}
+            {busy === `action:${plugin.id}:${action.id}` ? t("Đang chạy…") : tr(action.label)}
           </button>)}
         </div>}
         <Message feedback={feedback} target={plugin.id} />
         {manifest.panel && onOpenPanel && <div className="connection-actions">
           <button type="button" className="secondary-button" disabled={working || !plugin.enabled} onClick={() => onOpenPanel(plugin.id)}
-            title={manifest.panel.cues.length ? `Khi panel mở, model có thể dùng: ${manifest.panel.cues.map((cue) => `[${cue}]`).join(" ")}` : undefined}>
-            <AppWindow size={14} aria-hidden="true" /> Mở {manifest.panel.title}
+            title={manifest.panel.cues.length ? t("Khi panel mở, model có thể dùng: {0}", manifest.panel.cues.map((cue) => `[${cue}]`).join(" ")) : undefined}>
+            <AppWindow size={14} aria-hidden="true" />{t(" Mở ")}{manifest.panel.title}
           </button>
         </div>}
         {manifest.listener && <ListenerPanel plugin={plugin} listener={manifest.listener} session={session} working={working} />}
@@ -316,7 +317,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
           <h4>Tool cho Agent</h4>
           <ul className="plugin-tools">
             {manifest.tools.map((tool) => <li key={tool.name}>
-              <code>{tool.name}</code>{tool.approval && <span className="plugin-tag">Cần duyệt</span>}
+              <code>{tool.name}</code>{tool.approval && <span className="plugin-tag">{t("Cần duyệt")}</span>}
               <span>{tool.description}</span>
             </li>)}
           </ul>
@@ -324,41 +325,41 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
       </>}
       {!manifest && <Message feedback={feedback} target={plugin.id} />}
       {audit && audit.length > 0 && <details>
-        <summary>Lịch sử thao tác ({audit.length})</summary>
+        <summary>{t("Lịch sử thao tác ({0})", audit.length)}</summary>
         <ul className="connection-audit">
           {audit.slice(0, 20).map((entry, index) => <li key={`${entry.at}-${index}`}>
             <span>{dateFormat.format(new Date(entry.at * 1000))} · {outcomeText[entry.outcome] ?? entry.outcome}</span>
-            <span>{entry.title}</span>
+            <span>{tr(entry.title)}</span>
             {entry.detail && <small>{entry.detail}</small>}
           </li>)}
         </ul>
       </details>}
       {egress && egress.length > 0 && <details>
-        <summary>Dữ liệu gửi ra ngoài ({egress.length}{egress.some((e) => e.outcome === "blocked") ? `, ${egress.filter((e) => e.outcome === "blocked").length} lần chặn` : ""})</summary>
+        <summary>{t("Dữ liệu gửi ra ngoài ({0}{1})", egress.length, egress.some((e) => e.outcome === "blocked") ? t(", {0} lần chặn", egress.filter((e) => e.outcome === "blocked").length) : "")}</summary>
         <ul className="connection-audit">
           {egress.slice(0, 30).map((entry, index) => <li key={`${entry.at}-${index}`}>
-            <span>{dateFormat.format(new Date(entry.at * 1000))} · {entry.outcome === "blocked" ? "Đã chặn" : "Đã gửi"} · {entry.via}</span>
+            <span>{dateFormat.format(new Date(entry.at * 1000))} · {entry.outcome === "blocked" ? t("Đã chặn") : t("Đã gửi")} · {entry.via}</span>
             <span>{entry.method} {entry.origin} · {entry.bytes} byte</span>
-            {entry.kinds.length > 0 && <small>Có thông tin riêng tư: {entry.kinds.join(", ")}</small>}
+            {entry.kinds.length > 0 && <small>{t("Có thông tin riêng tư: ")}{entry.kinds.join(", ")}</small>}
           </li>)}
         </ul>
       </details>}
       <div className="connection-actions plugin-danger">
         {confirmRemove
           ? <>
-            <button type="button" className="danger-button" disabled={working} onClick={() => void remove()}>Xác nhận gỡ</button>
-            <button type="button" className="secondary-button" onClick={() => setConfirmRemove(false)}>Huỷ</button>
-            <span className="plugin-muted">Xoá mã plugin, cài đặt, lịch sử và bí mật đã lưu.</span>
+            <button type="button" className="danger-button" disabled={working} onClick={() => void remove()}>{t("Xác nhận gỡ")}</button>
+            <button type="button" className="secondary-button" onClick={() => setConfirmRemove(false)}>{t("Huỷ")}</button>
+            <span className="plugin-muted">{t("Xoá mã plugin, cài đặt, lịch sử và bí mật đã lưu.")}</span>
           </>
           : <button type="button" className="secondary-button" disabled={working} onClick={() => setConfirmRemove(true)}>
-            <Trash2 size={14} aria-hidden="true" /> Gỡ plugin
+            <Trash2 size={14} aria-hidden="true" />{t(" Gỡ plugin")}
           </button>}
       </div>
     </div>
   </section>;
 }
 
-const listenerText: Record<string, string> = { connecting: "Đang kết nối", running: "Đang chạy", stopped: "Đã dừng", error: "Lỗi" };
+const listenerText: Record<string, string> = { connecting: t("Đang kết nối"), running: t("Đang chạy"), stopped: t("Đã dừng"), error: t("Lỗi") };
 
 /** Start/stop for a plugin's background part (the Discord bot), with its last log lines. */
 function ListenerPanel({ plugin, listener, session, working }: {
@@ -373,7 +374,7 @@ function ListenerPanel({ plugin, listener, session, working }: {
       const all = await invoke<Record<string, Background>>("plugin_listen_status");
       setState(all[plugin.id] ?? null);
     } catch (reason) {
-      setProblem(String(reason));
+      setProblem(tr(String(reason)));
     }
   }, [plugin.id]);
 
@@ -391,29 +392,29 @@ function ListenerPanel({ plugin, listener, session, working }: {
     try {
       await invoke(running ? "plugin_listen_stop" : "plugin_listen_start", running ? { id: plugin.id } : { id: plugin.id, session });
     } catch (reason) {
-      setProblem(String(reason));
+      setProblem(tr(String(reason)));
     } finally {
       setPending(false);
       void refresh();
     }
   };
   const detail = running && state?.listener?.bot
-    ? `${state.listener.bot}${state.listener.guilds !== undefined ? ` · ${state.listener.guilds} máy chủ` : ""}`
+    ? `${state.listener.bot}${state.listener.guilds !== undefined ? t(" · {0} máy chủ", state.listener.guilds) : ""}`
     : "";
 
   return <div className="plugin-listener">
-    <h4>Chạy nền</h4>
+    <h4>{t("Chạy nền")}</h4>
     <div className="plugin-listener-row">
       <span className={`plugin-listener-state ${phase}`} role="status">
         <span className="dot" aria-hidden="true" /> {listenerText[phase] ?? phase}{detail ? ` · ${detail}` : ""}
       </span>
       <button type="button" className={running ? "secondary-button" : "primary-button"} disabled={pending || working || !plugin.enabled} onClick={() => void toggle()}>
-        {running ? <><Square size={13} aria-hidden="true" /> Dừng</> : <><Play size={13} aria-hidden="true" /> {listener.label}</>}
+        {running ? <><Square size={13} aria-hidden="true" />{t(" Dừng")}</> : <><Play size={13} aria-hidden="true" /> {tr(listener.label)}</>}
       </button>
     </div>
-    {listener.help && <p className="plugin-muted">{listener.help}</p>}
+    {listener.help && <p className="plugin-muted">{tr(listener.help)}</p>}
     {(problem || state?.error) && <p className="plugin-message error" role="alert">{problem || state?.error}</p>}
-    {state && state.logs.length > 0 && <ol className="plugin-listener-log" aria-label="Nhật ký chạy nền">
+    {state && state.logs.length > 0 && <ol className="plugin-listener-log" aria-label={t("Nhật ký chạy nền")}>
       {state.logs.slice(-20).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
     </ol>}
   </div>;

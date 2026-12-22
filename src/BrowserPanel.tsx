@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Globe, Loader2, Plus, RotateCw, X } from "lucide
 import { browser, native } from "./core";
 import type { BrowserState } from "./core";
 import "./browser.css";
+import { t, tr } from "./i18n";
 
 const widthPreference = "lim-browser-width";
 function savedWidth() {
@@ -158,7 +159,7 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
 
   async function run(action: () => Promise<void>) {
     setError("");
-    try { await action(); } catch (e) { setError(String(e)); }
+    try { await action(); } catch (e) { setError(tr(String(e))); }
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -172,12 +173,12 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
   return (
     <>
     <div className={`browser-divider${dragging ? " is-dragging" : ""}`} tabIndex={0}
-      role="separator" aria-orientation="vertical" aria-label="Độ rộng khung trình duyệt" aria-controls="lim-browser-panel"
+      role="separator" aria-orientation="vertical" aria-label={t("Độ rộng khung trình duyệt")} aria-controls="lim-browser-panel"
       aria-valuemin={sizes.minimum} aria-valuemax={sizes.maximum} aria-valuenow={sizes.width} aria-valuetext={`${sizes.width} pixel`}
-      title="Kéo để đổi độ rộng. Bấm đúp để khôi phục."
+      title={t("Kéo để đổi độ rộng. Bấm đúp để khôi phục.")}
       onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize} onLostPointerCapture={endResize}
       onKeyDown={resizeWithKeys} onDoubleClick={() => setWidth(null)} />
-    <section ref={panel} id="lim-browser-panel" className="browser-panel" aria-label="Trình duyệt" style={width === null ? undefined : { flexBasis: width }}>
+    <section ref={panel} id="lim-browser-panel" className="browser-panel" aria-label={t("Trình duyệt")} style={width === null ? undefined : { flexBasis: width }}>
       <div className="browser-tabs" role="tablist">
         {state.tabs.map((tab) => (
           <div key={tab.id} role="tab" aria-selected={tab.id === state.active} className={`browser-tab ${tab.id === state.active ? "active" : ""}`} title={`${tab.title}\n${tab.url}`}>
@@ -185,23 +186,23 @@ export function BrowserPanel({ open, obscured, onOpen, onClose }: Props) {
               {tab.loading ? <Loader2 size={12} className="spin" /> : <Globe size={12} />}
               <span>{tab.title || tab.url}</span>
             </button>
-            <button className="browser-tab-close" aria-label={`Đóng tab ${tab.title}`} onClick={() => void run(() => browser.close(tab.id))}><X size={12} /></button>
+            <button className="browser-tab-close" aria-label={t("Đóng tab {0}", tab.title)} onClick={() => void run(() => browser.close(tab.id))}><X size={12} /></button>
           </div>
         ))}
-        <button className="icon-button browser-new" aria-label="Tab mới" title="Tab mới" onClick={() => void run(() => browser.open("about:blank", true))}><Plus size={14} /></button>
-        <button className="icon-button browser-hide" aria-label="Đóng trình duyệt" title="Ẩn trình duyệt" onClick={onClose}><X size={15} /></button>
+        <button className="icon-button browser-new" aria-label={t("Tab mới")} title={t("Tab mới")} onClick={() => void run(() => browser.open("about:blank", true))}><Plus size={14} /></button>
+        <button className="icon-button browser-hide" aria-label={t("Đóng trình duyệt")} title={t("Ẩn trình duyệt")} onClick={onClose}><X size={15} /></button>
       </div>
       <form className="browser-bar" onSubmit={submit}>
-        <button type="button" className="icon-button" aria-label="Quay lại" disabled={!active} onClick={() => void run(() => browser.nav("back"))}><ArrowLeft size={15} /></button>
-        <button type="button" className="icon-button" aria-label="Tiến tới" disabled={!active} onClick={() => void run(() => browser.nav("forward"))}><ArrowRight size={15} /></button>
-        <button type="button" className="icon-button" aria-label="Tải lại" disabled={!active} onClick={() => void run(() => browser.nav("reload"))}><RotateCw size={14} /></button>
-        <input value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={(e) => setAddress(e.target.value)} placeholder="Nhập địa chỉ hoặc từ khóa tìm kiếm" aria-label="Địa chỉ" spellCheck={false} />
+        <button type="button" className="icon-button" aria-label={t("Quay lại")} disabled={!active} onClick={() => void run(() => browser.nav("back"))}><ArrowLeft size={15} /></button>
+        <button type="button" className="icon-button" aria-label={t("Tiến tới")} disabled={!active} onClick={() => void run(() => browser.nav("forward"))}><ArrowRight size={15} /></button>
+        <button type="button" className="icon-button" aria-label={t("Tải lại")} disabled={!active} onClick={() => void run(() => browser.nav("reload"))}><RotateCw size={14} /></button>
+        <input value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={(e) => setAddress(e.target.value)} placeholder={t("Nhập địa chỉ hoặc từ khóa tìm kiếm")} aria-label={t("Địa chỉ")} spellCheck={false} />
       </form>
       {error && <div className="browser-error" role="alert">{error}</div>}
       <div className="browser-viewport" ref={viewport}>
-        {!native ? <p>Trình duyệt chỉ chạy trong bản desktop.</p>
-          : !state.tabs.length ? <p>Chưa có tab nào. Nhập địa chỉ ở trên, hoặc bật Agent và nhờ Lim mở trang, tra cứu giúp bạn.</p>
-          : obscured ? <p>Trình duyệt tạm ẩn khi có cửa sổ đang mở.</p> : null}
+        {!native ? <p>{t("Trình duyệt chỉ chạy trong bản desktop.")}</p>
+          : !state.tabs.length ? <p>{t("Chưa có tab nào. Nhập địa chỉ ở trên, hoặc bật Agent và nhờ Lim mở trang, tra cứu giúp bạn.")}</p>
+          : obscured ? <p>{t("Trình duyệt tạm ẩn khi có cửa sổ đang mở.")}</p> : null}
       </div>
     </section>
     </>

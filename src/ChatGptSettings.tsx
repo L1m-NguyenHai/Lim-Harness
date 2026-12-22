@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { native } from "./core";
+import { t, tr } from "./i18n";
 
 type Connection = { email: string | null; planEnabled: boolean; expired: boolean };
 type TestResult = { model: string; text: string };
@@ -19,7 +20,7 @@ export function ChatGptSettings({ visible, modelError, onConnectionChange }: {
     let active = true;
     void invoke<Connection | null>("chatgpt_status").then(
       (current) => { if (active) setConnection(current); },
-      (failure: unknown) => { if (active) setError(String(failure)); },
+      (failure: unknown) => { if (active) setError(tr(String(failure))); },
     );
     return () => { active = false; };
   }, [visible]);
@@ -37,14 +38,14 @@ export function ChatGptSettings({ visible, modelError, onConnectionChange }: {
         setConnection(null);
         onConnectionChange();
         setNotice(revoked
-          ? "Đã ngắt kết nối."
-          : "Đã ngắt trên máy. Kiểm tra kết nối này trong Cài đặt ChatGPT để thu hồi quyền.");
+          ? t("Đã ngắt kết nối.")
+          : t("Đã ngắt trên máy. Kiểm tra kết nối này trong Cài đặt ChatGPT để thu hồi quyền."));
       } else {
         const result = await invoke<TestResult>("chatgpt_test");
-        setNotice(`${result.model} trả lời: ${result.text}`);
+        setNotice(t("{0} trả lời: {1}", result.model, result.text));
       }
     } catch (failure) {
-      setError(String(failure));
+      setError(tr(String(failure)));
       try {
         setConnection(await invoke<Connection | null>("chatgpt_status"));
       } catch {
@@ -59,34 +60,34 @@ export function ChatGptSettings({ visible, modelError, onConnectionChange }: {
 
   return (
     <section className="chatgpt-connection" aria-labelledby="chatgpt-settings-heading">
-      <h2 id="chatgpt-settings-heading">Kết nối ChatGPT</h2>
+      <h2 id="chatgpt-settings-heading">{t("Kết nối ChatGPT")}</h2>
       <p>{native
-        ? "Thử dùng hạn mức gói ChatGPT từ ứng dụng desktop. Phiên kết nối kết thúc khi thoát ứng dụng."
-        : "Mở ứng dụng desktop để đăng nhập với ChatGPT."}</p>
+        ? t("Thử dùng hạn mức gói ChatGPT từ ứng dụng desktop. Phiên kết nối kết thúc khi thoát ứng dụng.")
+        : t("Mở ứng dụng desktop để đăng nhập với ChatGPT.")}</p>
       {connection && <p>
-        {connection.email || "Tài khoản ChatGPT"} · {connection.expired
-          ? "Phiên đã hết hạn"
-          : connection.planEnabled ? "Đã cấp quyền dùng gói" : "Chưa cấp quyền dùng gói"}
+        {connection.email || t("Tài khoản ChatGPT")} · {connection.expired
+          ? t("Phiên đã hết hạn")
+          : connection.planEnabled ? t("Đã cấp quyền dùng gói") : t("Chưa cấp quyền dùng gói")}
       </p>}
-      {canTest && <p>Câu thử dùng hạn mức gói và chỉ gửi nội dung “Reply with exactly: OK”.</p>}
+      {canTest && <p>{t("Câu thử dùng hạn mức gói và chỉ gửi nội dung “Reply with exactly: OK”.")}</p>}
       <div className="chatgpt-connection-actions">
         {!canTest && <button className="primary-button" disabled={!native || !!action}
           onClick={() => void run("sign_in")}>Continue with ChatGPT</button>}
         {canTest && <button className="primary-button" disabled={!!action}
-          onClick={() => void run("test")}>Gửi câu thử</button>}
+          onClick={() => void run("test")}>{t("Gửi câu thử")}</button>}
         {canTest && <button className="secondary-button" disabled={!!action}
-          onClick={onConnectionChange}>Tải lại model</button>}
+          onClick={onConnectionChange}>{t("Tải lại model")}</button>}
         {connection && <button className="secondary-button" disabled={!!action}
-          onClick={() => void run("sign_out")}>Ngắt kết nối</button>}
+          onClick={() => void run("sign_out")}>{t("Ngắt kết nối")}</button>}
       </div>
       <p className="settings-status" role="status">
-        {action === "sign_in" ? "Hoàn tất đăng nhập trong trình duyệt hệ thống." :
-          action === "test" ? "Đang gửi câu thử…" :
-            action === "sign_out" ? "Đang ngắt kết nối…" : notice}
+        {action === "sign_in" ? t("Hoàn tất đăng nhập trong trình duyệt hệ thống.") :
+          action === "test" ? t("Đang gửi câu thử…") :
+            action === "sign_out" ? t("Đang ngắt kết nối…") : notice}
       </p>
       {error && <p role="alert">{error}</p>}
       {canTest && modelError && <p role="alert">{modelError}</p>}
-      {connection && <p><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Quản lý hạn mức ChatGPT</a></p>}
+      {connection && <p><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t("Quản lý hạn mức ChatGPT")}</a></p>}
     </section>
   );
 }

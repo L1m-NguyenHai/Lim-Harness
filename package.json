@@ -17,6 +17,7 @@
     "test:thinking": "node scripts/check-thinking.mjs",
     "test:model-fit": "node scripts/check-model-fit.mjs",
     "build:avatar": "tsc -p plugins/avatar && vite build --config plugins/avatar/vite.config.ts",
+    "test:i18n": "node scripts/check-i18n.mjs",
     "test:sent": "node scripts/check-sent.mjs",
     "test:panel": "node scripts/check-panel-bridge.mjs"
   },

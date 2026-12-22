@@ -80,8 +80,8 @@
   padding: 0 12px;
   border: 0;
   border-radius: 8px;
-  background: var(--text);
-  color: var(--background);
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

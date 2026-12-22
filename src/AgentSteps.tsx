@@ -3,9 +3,10 @@ import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, Trash
 import type { AgentStep } from "./state";
 import { ThinkingSteps } from "./ThinkingSteps";
 import type { ThinkingStep } from "./thinking-steps";
+import { locale, t, tr } from "./i18n";
 
 const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
-const statusLabels: Record<AgentStep["status"], string> = { waiting: "Chờ cho phép", running: "Đang chạy", done: "Xong", denied: "Đã từ chối", error: "Lỗi" };
+const statusLabels: Record<AgentStep["status"], string> = { waiting: t("Chờ cho phép"), running: t("Đang chạy"), done: t("Xong"), denied: t("Đã từ chối"), error: t("Lỗi") };
 
 /** A turn's activity is collapsible; approvals stay visible independently. */
 export function MessageActivity({ steps = [], thinking, live, thinkingTokens, onResolve }: {
@@ -22,23 +23,23 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
   const history = steps.filter((step) => step.status !== "waiting" || !step.approvalId);
   const errors = history.filter((step) => step.status === "error").length;
   const summary = [
-    thinking.length ? `${thinking.length} bước suy nghĩ` : "",
-    history.length ? `${history.length} bước công cụ` : "",
+    thinking.length ? t("{0} bước suy nghĩ", thinking.length) : "",
+    history.length ? t("{0} bước công cụ", history.length) : "",
   ].filter(Boolean).join(" · ");
 
   return <>
     {(thinking.length > 0 || history.length > 0) && <details className="message-activity">
-      <summary className="activity-summary" title={thinkingTokens ? `Suy nghĩ khoảng ${thinkingTokens.toLocaleString("vi-VN")} token` : undefined}>
-        <small>{live ? "Đang xử lý · " : ""}{summary}</small>
-        {errors > 0 && <small className="activity-error">{errors} lỗi</small>}
+      <summary className="activity-summary" title={thinkingTokens ? t("Suy nghĩ khoảng {0} token", thinkingTokens.toLocaleString(locale)) : undefined}>
+        <small>{live ? t("Đang xử lý · ") : ""}{summary}</small>
+        {errors > 0 && <small className="activity-error">{errors}{t(" lỗi")}</small>}
         <ChevronDown className="activity-caret" size={14} aria-hidden="true" />
       </summary>
       <div className="activity-timeline">
         {thinking.length > 0 && <ThinkingSteps steps={thinking} live={live} />}
-        {history.length > 0 && <ol className="agent-steps" aria-label="Các bước công cụ">
+        {history.length > 0 && <ol className="agent-steps" aria-label={t("Các bước công cụ")}>
           {history.map((step) => {
             const Icon = icons[step.tool] ?? SquareTerminal;
-            const label = <><Icon className="agent-step-icon" size={14} aria-hidden="true" /><span className="activity-step-title">{step.title}</span><span className={step.status === "done" ? "sr-only" : "agent-step-status"}>{statusLabels[step.status]}</span></>;
+            const label = <><Icon className="agent-step-icon" size={14} aria-hidden="true" /><span className="activity-step-title">{tr(step.title)}</span><span className={step.status === "done" ? "sr-only" : "agent-step-status"}>{statusLabels[step.status]}</span></>;
             return <li key={step.id} className={`agent-step ${step.status}`}>
               {step.output
                 ? <details className="agent-step-output"><summary className="activity-step-row">{label}<ChevronDown className="activity-caret" size={12} aria-hidden="true" /></summary><pre>{step.output}</pre></details>
@@ -51,8 +52,8 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
     {pending.map((step) => {
       const approvalId = step.approvalId!;
       const detail = step.tool === "run_command" ? step.args?.command : step.tool === "write_file" ? step.args?.content : step.tool === "browser_type" ? step.args?.text : undefined;
-      return <div key={step.id} className="agent-approval" role="group" aria-label="Xin phép thao tác">
-        <p><ShieldAlert size={14} aria-hidden="true" /><strong>Chờ cho phép</strong> · {step.title}{step.tool === "run_command" && step.args?.cwd ? ` (thư mục ${step.args.cwd})` : ""}</p>
+      return <div key={step.id} className="agent-approval" role="group" aria-label={t("Xin phép thao tác")}>
+        <p><ShieldAlert size={14} aria-hidden="true" /><strong>{t("Chờ cho phép")}</strong> · {tr(step.title)}{step.tool === "run_command" && step.args?.cwd ? t(" (thư mục {0})", step.args.cwd) : ""}</p>
         {step.args?.page && <small className="approval-page">{String(step.args.page)}</small>}
         {(step.tool === "run_command" || step.tool === "browser_type") && step.args?.warning && <small className="approval-warning"><TriangleAlert size={13} aria-hidden="true" />{step.args.warning}</small>}
         {step.tool === "edit" && step.args?.diff && <pre className="approval-diff">{clip(String(step.args.diff), 20000).split("\n").map((line, index) =>
@@ -60,8 +61,8 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
         {/* A command is shown whole: what runs is what the user reads (the box scrolls). */}
         {detail && <pre>{step.tool === "run_command" ? String(detail) : clip(String(detail), 20000)}</pre>}
         <div className="agent-approval-actions">
-          <button className="primary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, true)}><Check size={13} aria-hidden="true" />Cho phép</button>
-          <button className="secondary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, false)}><X size={13} aria-hidden="true" />Từ chối</button>
+          <button className="primary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, true)}><Check size={13} aria-hidden="true" />{t("Cho phép")}</button>
+          <button className="secondary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, false)}><X size={13} aria-hidden="true" />{t("Từ chối")}</button>
         </div>
       </div>;
     })}
@@ -70,7 +71,7 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
 
 /** `text` cut at `max` characters, saying how much is not shown. */
 function clip(text: string, max: number) {
-  return text.length <= max ? text : `${text.slice(0, max)}\n… còn ${text.length - max} ký tự không hiển thị`;
+  return text.length <= max ? text : t("{0}\n… còn {1} ký tự không hiển thị", text.slice(0, max), text.length - max);
 }
 
 export function WebSources({ steps = [], onOpen }: { steps?: AgentStep[]; onOpen?: (url: string) => void }) {
@@ -95,7 +96,7 @@ export function WebSources({ steps = [], onOpen }: { steps?: AgentStep[]; onOpen
   }
   if (!sources.size) return null;
   return <details className="message-sources web-sources">
-    <summary>Nguồn web · {sources.size}</summary>
+    <summary>{t("Nguồn web · ")}{sources.size}</summary>
     <ol>
       {[...sources].map(([url, title]) => <li key={url}>
         <a href={url} target="_blank" rel="noreferrer" onClick={(event) => {
