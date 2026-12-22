@@ -58,6 +58,10 @@ Trên 52 câu đầu, `kev:0.8b-q8_0` đúng 41 và `laya:322m-multilingual` đ�
 
 Ollama không nhận kích thước context trong lời gọi quyết định, còn Kev mặc định mở 73.728 token (6,6 GB VRAM). App tạo một bản cùng tệp gốc với context 2.048 (8.192 cho yêu cầu dài trên 3.000 byte), tên `openharness-…`, không tốn thêm dung lượng đáng kể và không hiện trong danh sách model. Gỡ plugin không xoá các bản này; xoá bằng `ollama rm`.
 
+## Quy tắc dự án
+
+Agent và Code làm theo `AGENTS.md` trong thư mục làm việc, sau khi bạn xem và cho dùng: [project-rules.md](project-rules.md).
+
 ## Trình duyệt trong app
 
 Nút hình quả địa cầu trên thanh trên cùng mở trình duyệt bên cạnh khung chat (tab, quay lại/tiến tới/tải lại, ô địa chỉ hoặc từ khóa). Mỗi tab là một WebView2 thật nằm trong cửa sổ app (`src-tauri/src/browser.rs`), nên trang hiển thị như Edge và đăng nhập được giữ trong hồ sơ của app. Khi Agent mở trang, khung trình duyệt tự hiện. Mỗi thao tác trả cho model nội dung chữ của trang và danh sách phần tử tương tác đánh số `[i]`, model dùng số đó để bấm/nhập. URL dùng với browser_open hoặc fetch_url phải đến từ lời người dùng hoặc kết quả công cụ. Mở link theo số cần xác nhận vì trang xử lý thao tác như một lần bấm. Trình duyệt tạm ẩn khi một cửa sổ (Cookbook, Bộ nhớ, Cài đặt…) đang mở, vì trang native luôn vẽ đè lên giao diện. Tối đa 8 tab.

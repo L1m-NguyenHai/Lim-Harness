@@ -1,6 +1,7 @@
 mod connect;
 mod cookbook;
 mod privacy;
+mod rules;
 mod engine;
 mod leak_eval;
 mod memory;
@@ -37,6 +38,7 @@ Open Harness CLI v0.1
   open-harness tasks list                          Xem tác vụ của workspace
   open-harness memory …                            Bộ nhớ dùng chung với app (xem memory --help)
   open-harness mcp [--allow-write]                 MCP server qua stdio cho agent khác
+  open-harness rules [on|off]                      Xem, dùng hoặc bỏ AGENTS.md của workspace
   open-harness privacy …                           Bộ lọc cho model online (xem privacy --help)
   open-harness connect [PROVIDER]                  Kết nối ChatGPT, OpenCode Zen… (xem providers --help)
 ";
@@ -181,6 +183,10 @@ async fn one_shot(
     if online && !jsonl {
         eprintln!("{}", privacy::ONLINE_NOTICE);
     }
+    if let Some(notice) = rules::notice(root) {
+        eprintln!("{notice} Xem bằng open-harness rules.");
+    }
+    let project = rules::for_turn(root, online);
     let accounts = connect::Accounts::system();
     let backend = accounts.backend(ollama, model).await?;
     let job = engine::generate(
@@ -195,6 +201,7 @@ async fn one_shot(
             tasks: &[],
             shield: online.then_some((&shield, "run")),
             memory: hits,
+            rules: &project,
         },
         tx,
     );
@@ -276,6 +283,8 @@ struct Interactive {
     bot: Option<plugins::Background>,
     /// Fingerprint of the conversation on screen, to notice what the app adds to it.
     shown: u64,
+    /// The AGENTS.md text last printed by `/rules`; only that text can be allowed.
+    rules_shown: Option<String>,
 }
 
 impl Interactive {
@@ -357,6 +366,11 @@ impl Interactive {
         }
         // Before the turn is stored: a provider that is not connected fails here, cleanly.
         let backend = self.accounts.backend(&self.ollama, &self.model).await?;
+        let project = rules::for_turn(&self.root, online);
+        if !project.is_empty() {
+            steps.push(rules::USED.into());
+            let _ = ui.send(Update::Activity(rules::USED.into())).await;
+        }
         let id = self.store.begin(&self.session, &self.model, &text)?;
         let started = Instant::now();
         let mut speed = 0.0;
@@ -377,6 +391,7 @@ impl Interactive {
                     tasks: &registered,
                     shield: online.then_some((&self.shield, self.session.as_str())),
                     memory: recalled.as_ref().map_or(&[][..], |(_, hits)| hits.as_slice()),
+                    rules: &project,
                 },
                 tx,
             );
@@ -523,6 +538,10 @@ impl Interactive {
                     harness_privacy::network::set_local_only(on)?;
                 }
                 let _ = ui.send(Update::Panel { command: "/privacy".into(), rows: privacy::panel() }).await;
+            }
+            Command::Rules(allowed) => {
+                let rows = rules::panel(&self.root, allowed, &mut self.rules_shown)?;
+                let _ = ui.send(Update::Panel { command: "/rules".into(), rows }).await;
             }
             Command::Models => {
                 // Ollama on this machine, then every connected provider; one that fails is named.
@@ -808,7 +827,9 @@ async fn interactive(
         warned: Default::default(),
         bot: None,
         shown: 0,
+        rules_shown: None,
     };
+    let project_notice = rules::notice(&app.root);
     ui.load(app.load()?);
     let (tx, mut commands) = mpsc::channel(20);
     let (updates, rx) = mpsc::channel(48);
@@ -817,6 +838,9 @@ async fn interactive(
         // Plugin commands (/discordbot…) appear once the plugin list is read.
         if let Ok(listeners) = tokio::task::spawn_blocking(plugins::listeners).await {
             let _ = updates.send(Update::Listeners(listeners)).await;
+        }
+        if let Some(notice) = project_notice {
+            let _ = updates.send(Update::Notice(format!("{notice} Gõ /rules để xem."))).await;
         }
         let mut look = tokio::time::interval(Duration::from_secs(2));
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -890,6 +914,7 @@ async fn app() -> Result<u8, String> {
             Ok(0)
         }
         ["cookbook", rest @ ..] => cookbook::command(rest, &root(args.workspace.as_deref())?, &ollama).await,
+        ["rules", rest @ ..] => rules::command(rest, &root(args.workspace.as_deref())?),
         ["privacy", rest @ ..] => privacy::command(rest, &root(args.workspace.as_deref())?).await,
         ["connect" | "providers", ..] if cmd.iter().any(|a| matches!(*a, "--help" | "-h" | "help")) => {
             print!("{}", connect::HELP);

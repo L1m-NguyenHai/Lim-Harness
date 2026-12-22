@@ -25,6 +25,7 @@ import { PluginManager } from "./Plugins";
 import { ReportPanel } from "./ReportPanel";
 import { NerSettings } from "./NerSettings";
 import { NetworkSettings } from "./NetworkSettings";
+import { ProjectRules } from "./ProjectRules";
 import { BrowserLinkSettings, SharedPageChip, useSharedPage } from "./BrowserLink";
 import { BrowserPanel } from "./BrowserPanel";
 import { thinkingSteps } from "./thinking-steps";
@@ -275,6 +276,7 @@ export default function App() {
   const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
   const effectiveKey = JSON.stringify(effective);
   // The runtime knows the tool instructions Agent/Code add; until it answers, estimate without them.
+  const [rulesChanges, setRulesChanges] = useState(0);
   const [nativeLimit, setNativeLimit] = useState<{ key: string; bytes: number; room: number } | null>(null);
   const messageLimit = nativeLimit?.key === effectiveKey
     ? nativeLimit.bytes
@@ -303,7 +305,7 @@ export default function App() {
     const { contextSize: size } = JSON.parse(effectiveKey) as SessionConfig;
     core.messageLimit(panelSettings, size).then(({ bytes, room }) => { if (live) setNativeLimit({ key: effectiveKey, bytes, room }); }).catch(() => {});
     return () => { live = false; };
-  }, [effectiveKey, panelSettings]);
+  }, [effectiveKey, panelSettings, rulesChanges]);
   function applySessionConfig(id: string, config: SessionConfig) {
     setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id === id ? { ...s, config } : s) }));
   }
@@ -1373,6 +1375,8 @@ export default function App() {
                       ? <span title={effective.agentWorkspace}>{t("Thư mục dự án: ")}{effective.agentWorkspace}</span>
                       : <span>{t("Chưa chọn thư mục dự án — ")}<button type="button" className="link-button" onClick={() => setPage("settings")}>{t("chọn trong Cài đặt")}</button></span>}
                   </div>}
+                  {native && ready && !cloudModel && (effective.agentMode || effective.codeMode) && effective.agentWorkspace && <ProjectRules
+                    key={`rules:${effective.agentWorkspace}`} settings={panelSettings} contextSize={effective.contextSize} busy={busy} onChanged={() => setRulesChanges((n) => n + 1)} />}
                   {native && ready && composerNote && <div className="composer-hint">{composerNote}</div>}
                 </div>
               </>

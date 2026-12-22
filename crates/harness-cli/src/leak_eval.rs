@@ -193,7 +193,7 @@ async fn turn(backend: &Backend<'_>, model: &str, root: &Path, shield: &harness_
     let history;
     let hit;
     let files;
-    let mut turn = Turn { root, model, history: &[], prompt: "Tóm tắt giúp tôi những gì cần nhớ.", files: &[], build: false, tasks: &[], shield: Some((shield, session)), memory: &[] };
+    let mut turn = Turn { root, model, history: &[], prompt: "Tóm tắt giúp tôi những gì cần nhớ.", files: &[], build: false, tasks: &[], shield: Some((shield, session)), memory: &[], rules: "" };
     match channel {
         "Tin nhắn" => turn.prompt = canary.sentence,
         "Lịch sử" => {
@@ -274,7 +274,7 @@ async fn leak_eval() {
     // Control: with no filter every canary must be seen, or a "che" would mean nothing.
     for canary in CANARIES {
         let history = [("user".to_string(), canary.sentence.to_string())];
-        let turn = Turn { root: &root, model: "gpt-oss:120b-cloud", history: &history, prompt: "Tóm tắt.", files: &[], build: false, tasks: &[], shield: None, memory: &[] };
+        let turn = Turn { root: &root, model: "gpt-oss:120b-cloud", history: &history, prompt: "Tóm tắt.", files: &[], build: false, tasks: &[], shield: None, memory: &[], rules: "" };
         let (tx, mut rx) = mpsc::channel(256);
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
         server.take();

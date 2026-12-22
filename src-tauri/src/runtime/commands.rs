@@ -93,6 +93,29 @@ pub fn message_limit(settings: InferenceSettings, context_size: usize) -> Value 
     json!({"bytes": message_limit_bytes(context_size, &settings), "room": message_room(context_size, &settings)})
 }
 
+/// The AGENTS.md of the working folder, for the person to read: null when there is none.
+/// `used` is how much of `text` fits these settings.
+#[tauri::command]
+pub fn project_rules_state(settings: InferenceSettings, context_size: usize) -> Result<Value, String> {
+    if settings.agent_workspace.is_empty() {
+        return Ok(Value::Null);
+    }
+    let root = crate::agent::workspace_root(&settings.agent_workspace)?;
+    Ok(match harness_core::rules::read(&root)? {
+        Some(rules) => {
+            let used = harness_core::rules::fitting(&rules.text, rules_limit(context_size, &settings));
+            json!({"state": rules.state, "digest": rules.digest, "used": used * 100 / rules.text.len().max(1), "text": rules.text})
+        }
+        None => Value::Null,
+    })
+}
+
+/// Keeps whether the AGENTS.md the person was shown (`digest`) is used for this folder.
+#[tauri::command]
+pub fn project_rules_decide(folder: String, digest: String, allowed: bool) -> Result<(), String> {
+    harness_core::rules::decide(&crate::agent::workspace_root(&folder)?, &digest, allowed)
+}
+
 #[tauri::command]
 pub fn set_context_size(state: State<'_, Arc<Runtime>>, context_size: usize) -> Result<(), String> {
     if !crate::storage::CONTEXT_SIZES.contains(&context_size) {
