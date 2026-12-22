@@ -58,13 +58,35 @@ pub(crate) fn tool_instructions(settings: &InferenceSettings) -> String {
     [base, cues].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Tokens the conversation, new message included, may fill: the input budget after the agent's
-/// output room and its tool instructions, as `generate_with` spends them.
-pub(crate) fn message_room(context_size: usize, settings: &InferenceSettings) -> usize {
+/// Tokens left after the agent's output room and its tool instructions, before the project's rules.
+fn room_before_rules(context_size: usize, settings: &InferenceSettings) -> usize {
     let (context_size, fitted) = crate::agent::agents::select(settings).fit(context_size, settings.clone());
     let instructions = tool_instructions(settings);
     input_budget(context_size, &fitted)
         .saturating_sub(if instructions.is_empty() { 0 } else { estimate_tokens(&instructions) + 600 })
+}
+
+/// Bytes the project's AGENTS.md may take: a third of the room, at most 16.000.
+pub(crate) fn rules_limit(context_size: usize, settings: &InferenceSettings) -> usize {
+    room_before_rules(context_size, settings).min(16_000)
+}
+
+/// The AGENTS.md of the working folder, once the person has allowed it (harness_core::rules).
+/// Chat has no working folder, so it gets none.
+pub(crate) fn project_rules(context_size: usize, settings: &InferenceSettings) -> String {
+    if settings.agent_workspace.is_empty() || crate::agent::agents::select(settings).base == "chat" {
+        return String::new();
+    }
+    crate::agent::workspace_root(&settings.agent_workspace)
+        .map(|root| harness_core::rules::prompt_for(&root, rules_limit(context_size, settings)))
+        .unwrap_or_default()
+}
+
+/// Tokens the conversation, new message included, may fill: the input budget after the agent's
+/// output room, its tool instructions and the project's rules, as `generate_with` spends them.
+pub(crate) fn message_room(context_size: usize, settings: &InferenceSettings) -> usize {
+    let rules = project_rules(context_size, settings);
+    room_before_rules(context_size, settings).saturating_sub(if rules.is_empty() { 0 } else { estimate_tokens(&rules) })
 }
 
 /// Largest message in UTF-8 bytes (~3 bytes per token), at most 8.000.

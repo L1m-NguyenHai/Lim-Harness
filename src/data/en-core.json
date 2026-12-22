@@ -419,5 +419,9 @@
  "Yêu cầu dài quá 100.000 byte.": "The request is over 100,000 bytes long.",
  "{0} trả HTTP {1}: {2}": "{0} returned HTTP {1}: {2}",
  "Nội dung quá dài với model này. Rút ngắn rồi thử lại.": "This is too long for the model. Shorten it and try again.",
- "JSON chưa đúng cú pháp: {0}": "The JSON is not valid: {0}"
+ "JSON chưa đúng cú pháp: {0}": "The JSON is not valid: {0}",
+ "AGENTS.md dài quá 64 KB nên không được dùng.": "AGENTS.md is longer than 64 KB, so it is not used.",
+ "AGENTS.md không phải văn bản UTF-8 nên không được dùng.": "AGENTS.md is not UTF-8 text, so it is not used.",
+ "Không đọc được AGENTS.md.": "Could not read AGENTS.md.",
+ "AGENTS.md vừa thay đổi. Hãy xem lại nội dung mới trước khi cho dùng.": "AGENTS.md has just changed. Review the new text before allowing it."
 }

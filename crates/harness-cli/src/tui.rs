@@ -91,7 +91,7 @@ pub enum Tone {
 /// One row of a panel (`/memory`, `/privacy`) printed in the chat.
 pub type Row = Vec<(Tone, String)>;
 
-const SLASH: [(&str, &str); 10] = [
+const SLASH: [(&str, &str); 11] = [
     ("/new", "Tạo phiên"),
     ("/sessions", "Mở lại phiên"),
     ("/connect", "Kết nối ChatGPT, OpenCode Zen, OpenRouter…"),
@@ -99,6 +99,7 @@ const SLASH: [(&str, &str); 10] = [
     ("/cookbook", "Gợi ý model vừa máy, tải và dùng"),
     ("/memory", "Xem hoặc thu hồi ghi nhớ"),
     ("/privacy", "Xem những gì đã rời máy, bật chỉ chạy trên máy"),
+    ("/rules", "Xem AGENTS.md của dự án, cho dùng hoặc bỏ"),
     ("/mode", "Đổi chế độ Plan / Build"),
     ("/plugins", "Thêm, bật/tắt hoặc gỡ plugin"),
     ("/theme", "Nền tối, sáng hoặc theo terminal"),
@@ -144,6 +145,8 @@ pub enum Command {
     MemoryForget(String),
     /// `/privacy`, after switching local-only when a value is given.
     Privacy(Option<bool>),
+    /// `/rules`: print the project's AGENTS.md, after allowing or refusing it when a value is given.
+    Rules(Option<bool>),
     /// `/theme`: keep the chosen background ("auto", "dark", "light").
     SetTheme(String),
     Quit,
@@ -771,6 +774,13 @@ impl UiState {
                         false
                     }
                 }
+            }
+            "/rules" => self.dispatch(commands, Command::Rules(None)),
+            "/rules on" => self.dispatch(commands, Command::Rules(Some(true))),
+            "/rules off" => self.dispatch(commands, Command::Rules(Some(false))),
+            other if other.starts_with("/rules ") => {
+                self.notice = "Dùng /rules, /rules on hoặc /rules off.".into();
+                false
             }
             "/privacy" => self.dispatch(commands, Command::Privacy(None)),
             "/privacy local-only on" => self.dispatch(commands, Command::Privacy(Some(true))),
@@ -1735,7 +1745,7 @@ impl UiState {
 }
 
 fn palette_items(query: &str, listeners: &[(String, String)]) -> Vec<Choice> {
-    const ITEMS: [(&str, &str); 12] = [
+    const ITEMS: [(&str, &str); 13] = [
         ("/new", "Phiên mới"),
         ("/sessions", "Mở lại phiên"),
         ("/connect", "Kết nối ChatGPT, OpenCode Zen…"),
@@ -1743,6 +1753,7 @@ fn palette_items(query: &str, listeners: &[(String, String)]) -> Vec<Choice> {
         ("/cookbook", "Cookbook · model vừa máy"),
         ("/memory", "Bộ nhớ · xem ghi nhớ"),
         ("/privacy", "Riêng tư · những gì đã rời máy"),
+        ("/rules", "Quy tắc dự án · AGENTS.md"),
         ("/mode plan", "Chuyển sang Plan · chỉ đọc"),
         ("/mode build", "Chuyển sang Build · sửa, chạy kiểm tra"),
         ("/plugins", "Plugin · thêm, bật/tắt, gỡ"),

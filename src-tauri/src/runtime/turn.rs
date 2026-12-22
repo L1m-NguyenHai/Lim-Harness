@@ -520,9 +520,14 @@ async fn generate_with(
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
     let agent = crate::agent::agents::select(settings);
-    let tool_instructions = tool_instructions(settings);
-    if !tool_instructions.is_empty() {
-        system = format!("{system}\n\n{tool_instructions}").trim().to_string();
+    // An online model gets the project's rules in the system prompt. A small local one skipped
+    // some of them there, behind the tools; right after the question it follows them.
+    let rules = project_rules(context_size, settings);
+    let online = crate::privacy::online(model);
+    for part in [tool_instructions(settings), if online { rules.clone() } else { String::new() }] {
+        if !part.is_empty() {
+            system = format!("{system}\n\n{part}").trim().to_string();
+        }
     }
     let mut history = Vec::new();
     if !system.is_empty() {
@@ -625,6 +630,11 @@ async fn generate_with(
     if let Some(context) = retrieved_context {
         if let Some(last) = history.last_mut() {
             last["content"] = json!(format!("{context}\n\nCurrent user message:\n{text}"));
+        }
+    }
+    if !online && !rules.is_empty() {
+        if let Some(last) = history.last_mut() {
+            last["content"] = json!(format!("{}\n\n{rules}", last["content"].as_str().unwrap_or_default()));
         }
     }
     let mut options = json!({"num_ctx":context_size,"temperature":settings.temperature,"top_p":settings.top_p,"top_k":settings.top_k,"repeat_penalty":settings.repeat_penalty});

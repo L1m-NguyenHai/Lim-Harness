@@ -1011,5 +1011,17 @@
  "Gửi bản này": "Send this",
  "JSON gửi đi": "JSON sent",
  "JSON trả về": "JSON returned",
- "Lần chạy đầu gồm cả thời gian nạp model. Xác suất là mức chắc của model, không bảo đảm đúng. Nội dung ở đây không được lưu lại.": "The first run includes loading the model. A probability is how sure the model is, not a guarantee. Nothing here is saved."
+ "Lần chạy đầu gồm cả thời gian nạp model. Xác suất là mức chắc của model, không bảo đảm đúng. Nội dung ở đây không được lưu lại.": "The first run includes loading the model. A probability is how sure the model is, not a guarantee. Nothing here is saved.",
+ "Dự án có AGENTS.md, chưa được dùng — ": "This project has an AGENTS.md that is not used yet — ",
+ "AGENTS.md đã thay đổi, tạm không dùng — ": "AGENTS.md has changed and is paused — ",
+ "Đang theo AGENTS.md — ": "Following AGENTS.md — ",
+ "Không dùng AGENTS.md — ": "Not using AGENTS.md — ",
+ "xem": "view",
+ "xem và quyết định": "review it",
+ "Quy tắc của dự án": "Project rules",
+ "Agent và Code sẽ làm theo nội dung này khi làm việc trong thư mục. Chỉ cho dùng nếu bạn tin người viết. Ghi tệp và chạy lệnh vẫn hỏi bạn như trước.": "Agent and Code will follow this text when they work in the folder. Allow it only if you trust who wrote it. Writing files and running commands still ask you first.",
+ "Context hiện tại chỉ đủ cho khoảng {0}% đầu. Tăng context để dùng cả tệp.": "The current context only has room for about the first {0}%. Increase the context to use the whole file.",
+ "Context hiện tại không đủ chỗ cho tệp này. Tăng context để dùng.": "The current context has no room for this file. Increase the context to use it.",
+ "Không dùng": "Don't use",
+ "Tin và dùng": "Trust and use"
 }
