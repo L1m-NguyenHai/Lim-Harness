@@ -25,6 +25,38 @@ use super::*;
 /// The decision model; the `decision_model` setting overrides it.
 pub const DECISION_MODEL: &str = "granite4:3b";
 
+/// Whether the message names a paper by DOI (10.1038/…) or arXiv id (arXiv:1706.03762).
+pub(crate) fn names_paper(question: &str) -> bool {
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let doi = question.match_indices("10.").any(|(at, _)| {
+        let rest = &question[at + 3..];
+        let registrant = digits(rest);
+        (4..=9).contains(&registrant) && rest[registrant..].starts_with('/')
+    });
+    let lower = question.to_lowercase();
+    doi || lower.contains("arxiv") && lower.match_indices('.').any(|(at, _)| {
+        let before = lower[..at].bytes().rev().take_while(u8::is_ascii_digit).count();
+        before == 4 && (4..=5).contains(&digits(&lower[at + 1..]))
+    })
+}
+
+/// Whether the message itself asks to open or play something. Open issues and pull requests
+/// ("PR đang mở", "open issues") are a state, not a request.
+pub(crate) fn says_open(question: &str) -> bool {
+    let text = question.to_lowercase();
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '/').filter(|w| !w.is_empty()).collect();
+    words.iter().enumerate().any(|(i, word)| {
+        let (before, after) = (i.checked_sub(1).map_or("", |i| words[i]), words.get(i + 1).copied().unwrap_or(""));
+        match *word {
+            "mở" => !matches!(before, "đang" | "còn" | "issue" | "issues" | "pr" | "nguồn" | "mã") && !matches!(after, "rộng" | "issue" | "pr"),
+            "open" => !matches!(before, "is" | "are" | "still" | "đang" | "còn") && !matches!(after, "issue" | "issues" | "pr" | "prs" | "pull" | "source"),
+            "bật" | "phát" | "nghe" | "play" | "launch" => !matches!(after, "triển" | "hiện"),
+            "truy" => after == "cập",
+            _ => false,
+        }
+    })
+}
+
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct Intent {
     pub action: String,

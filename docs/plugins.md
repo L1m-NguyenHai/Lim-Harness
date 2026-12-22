@@ -6,6 +6,8 @@ Plugin đi kèm app chia hai nhóm:
 | --- | --- | --- | --- | --- |
 | `roles` | Vai trò | Cơ bản | Bốn chế độ: Review code (chỉ đọc), Dịch thuật, Gia sư, Biên tập. Chỉ có trên desktop | Không |
 | `diagram` | Sơ đồ | Cơ bản | Vẽ khối mã Mermaid trong câu trả lời, sửa mã, lưu SVG/PNG. Chỉ có trên desktop | Không |
+| `papers` | Tài liệu khoa học | Cơ bản | Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE/APA/BibTeX | Không |
+| `github` | GitHub | Cơ bản | Đọc repo, issue, pull request, CI; tạo issue và bình luận sau khi duyệt | Không với repo công khai; token cho repo riêng tư và khi ghi |
 | `avatar` | Avatar 3D | Cơ bản | Nhân vật VRM đổi biểu cảm theo câu trả lời. Chỉ có trên desktop | Một tệp `.vrm` |
 | `discord` | Discord | Kết nối | Bot hai chiều, đọc và gửi tin | Bot token |
 | `slack` | Slack | Kết nối | Đọc và gửi tin trong kênh công khai | Slack app |
@@ -54,6 +56,46 @@ open-harness plugins audit discord
 | Token, secret | Windows Credential Manager, `OpenHarness/Plugins/<id>/<key>` |
 
 Biến `OPEN_HARNESS_HOME` đổi thư mục gốc (dùng cho thử nghiệm). Secret vẫn nằm trong Credential Manager. Gỡ plugin xoá mã, cài đặt, lịch sử và mọi secret của plugin đó.
+
+### Tài liệu khoa học
+
+Bật **Agent** rồi hỏi, ví dụ:
+
+- "Tìm 5 bài về speculative decoding từ năm 2024."
+- "Tóm tắt bài 10.1038/nature14539."
+- "Tạo danh mục IEEE cho 10.1038/nature14539 và arXiv:1706.03762."
+
+| Tool | Làm gì |
+| --- | --- |
+| `papers_search` | Tìm theo chủ đề, tên bài hoặc tác giả, lọc theo năm. Kết quả lấy xen kẽ từ arXiv (bản thảo) và Crossref (bài đã xuất bản) |
+| `papers_get` | Thông tin và tóm tắt của một DOI hoặc mã arXiv. DOI không có ở Crossref (Zenodo, Figshare…) được tra ở DataCite |
+| `papers_cite` | Tối đa 10 trích dẫn mỗi lần, kiểu `ieee`, `apa` hoặc `bibtex` |
+
+- Trích dẫn do plugin dựng từ dữ liệu gốc, không do model viết. Bài đã bị rút (retracted) có cảnh báo.
+- Dữ liệu do nhà xuất bản khai nên có thể thiếu trường, thiếu tóm tắt hoặc viết hoa khác chuẩn. Nên xem lại trước khi nộp bài.
+- Từ khoá tìm được gửi tới Crossref và arXiv. Plugin không gửi tên hay email.
+
+### GitHub
+
+Repo công khai đọc được ngay: "Repo tauri-apps/tauri có issue nào về WebView2?", "PR 26 của owner/repo sửa gì, CI có đạt không?". GitHub cho 60 lượt gọi mỗi giờ khi không có token.
+
+Token cần cho repo riêng tư, tạo issue, bình luận, hoặc khi hết lượt:
+
+1. Mở [github.com/settings/personal-access-tokens](https://github.com/settings/personal-access-tokens), tạo **fine-grained token**, chọn đúng repo cần dùng.
+2. Cấp quyền **Contents**, **Pull requests**, **Actions**: Read; **Issues**: Read and write (chỉ cần khi ghi). Bình luận vào pull request cần **Pull requests**: Read and write.
+3. Dán vào **Token GitHub** ở trang plugin, bấm **Kiểm tra token**. CLI: `open-harness plugins config github set token`, rồi `open-harness plugins action github check`.
+
+| Tool | Cần duyệt | Làm gì |
+| --- | --- | --- |
+| `github_repo` | Không | Mô tả, README, danh sách tệp; hoặc nội dung một tệp, thư mục |
+| `github_issues` | Không | Tìm hoặc liệt kê issue và pull request |
+| `github_read` | Không | Nội dung, bình luận; pull request có thêm tệp đã sửa và kết quả CI |
+| `github_ci` | Không | Các lượt GitHub Actions gần nhất, job và bước bị lỗi |
+| `github_create_issue`, `github_comment` | Có | Ghi vào repo nêu tên trong thẻ duyệt |
+
+**Chọn model:** trên bộ câu hỏi thử, Qwen3-VL 8B chọn đúng tool 20/20 câu; `granite4:3b` chỉ đúng 12–13/20 và viết sai dấu tiếng Việt khi soạn issue, nên với GitHub hãy dùng model từ 8B. Tài liệu khoa học chạy tốt với cả hai (10/10 và 9–10/10).
+
+**Repo mặc định** chỉ dùng khi đọc. Thao tác ghi luôn phải nêu rõ repo để thẻ duyệt hiện đúng nơi sẽ ghi.
 
 ### Bot Discord
 

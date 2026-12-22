@@ -1,0 +1,53 @@
+{
+  "id": "papers",
+  "name": "Tài liệu khoa học",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE, APA hoặc BibTeX từ dữ liệu gốc thay vì để model tự nhớ.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "category": "base",
+  "permissions": {
+    "http": ["https://api.crossref.org", "https://api.datacite.org", "https://export.arxiv.org"]
+  },
+  "tools": [
+    {
+      "name": "papers_search",
+      "description": "Tìm bài báo, sách, luận văn khoa học theo chủ đề, tên bài hoặc tác giả. Trả tên bài, tác giả, năm, tóm tắt và DOI thật. Dùng khi cần tài liệu tham khảo.",
+      "title": "Tìm bài báo: {query}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "Từ khoá tiếng Anh (dịch chủ đề sang tiếng Anh), 2–8 từ, ví dụ \"speculative decoding language models\"" },
+          "source": { "type": "string", "enum": ["all", "crossref", "arxiv"], "description": "all (mặc định); crossref: bài đã xuất bản; arxiv: bản thảo" },
+          "from_year": { "type": "integer", "description": "Chỉ lấy bài từ năm này" }
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "papers_get",
+      "description": "Đọc thông tin và tóm tắt đầy đủ của một bài báo khi đã biết DOI hoặc mã arXiv.",
+      "title": "Đọc thông tin bài {id}",
+      "parameters": {
+        "type": "object",
+        "properties": { "id": { "type": "string", "description": "DOI, mã arXiv hoặc liên kết, ví dụ 10.1038/nature14539 hoặc arXiv:1706.03762" } },
+        "required": ["id"]
+      }
+    },
+    {
+      "name": "papers_cite",
+      "description": "Tạo trích dẫn hoặc danh mục tài liệu tham khảo (IEEE, APA, BibTeX) từ DOI hoặc mã arXiv. Luôn dùng công cụ này thay vì tự viết trích dẫn.",
+      "title": "Tạo trích dẫn: {ids}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": { "type": "string", "description": "Một hoặc nhiều DOI/mã arXiv, cách nhau bằng dấu phẩy, tối đa 10" },
+          "style": { "type": "string", "enum": ["ieee", "apa", "bibtex"], "description": "Kiểu trích dẫn, mặc định ieee" }
+        },
+        "required": ["ids"]
+      }
+    }
+  ]
+}

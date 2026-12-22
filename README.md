@@ -19,7 +19,7 @@ Có hai cách dùng, chung dữ liệu và plugin: **app desktop** và **CLI** c
 | **Bộ nhớ** | Tự rút ghi nhớ từ hội thoại và gọi lại khi cần. Lưu trong database của app hoặc vault Obsidian |
 | **Cookbook** | Gợi ý model vừa RAM/VRAM, chia nhóm Vision, Audio, Thinking, Tools, Embedding; tải, nạp và giải phóng model |
 | **Model online** | ChatGPT, OpenAI API, OpenRouter, OpenCode Zen và Ollama cloud, luôn qua bộ lọc riêng tư |
-| **Plugin** | Bảy plugin đi kèm, cài thêm từ tệp `.zip`, hoặc tự viết bằng JavaScript |
+| **Plugin** | Chín plugin đi kèm, cài thêm từ tệp `.zip`, hoặc tự viết bằng JavaScript |
 
 ## Cài và chạy
 
@@ -59,7 +59,7 @@ Hướng dẫn đầy đủ và cách cùng làm: [docs/getting-started.md](docs
 
 1. Mở Ollama, rồi mở **Cookbook → Tải model** và tải một model vừa máy.
 2. Chọn model ở thanh trên cùng và gửi tin nhắn đầu tiên.
-3. Vào **Plugin → Cài bộ cơ bản** để có Vai trò, Sơ đồ và Avatar 3D.
+3. Vào **Plugin → Cài bộ cơ bản** để có Vai trò, Sơ đồ, Tài liệu khoa học, GitHub và Avatar 3D.
 4. Chọn **Chat**, **Agent**, **Code** hoặc một vai trò ở ô cạnh khung soạn tin. Agent và Code cần bạn chọn thư mục làm việc.
 5. Muốn tra web ổn định, cài SearXNG trong **Cài đặt → Thiết lập** (cần Git và Python 3.10 trở lên từ python.org).
 
@@ -87,6 +87,8 @@ Trong bài đo ngày 17/12/2026 với giá trị giả, 152 lượt gửi thuộ
 | --- | --- | --- | --- |
 | Cơ bản | **Vai trò** | Thêm chế độ Review code (chỉ đọc), Dịch thuật, Gia sư, Biên tập | Không; nên dùng model từ 8B |
 | Cơ bản | **Sơ đồ** | Vẽ sơ đồ Mermaid trong câu trả lời, sửa mã, lưu SVG/PNG, không cần mạng | Không |
+| Cơ bản | **Tài liệu khoa học** | Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE/APA/BibTeX từ dữ liệu gốc | Không |
+| Cơ bản | **GitHub** | Đọc repo, issue, pull request, kết quả CI; tạo issue và bình luận sau khi duyệt | Không với repo công khai; token cho repo riêng tư và khi ghi. Nên dùng model từ 8B |
 | Cơ bản | **Avatar 3D** | Nhân vật đổi biểu cảm theo câu trả lời | Một tệp `.vrm` |
 | Kết nối | **Discord** | Bot trả lời hai chiều, đọc và gửi tin | Bot token |
 | Kết nối | **Slack** | Đọc và gửi tin trong kênh công khai | Slack app |
@@ -151,7 +153,7 @@ flowchart TD
 | `src/` | Giao diện React. Bản dịch ở `src/data/en.json` và `en-core.json` |
 | `src-tauri/` | App desktop: hội thoại, agent và tool, trình duyệt, panel plugin |
 | `crates/` | Phần Rust dùng chung và CLI |
-| `plugins/` | Bảy plugin đi kèm |
+| `plugins/` | Chín plugin đi kèm |
 | `sdk/plugin/` | Mẫu, kiểu TypeScript và JSON Schema cho người viết plugin |
 | `scripts/`, `tools/` | Script kiểm tra, build, cài SearXNG; relay OAuth của Jira |
 | `docs/` | Tài liệu |
