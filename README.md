@@ -1,42 +1,52 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" width="88" alt="Open Harness">
+
 # Open Harness
 
-App AI chạy trên máy Windows của bạn, ưu tiên quyền riêng tư và mở rộng bằng plugin. Chat, đọc và sửa mã, tra web và ghi nhớ bằng model Ollama chạy tại chỗ. Khi bạn chọn một model online, thông tin nhạy cảm được che trước khi rời máy.
+**A privacy-first AI workspace that runs on your own Windows PC.**
 
-Có hai cách dùng, chung dữ liệu và plugin: **app desktop** và **CLI** cho Windows Terminal. Giao diện có tiếng Việt và tiếng Anh. Đây là đồ án tốt nghiệp đang phát triển, tên kho là Lim Harness.
+[![CI](https://github.com/L1m-NguyenHai/Lim-Harness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/L1m-NguyenHai/Lim-Harness/actions/workflows/ci.yml)
+[![MIT licence](https://img.shields.io/badge/license-MIT-4650d2)](LICENSE)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-4650d2)
+![Tauri 2, Rust, React](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React-4650d2)
 
-![Chat với model chạy trên máy, sơ đồ hiện cạnh câu trả lời](docs/images/chat.png)
+<kbd>&nbsp;<b>English</b>&nbsp;</kbd> <a href="README.vi.md"><kbd>&nbsp;Tiếng Việt&nbsp;</kbd></a>
 
-**Mục lục:** [Tính năng](#tính-năng) · [Cài và chạy](#cài-và-chạy) · [Dùng lần đầu](#dùng-lần-đầu) · [Quyền riêng tư](#quyền-riêng-tư) · [Plugin](#plugin) · [CLI](#cli) · [Kiến trúc](#kiến-trúc) · [Phát triển](#phát-triển) · [Giới hạn](#giới-hạn-hiện-tại) · [Tài liệu](#tài-liệu)
+[Quick start](#quick-start) · [Privacy](#privacy) · [Plugins](#plugins) · [CLI](#cli) · [Architecture](#architecture) · [Documentation](#documentation)
 
-## Tính năng
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
+  <img src="docs/images/chat.png" alt="A chat with a model on this machine, with the diagram it drew next to the answer">
+</picture>
 
-| | Làm được gì |
-| --- | --- |
-| **Chat** | Trả lời theo dòng, dừng và tiếp tục được, đính kèm ảnh và tệp `.txt`, `.md`, `.pdf`, `.docx`. Hội thoại dài được tự tóm tắt để vừa context |
-| **Agent** | Đọc tệp trong thư mục bạn chọn, mở và thao tác trang trong trình duyệt của app. Ghi tệp, bấm nút và nhập chữ đều hỏi bạn trước |
-| **Code** | Đọc, sửa mã và chạy lệnh trong thư mục dự án; mỗi thay đổi cần bạn duyệt |
-| **Đọc trang từ Chrome, Edge** | Tiện ích cho hỏi đáp về trang bạn đang mở. Chỉ đọc, và chỉ trang bạn bấm cho phép |
-| **Tìm web** | Dùng SearXNG chạy trên máy, có DuckDuckGo và Bing dự phòng. Câu trả lời kèm nguồn |
-| **Bộ nhớ** | Tự rút ghi nhớ từ hội thoại và gọi lại khi cần. Lưu trong database của app hoặc vault Obsidian |
-| **Cookbook** | Gợi ý model vừa RAM/VRAM, chia nhóm Vision, Audio, Thinking, Tools, Embedding; tải, nạp và giải phóng model |
-| **Model online** | ChatGPT, OpenAI API, OpenRouter, OpenCode Zen và Ollama cloud, luôn qua bộ lọc riêng tư |
-| **Plugin** | Mười một plugin đi kèm, cài thêm từ tệp `.zip`, hoặc tự viết bằng JavaScript |
+</div>
 
-## Cài và chạy
+Open Harness chats, works with your files and code, searches the web and remembers what matters, using [Ollama](https://ollama.com) models on your own machine. When you choose an online model instead, personal data is masked before the request leaves. New abilities come as plugins, and you can remove any of them.
 
-Hiện chưa có bộ cài đặt; bạn chạy từ mã nguồn trên Windows 10 hoặc 11.
+It comes as a **desktop app** and a **command line tool** that share the same chats, memory and plugins, in English and Vietnamese.
 
-### 1. Chuẩn bị
+> [!NOTE]
+> Open Harness is a graduation project under active development. There is no installer yet, so you build it from source.
 
-| Cần | Để làm gì |
-| --- | --- |
-| [Node.js](https://nodejs.org/) 22.18 trở lên, [Git](https://git-scm.com/downloads/win) | Giao diện và script |
-| [Rust](https://rustup.rs/) (MSVC) và Visual Studio Build Tools, workload **Desktop development with C++** | Build app |
-| [Strawberry Perl](https://strawberryperl.com/) | Build SQLCipher, phần mã hoá database |
-| WebView2 Runtime | Cửa sổ app; Windows 11 đã có sẵn |
-| [Ollama](https://ollama.com/download/windows) | Chạy model trên máy |
+## Highlights
 
-### 2. Tải mã và mở app
+- **Local by default.** Chats with a local model never leave your PC, and they are stored encrypted.
+- **Masked when online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen and Ollama cloud all go through one privacy filter, and you can see exactly what was sent.
+- **Agents that ask first.** Agent works with files and web pages, Code edits a project and runs commands. Writing, clicking and running commands need your approval.
+- **Memory you own.** Useful facts are kept in the app or as plain Markdown in your Obsidian vault.
+- **Models that fit your PC.** Cookbook reads your RAM and VRAM and suggests models that will run well.
+- **Built from plugins.** Eleven come with the app, from diagrams and scientific papers to a 3D avatar. Write your own in JavaScript.
+- **Ask about the page you are on.** An extension for Chrome and Edge shares only the tab you click.
+
+## Quick start
+
+You need Windows 10 or 11 with:
+
+- [Ollama](https://ollama.com/download/windows)
+- [Node.js](https://nodejs.org/) 22.18 or later and [Git](https://git-scm.com/downloads/win)
+- [Rust](https://rustup.rs/) (MSVC) and Visual Studio Build Tools with **Desktop development with C++**
+- [Strawberry Perl](https://strawberryperl.com/), to build the encrypted database
 
 ```powershell
 git clone https://github.com/L1m-NguyenHai/Lim-Harness.git
@@ -44,175 +54,149 @@ cd Lim-Harness
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-Script kiểm tra máy còn thiếu gì, cài thư viện theo lockfile rồi mở app. Lần build đầu lâu hơn vì phải biên dịch SQLCipher (thêm khoảng 7 phút).
+The script tells you what is missing, installs the dependencies and opens the app. The first build takes several minutes longer than later ones.
 
-| Lệnh | Tác dụng |
+Then, in the app:
+
+1. Click **English** at the bottom of the sidebar; the app starts in Vietnamese.
+2. Open **Cookbook → Get models** and download one that fits your machine.
+3. Choose it in the top bar and say hello.
+4. Open **Plugins → Install base plugins** to add the basics.
+
+Agent also needs a small model that reads your requests, `granite4:3b` (about 2 GB); install it in **Settings → Setup**. The [setup guide](docs/getting-started.md) covers web search, build options and common problems.
+
+![Cookbook suggesting models for this machine](docs/images/cookbook.png)
+
+## Privacy
+
+With an online model, the text you send is checked on your machine first:
+
+| You write | The online model receives |
 | --- | --- |
-| `.\check.ps1` | Chỉ kiểm tra môi trường |
-| `.\start.ps1 -Mode Web` | Chỉ xem giao diện, không có model |
-| `.\start.ps1 -Mode Setup` | Chỉ cài thư viện |
-| `.\start.ps1 -Mode Build` | Build bản debug |
-| `npm run tauri build -- --no-bundle` | Build bản release, ra `src-tauri/target/release/lim-harness.exe` |
+| Email `lan.pham@example.com` or call `0912 345 678` | Email `[EMAIL_1]` or call `[PHONE_1]` |
 
-Hướng dẫn đầy đủ và cách cùng làm: [docs/getting-started.md](docs/getting-started.md).
+The answer comes back with the labels, and your machine puts the real values back.
 
-## Dùng lần đầu
+- **Check it yourself.** *See what was sent out* under an answer compares your message with what left the machine.
+- **Go fully offline.** One switch blocks every outside connection, for the app and the CLI alike.
+- **Passwords and keys are stopped,** not masked: a new message that contains one is not sent.
+- **Encrypted at rest** with SQLCipher; the key is kept in Windows Credential Manager.
 
-1. Mở Ollama, rồi mở **Cookbook → Tải model** và tải một model vừa máy.
-2. Chọn model ở thanh trên cùng và gửi tin nhắn đầu tiên.
-3. Vào **Plugin → Cài bộ cơ bản** để có Vai trò, Sơ đồ, Tài liệu khoa học, GitHub, Avatar 3D và model quyết định Kev.
-4. Chọn **Chat**, **Agent**, **Code** hoặc một vai trò ở ô cạnh khung soạn tin. Agent và Code cần bạn chọn thư mục làm việc.
-5. Muốn tra web ổn định, cài SearXNG trong **Cài đặt → Thiết lập** (cần Git và Python 3.10 trở lên từ python.org).
+In our test with made-up values, none of the 152 requests holding structured data such as emails, phone and card numbers leaked a value.
 
-Agent dùng thêm một model nhỏ để hiểu yêu cầu, mặc định là `granite4:3b` (khoảng 2 GB); cài ở cùng trang Thiết lập. **Cookbook → Phòng thử** đo model này với các model quyết định khác trên cùng một bộ câu, rồi đổi bằng một nút, và có trang thử JSON để tự đặt câu hỏi; xem [docs/agent-web.md](docs/agent-web.md#model-ra-quyết-định).
+> [!IMPORTANT]
+> Names of people and organisations, and usernames, are masked only when you turn on name recognition (NER) in Settings, and it can still miss some. The cases that did leak are listed in the [leak evaluation](docs/leak-eval.md).
 
-![Cookbook gợi ý model theo cấu hình máy](docs/images/cookbook.png)
+[How the filter works](docs/privacy.md)
 
-## Quyền riêng tư
+## Plugins
 
-- **Model trên máy:** nội dung chat không rời máy.
-- **Model online:** toàn bộ yêu cầu đi qua bộ lọc. Email, số điện thoại, CCCD, số thẻ, số tài khoản, địa chỉ, mật khẩu, khoá API… được thay bằng nhãn như `[EMAIL_1]`, rồi đổi lại thành giá trị thật ngay trên máy. Tin nhắn mới có mật khẩu hoặc khoá thì bị chặn.
-- **Xem lại được:** mục **Xem bản đã gửi ra ngoài** dưới câu trả lời so sánh bản gốc với bản đã gửi.
-- **Chỉ chạy trên máy:** một công tắc trong **Cài đặt → Kết nối ra ngoài** chặn mọi kết nối ra ngoài, cho cả app và CLI. Trang này cũng liệt kê các kết nối gần nhất.
-- **Lưu trữ:** hội thoại được mã hoá bằng SQLCipher; khoá nằm trong Windows Credential Manager. Ghi nhớ trong vault Obsidian là Markdown thường để Obsidian đọc được.
+![The Plugins page, with the Base and Connections groups](docs/images/plugins.png)
 
-> **Cần biết:** bộ lọc mặc định nhận ra dữ liệu có cấu trúc. **Tên người, tổ chức và tên đăng nhập chỉ được che khi bạn bật nhận diện NER** trong Cài đặt, và NER vẫn có thể bỏ sót.
+| Plugin | What it adds |
+| --- | --- |
+| **Roles** | Code review, Translator, Tutor and Editor modes |
+| **Diagrams** | Mermaid diagrams next to the chat, editable, saved as SVG or PNG |
+| **Scientific papers** | Search on Crossref and arXiv, with IEEE, APA and BibTeX citations |
+| **GitHub** | Repositories, issues, pull requests and CI results |
+| **Kev decision model** | A small local model that reads requests for Agent |
+| **Avatar 3D** | A VRM character whose expression follows the answer |
+| **Jev (online)** | TypeSafe AI's decision model, with masked questions |
+| **Discord, Slack** | Read and send messages |
+| **Google Drive, Jira Cloud** | Read files and issues, create files and comments |
 
-Trong bài đo ngày 17/12/2026 với giá trị giả, 152 lượt gửi thuộc các loại bộ lọc mặc định hỗ trợ không lọt giá trị nào. Cách đo, bảng kết quả và các trường hợp lọt nằm ở [docs/leak-eval.md](docs/leak-eval.md). Chi tiết bộ lọc: [docs/privacy.md](docs/privacy.md).
-
-## Plugin
-
-![Trang Plugin với nhóm Cơ bản và Kết nối](docs/images/plugins.png)
-
-| Nhóm | Plugin | Làm được gì | Cần chuẩn bị |
-| --- | --- | --- | --- |
-| Cơ bản | **Vai trò** | Thêm chế độ Review code (chỉ đọc), Dịch thuật, Gia sư, Biên tập | Không; nên dùng model từ 8B |
-| Cơ bản | **Sơ đồ** | Vẽ sơ đồ Mermaid trong câu trả lời, sửa mã, lưu SVG/PNG, không cần mạng | Không |
-| Cơ bản | **Tài liệu khoa học** | Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE/APA/BibTeX từ dữ liệu gốc | Không |
-| Cơ bản | **GitHub** | Đọc repo, issue, pull request, kết quả CI; tạo issue và bình luận sau khi duyệt | Không với repo công khai; token cho repo riêng tư và khi ghi. Nên dùng model từ 8B |
-| Cơ bản | **Model quyết định Kev** | Model nhỏ chạy trên máy đọc yêu cầu cho Agent, chính xác và nhanh hơn model mặc định | Tải model 2,7 GB |
-| Cơ bản | **Avatar 3D** | Nhân vật đổi biểu cảm theo câu trả lời | Một tệp `.vrm` |
-| Kết nối | **Jev (online)** | Model quyết định của TypeSafe AI; câu hỏi được che trước khi gửi | API key TypeSafe |
-| Kết nối | **Discord** | Bot trả lời hai chiều, đọc và gửi tin | Bot token |
-| Kết nối | **Slack** | Đọc và gửi tin trong kênh công khai | Slack app |
-| Kết nối | **Google Drive** | Đọc tệp bạn chọn, tạo tệp Markdown | OAuth client |
-| Kết nối | **Jira Cloud** | Đọc issue, thêm bình luận | Relay OAuth |
-
-Vai trò, Sơ đồ, Avatar 3D và hai model quyết định chỉ hoạt động trong app desktop. Không plugin nào tự cài. Mã plugin chạy trong hộp cách ly: chỉ gọi được những địa chỉ đã khai báo và không đọc được tệp trên máy; tool ghi hoặc gửi ra ngoài phải được bạn duyệt.
-
-Tự viết plugin:
+Nothing installs itself. Plugin code runs in a sandbox, can reach only the addresses it declares, cannot read your files, and needs your approval to write or send. Roles, Diagrams, Avatar 3D and the decision models work in the desktop app only.
 
 ```powershell
-open-harness plugins new ghichu
-open-harness plugins validate .\ghichu
-open-harness plugins pack .\ghichu
+open-harness plugins new notes        # start your own plugin from a template
+open-harness plugins validate .\notes
+open-harness plugins pack .\notes
 ```
 
-Plugin API, panel, vai trò và tiêu chuẩn plugin đi kèm: [docs/plugins.md](docs/plugins.md). Cách kết nối từng dịch vụ: [docs/connections.md](docs/connections.md).
+[Plugin guide](docs/plugins.md) · [Connecting services](docs/connections.md)
+
+### Choosing the decision model
+
+Agent uses a small model to work out what you are asking for. You can swap it, and measure the choice in **Cookbook → Test room**:
+
+| Model | Right action, of 84 requests | Time per request on the CPU |
+| --- | --- | --- |
+| `granite4:3b` (default) | 66 | 4–5 s |
+| Kev 4B (plugin) | 82 | 1.7 s |
+
+We wrote the requests ourselves, mostly in Vietnamese, so read this as a comparison inside the app rather than a general benchmark. [More details](docs/agent-web.md)
 
 ## CLI
 
-CLI có hai chế độ: **Plan** (chỉ đọc) và **Build** (sửa tệp, chạy tác vụ sau khi bạn duyệt).
-
 ```powershell
-open-harness                          # mở giao diện chat trong thư mục hiện tại
-open-harness doctor                   # kiểm tra kết nối
-open-harness cookbook                 # xem máy và gợi ý model
-open-harness run --model granite4:3b "Tóm tắt kiến trúc của repo"
-open-harness plugins base             # cài các plugin cơ bản còn thiếu
-open-harness privacy local-only on    # chặn mọi kết nối ra ngoài
-open-harness mcp                      # cho agent khác đọc bộ nhớ qua MCP
+open-harness                          # chat in the current folder
+open-harness run --model granite4:3b "Summarise this repo's architecture"
+open-harness cookbook                 # models that fit this machine
+open-harness privacy local-only on    # block every outside connection
+open-harness mcp                      # share the memory with other agents over MCP
 ```
 
-Build tệp ZIP của CLI:
+**Plan** mode only reads; **Build** mode edits files and runs tasks after you approve. Build the CLI with `.\scripts\build-cli.ps1`. [CLI guide](docs/cli.md) · [MCP](docs/mcp.md)
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-cli.ps1
-```
-
-Phím tắt, tác vụ và nhà cung cấp model: [docs/cli.md](docs/cli.md). Dùng bộ nhớ từ Claude Code hay OpenCode: [docs/mcp.md](docs/mcp.md).
-
-## Kiến trúc
+## Architecture
 
 ```mermaid
-flowchart TD
-  UI["Giao diện desktop<br/>React, TypeScript"] --> APP["App Tauri<br/>src-tauri"]
-  CLI["CLI<br/>harness-cli"] --> CORE
-  APP --> CORE["harness-core<br/>nhà cung cấp model, Cookbook"]
-  APP --> MEM["harness-memory<br/>ghi nhớ"]
-  CLI --> MEM
-  APP --> PLUG["harness-plugins<br/>hộp cách ly QuickJS"]
-  CLI --> PLUG
-  APP --> STORE["harness-store<br/>database mã hoá"]
-  CLI --> STORE
-  CORE --> PRIV["harness-privacy<br/>che dữ liệu, kiểm soát kết nối"]
-  PLUG --> PRIV
-  CORE --> LOCAL["Ollama trên máy"]
-  PRIV --> NET["Model online và dịch vụ ngoài"]
+flowchart LR
+  APP["Desktop app<br/>Tauri, React"] --> SHARED["Shared Rust crates<br/>models, memory,<br/>plugins, encrypted storage"]
+  CLI["CLI"] --> SHARED
+  SHARED --> LOCAL["Ollama<br/>on this machine"]
+  SHARED --> PRIV["Privacy filter<br/>masks, logs, can block"]
+  PRIV --> NET["Online models<br/>and services"]
 ```
 
-| Thư mục | Nội dung |
-| --- | --- |
-| `src/` | Giao diện React. Bản dịch ở `src/data/en.json` và `en-core.json` |
-| `src-tauri/` | App desktop: hội thoại, agent và tool, trình duyệt, panel plugin |
-| `crates/` | Phần Rust dùng chung và CLI |
-| `plugins/` | Mười một plugin đi kèm |
-| `sdk/plugin/` | Mẫu, kiểu TypeScript và JSON Schema cho người viết plugin |
-| `scripts/`, `tools/` | Script kiểm tra, build, cài SearXNG; relay OAuth của Jira |
-| `docs/` | Tài liệu |
+<details>
+<summary><b>Repository layout</b></summary>
 
-## Phát triển
+| Folder | Contents |
+| --- | --- |
+| `src/` | React interface and its translations |
+| `src-tauri/` | Desktop app: chats, agent, tools, browser, plugin panels |
+| `crates/` | CLI and shared crates: `core` (models, Cookbook), `memory`, `plugins` (QuickJS sandbox), `privacy`, `store` (SQLCipher) |
+| `plugins/` | Bundled plugins |
+| `extension/` | Chrome and Edge extension |
+| `sdk/plugin/` | Template, types and JSON Schema for plugin authors |
+| `docs/` | Documentation |
+
+</details>
+
+<details>
+<summary><b>Build and test</b></summary>
 
 ```powershell
 npm ci
-npm run tauri dev
-```
-
-Mỗi crate Rust có lockfile riêng, nên test từng cái:
-
-```powershell
+npm run tauri dev                     # run while developing
+npm run build                         # types and interface
+npm run test:i18n                     # one of the test:* checks in package.json
 cargo test --manifest-path crates/harness-plugins/Cargo.toml
+npm run tauri build -- --no-bundle    # release build
 ```
 
-| Kiểm tra | Lệnh |
-| --- | --- |
-| Kiểu dữ liệu và build giao diện | `npm run build` |
-| Đủ bản dịch tiếng Anh | `npm run test:i18n` |
-| Độ tương phản màu | `npm run test:colors` |
-| Plugin Sơ đồ và cầu nối panel | `npm run test:diagram`, `npm run test:panel` |
-| Phần còn lại | `test:state`, `test:context`, `test:attachment`, `test:thinking`, `test:model-fit`, `test:sent` |
+Each crate has its own lockfile and is tested on its own. The `src-tauri` tests need `npm run build` first. CI runs everything on each pull request.
 
-Test `src-tauri` cần `dist/`, nên chạy `npm run build` trước. CI chạy các kiểm tra này và test của mọi crate cho từng pull request.
+</details>
 
-Sửa mã panel thì dựng lại tệp đi kèm: `npm run build:diagram` hoặc `npm run build:avatar`.
+## Limitations
 
-Làm trên nhánh riêng rồi mở pull request vào `main`. Quy tắc cho agent AI làm việc trong repo: [AGENTS.md](AGENTS.md).
+- Windows only, and builds are not signed.
+- Small models can be wrong or skip instructions. The app shows each tool step and warns when an answer has no web source.
+- Images are never sent to online models, because the filter cannot read them.
+- Losing the key in Windows Credential Manager means losing the saved chats.
 
-## Giới hạn hiện tại
+## Documentation
 
-- Chỉ chạy trên Windows; chưa có bộ cài đặt và chưa ký số.
-- Model nhỏ có thể trả lời sai hoặc bỏ qua chỉ dẫn. App hiện từng bước công cụ và cảnh báo khi câu trả lời chưa có nguồn web.
-- Ảnh không gửi được tới model online, vì bộ lọc không đọc được ảnh.
-- Một số trang chặn trình duyệt tự động hoặc yêu cầu captcha; bạn cần tự xác minh.
-- Mất khoá trong Windows Credential Manager là mất hội thoại đã lưu.
+The documents are in Vietnamese for now.
 
-## Tài liệu
+[Setup](docs/getting-started.md) · [Desktop app](docs/desktop.md) · [Agent and web](docs/agent-web.md) · [Browser extension](docs/browser-extension.md) · [Cookbook](docs/cookbook.md) · [Memory](docs/memory-v1.md) · [Model parameters](docs/inference-panel.md)
 
-| Chủ đề | Tệp |
-| --- | --- |
-| Cài đặt và cùng làm | [getting-started.md](docs/getting-started.md) |
-| App desktop: dữ liệu, bộ nhớ, giao diện | [desktop.md](docs/desktop.md) |
-| Agent, trình duyệt, SearXNG và xử lý sự cố | [agent-web.md](docs/agent-web.md) |
-| Tiện ích đọc trang từ Chrome, Edge | [browser-extension.md](docs/browser-extension.md) |
-| Bộ lọc và đánh giá rò rỉ | [privacy.md](docs/privacy.md), [leak-eval.md](docs/leak-eval.md) |
-| Plugin và kết nối dịch vụ | [plugins.md](docs/plugins.md), [connections.md](docs/connections.md) |
-| CLI và MCP | [cli.md](docs/cli.md), [mcp.md](docs/mcp.md) |
-| Cookbook và danh mục model | [cookbook.md](docs/cookbook.md), [model-catalog.md](docs/model-catalog.md) |
-| Bộ nhớ | [memory-v1.md](docs/memory-v1.md) |
-| Tham số chạy model | [inference-panel.md](docs/inference-panel.md) |
+Contributions are welcome: work on a branch and open a pull request into `main`. Rules for AI agents working in this repo are in [AGENTS.md](AGENTS.md).
 
-## Nguồn và giấy phép
+## Licence
 
-Bố cục giao diện lấy cảm hứng từ Odysseus; mã của Open Harness được viết riêng. Plugin Sơ đồ đóng gói [Mermaid](https://github.com/mermaid-js/mermaid), plugin Avatar 3D đóng gói three.js và three-vrm, đều theo giấy phép MIT (thông tin nằm trong từng gói).
+[MIT](LICENSE) © 2026 Nguyễn Hồng Nguyên Hải and Châu Quang Huy.
 
-Mã của Open Harness phát hành theo [giấy phép MIT](LICENSE). Giấy phép này không áp dụng cho các model tải về: mỗi model theo giấy phép riêng, trong đó model NER che thông tin chỉ dùng cho mục đích phi thương mại.
+The licence covers this repository's code, not the models you download; the NER model is for non-commercial use only. The interface layout is inspired by Odysseus. Diagrams bundles [Mermaid](https://github.com/mermaid-js/mermaid), and Avatar 3D bundles three.js and three-vrm, all MIT.
