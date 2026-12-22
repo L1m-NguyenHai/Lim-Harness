@@ -203,6 +203,12 @@ pub(crate) async fn run_turn(
         && crate::embed::wants_media(&client, &question).await == Some(true) {
         intent.kind = "video_or_music".into();
     }
+    // A DOI or arXiv id is read by the papers plugin. "Viết BibTeX cho arXiv:1706.03762" was marked
+    // as an open request: granite4:3b tried eight browser addresses and then made up the entry.
+    if intent.looks_up() && crate::plugins::is_plugin_tool("papers_get")
+        && crate::agent::intent::names_paper(&question) && !crate::agent::intent::says_open(&question) {
+        intent.action = "chat".into();
+    }
     if setup {
         // A new request is handled on its own, so the last song/page does not leak into it.
         messages = crate::agent::focus_messages(messages, intent.refers_to_previous);
@@ -578,6 +584,12 @@ pub(crate) async fn run_turn(
             if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs")) {
                 turn.see(&result);
             }
+            // A plugin answered: the page the decision model asked for is not what was wanted, unless
+            // the person said so. "Tạo trích dẫn IEEE cho 10.1038/…" was taken for an open request,
+            // and the right citation was dropped to open the paper (Qwen3-VL 8B).
+            if status == "done" && plugin && turn.intent.opens() && !crate::agent::intent::says_open(&turn.question) {
+                turn.intent.action = "find_info".into();
+            }
             turn.messages.push(json!({"role":"tool","tool_name":tool,"content":result}));
         }
         for guard in guards.iter_mut() {
@@ -733,6 +745,24 @@ mod tests {
         let text = r#"{"name":"write_file","arguments":{"path":"script.js","content":"x"}}"#;
         assert_eq!(retry_calls(Vec::new(), text).len(), 1, "a call written as text runs too");
         assert!(retry_calls(Vec::new(), "Xong.").is_empty());
+    }
+
+    #[test]
+    fn a_plugin_answer_is_replaced_by_a_page_only_when_asked() {
+        use crate::agent::intent::says_open;
+        for text in ["Mở bài đó giúp tớ", "tìm bài về RAG rồi mở trang arXiv", "Open the paper", "bật nhạc", "Truy cập repo này"] {
+            assert!(says_open(text), "{text}");
+        }
+        for text in ["Tạo trích dẫn IEEE cho 10.1038/nature14539", "Liệt kê PR đang mở của a/b", "open issues of a/b", "Có issue mở nào không?", "bài về mô hình mở rộng", "openai/whisper làm gì?"] {
+            assert!(!says_open(text), "{text}");
+        }
+        use crate::agent::intent::names_paper;
+        for text in ["Viết BibTeX cho arXiv:1706.03762", "Ai viết https://doi.org/10.18653/v1/N19-1423?", "tóm tắt arxiv.org/abs/1706.03762", "bài arXiv 1706.03762"] {
+            assert!(names_paper(text), "{text}");
+        }
+        for text in ["phiên bản 10.2/3", "tìm bài trên arXiv về RAG", "giá 1706.03", "ngày 10.12.2026"] {
+            assert!(!names_paper(text), "{text}");
+        }
     }
 
     #[test]

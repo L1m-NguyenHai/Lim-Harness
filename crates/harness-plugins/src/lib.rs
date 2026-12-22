@@ -74,6 +74,8 @@ pub const BUNDLED: &[Bundled] = &[
         // panel.js is built from plugins/diagram/src (npm run build:diagram).
         files: &[("panel.html", include_str!("../../../plugins/diagram/panel.html")), ("panel.js", include_str!("../../../plugins/diagram/panel.js")), ("NOTICES.txt", include_str!("../../../plugins/diagram/NOTICES.txt"))],
     },
+    Bundled { id: "papers", manifest: include_str!("../../../plugins/papers/plugin.json"), source: include_str!("../../../plugins/papers/main.js"), icon: include_str!("../../../plugins/papers/icon.svg"), files: &[] },
+    Bundled { id: "github", manifest: include_str!("../../../plugins/github/plugin.json"), source: include_str!("../../../plugins/github/main.js"), icon: include_str!("../../../plugins/github/icon.svg"), files: &[] },
     Bundled { id: "discord", manifest: include_str!("../../../plugins/discord/plugin.json"), source: include_str!("../../../plugins/discord/main.js"), icon: include_str!("../../../plugins/discord/icon.svg"), files: &[] },
     Bundled { id: "slack", manifest: include_str!("../../../plugins/slack/plugin.json"), source: include_str!("../../../plugins/slack/main.js"), icon: include_str!("../../../plugins/slack/icon.svg"), files: &[] },
     Bundled { id: "gdrive", manifest: include_str!("../../../plugins/gdrive/plugin.json"), source: include_str!("../../../plugins/gdrive/main.js"), icon: include_str!("../../../plugins/gdrive/icon.svg"), files: &[] },

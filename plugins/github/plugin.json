@@ -1,0 +1,119 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Đọc repo, tệp, issue, pull request và kết quả CI; tạo issue và bình luận sau khi cậu duyệt. Repo công khai đọc được ngay, không cần tài khoản.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "category": "base",
+  "permissions": {
+    "http": ["https://api.github.com"],
+    "secrets": true
+  },
+  "settings": [
+    {
+      "key": "token",
+      "label": "Token GitHub (không bắt buộc)",
+      "type": "secret",
+      "placeholder": "github_pat_…",
+      "help": "Chỉ cần khi đọc repo riêng tư, tạo issue, bình luận, hoặc khi hết lượt đọc miễn phí. Tạo fine-grained token ở github.com/settings/personal-access-tokens, chọn đúng repo; quyền Contents, Pull requests, Actions: Read; Issues: Read and write."
+    },
+    {
+      "key": "repo",
+      "label": "Repo mặc định",
+      "type": "text",
+      "placeholder": "owner/repo",
+      "help": "Dùng khi câu hỏi không nêu repo."
+    }
+  ],
+  "actions": [
+    { "id": "check", "label": "Kiểm tra token", "help": "Xem token thuộc tài khoản nào và còn bao nhiêu lượt gọi." }
+  ],
+  "tools": [
+    {
+      "name": "github_repo",
+      "description": "Xem một repo GitHub: mô tả, README, danh sách tệp. Có path thì đọc tệp hoặc thư mục đó trong repo.",
+      "title": "Đọc repo GitHub {repo}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/repo hoặc liên kết GitHub" },
+          "path": { "type": "string", "description": "Đường dẫn tệp hoặc thư mục, ví dụ src/main.rs" },
+          "ref": { "type": "string", "description": "Nhánh, tag hoặc commit; bỏ trống là nhánh chính" }
+        }
+      }
+    },
+    {
+      "name": "github_issues",
+      "description": "Liệt kê hoặc tìm issue (type=issue) hay pull request/PR (type=pr) của một repo GitHub.",
+      "title": "Tìm issue, PR trên GitHub {repo}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/repo hoặc liên kết GitHub" },
+          "query": { "type": "string", "description": "Từ khoá cần tìm; bỏ trống để lấy mục mới nhất" },
+          "type": { "type": "string", "enum": ["issue", "pr", "all"], "description": "pr khi hỏi về pull request, issue khi hỏi về issue, all cho cả hai" },
+          "state": { "type": "string", "enum": ["open", "closed", "all"], "description": "open (mặc định), closed hoặc all" }
+        },
+        "required": ["repo", "type"]
+      }
+    },
+    {
+      "name": "github_read",
+      "description": "Đọc một issue hoặc pull request/PR GitHub khi biết số (#123): nội dung, bình luận; với PR có thêm danh sách tệp đã sửa và kết quả CI.",
+      "title": "Đọc GitHub #{number} {repo}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/repo hoặc liên kết GitHub" },
+          "number": { "type": "integer", "description": "Số của issue hoặc pull request" }
+        },
+        "required": ["number"]
+      }
+    },
+    {
+      "name": "github_ci",
+      "description": "Xem kết quả CI (GitHub Actions) mới nhất của repo hoặc một nhánh: chạy đạt hay lỗi, lỗi ở job và bước nào.",
+      "title": "Xem CI trên GitHub {repo}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/repo hoặc liên kết GitHub" },
+          "branch": { "type": "string", "description": "Tên nhánh; bỏ trống để xem mọi nhánh" }
+        }
+      }
+    },
+    {
+      "name": "github_create_issue",
+      "description": "Tạo issue mới trong một repo GitHub. Người dùng sẽ duyệt trước khi gửi.",
+      "title": "Tạo issue \"{title}\" trong {repo}",
+      "approval": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/repo hoặc liên kết GitHub" },
+          "title": { "type": "string", "description": "Tiêu đề issue" },
+          "body": { "type": "string", "description": "Nội dung issue, viết bằng Markdown" }
+        },
+        "required": ["repo", "title", "body"]
+      }
+    },
+    {
+      "name": "github_comment",
+      "description": "Thêm bình luận vào một issue hoặc pull request GitHub đã có. Người dùng sẽ duyệt trước khi gửi.",
+      "title": "Bình luận vào #{number} của {repo}",
+      "approval": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/repo hoặc liên kết GitHub" },
+          "number": { "type": "integer", "description": "Số của issue hoặc pull request" },
+          "body": { "type": "string", "description": "Nội dung bình luận, viết bằng Markdown" }
+        },
+        "required": ["repo", "number", "body"]
+      }
+    }
+  ]
+}

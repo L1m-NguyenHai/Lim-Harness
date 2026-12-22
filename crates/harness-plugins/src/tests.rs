@@ -118,12 +118,12 @@ fn bundled_plugins_wait_to_be_added_then_update_and_can_be_removed() {
     host.seed().unwrap();
     assert!(host.list().is_empty());
     let offered: Vec<String> = host.available().into_iter().map(|p| p.id).collect();
-    assert_eq!(offered, ["roles", "diagram", "discord", "slack", "gdrive", "jira", "avatar"]);
+    assert_eq!(offered, ["roles", "diagram", "papers", "github", "discord", "slack", "gdrive", "jira", "avatar"]);
     assert!(host.tool_specs().is_empty());
 
     install_all(&host);
     let ids: Vec<String> = host.list().into_iter().map(|p| p.id).collect();
-    assert_eq!(ids, ["avatar", "diagram", "discord", "gdrive", "jira", "roles", "slack"]);
+    assert_eq!(ids, ["avatar", "diagram", "discord", "gdrive", "github", "jira", "papers", "roles", "slack"]);
     for info in host.list() {
         assert!(info.error.is_none(), "{}: {:?}", info.id, info.error);
         // Only plugins with an account have a status() to report.
@@ -166,7 +166,7 @@ fn the_base_set_installs_at_once_and_respects_what_was_turned_off() {
     host.install_bundled("roles").unwrap();
     host.set_enabled("roles", false).unwrap();
     let added: Vec<String> = host.install_base().unwrap().into_iter().map(|m| m.id).collect();
-    assert_eq!(added, ["diagram", "avatar"]);
+    assert_eq!(added, ["diagram", "papers", "github", "avatar"]);
     assert!(!host.list().iter().find(|p| p.id == "roles").unwrap().enabled);
     // Plugins that need an account are the person's own choice.
     assert!(host.available().iter().all(|p| p.category == Some(manifest::Category::Connect)));
@@ -844,4 +844,264 @@ fn unreviewed_requests_carrying_private_values_stay_here_and_every_request_is_lo
     ]);
     let written = std::fs::read_to_string(dir.0.join("plugin-data/leak/egress.jsonl")).unwrap();
     assert!(!written.contains("lan@example.test") && !written.contains("0912"), "values are never logged: {written}");
+}
+
+/// HTTP mock whose route sees the full target and the bearer token, and picks status and headers.
+fn api_mock(route: impl Fn(&str, &str, &str) -> (u16, &'static str, String) + Send + 'static) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let (mut length, mut token) = (0, String::new());
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':').unwrap_or_default();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap_or(0),
+                    "authorization" => token = value.trim().trim_start_matches("Bearer ").to_string(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            let mut parts = line.split_whitespace();
+            let (method, target) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+            log.lock().unwrap().push(format!("{method} {target} {}", String::from_utf8_lossy(&body)));
+            let (status, headers, reply) = route(method, target, &token);
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+        }
+    });
+    Mock { origin, seen }
+}
+
+const JSON: &str = "Content-Type: application/json; charset=utf-8\r\n";
+
+fn github(route: impl Fn(&str, &str, &str) -> (u16, &'static str, String) + Send + 'static) -> (Temp, PluginHost, Mock) {
+    let server = api_mock(route);
+    let dir = temp();
+    let (mut host, _) = host(&dir.0);
+    host.override_origin("https://api.github.com", &server.origin);
+    host.install_bundled("github").unwrap();
+    (dir, host, server)
+}
+
+fn read(host: &PluginHost, tool: &str, args: Value) -> Result<String, String> {
+    host.call_tool(tool, &args, &Context::default(), false)
+}
+
+#[test]
+fn github_reads_public_repositories_without_an_account() {
+    let (_dir, host, server) = github(|_, target, token| {
+        assert!(token.is_empty());
+        let ok = |value: Value| (200, JSON, value.to_string());
+        let raw = "Content-Type: application/vnd.github.raw+json; charset=utf-8\r\n";
+        match target {
+            "/repos/lim/demo" => ok(json!({"full_name": "lim/demo", "description": "Thử", "language": "Rust", "stargazers_count": 3, "open_issues_count": 2, "license": null, "default_branch": "main", "pushed_at": "2026-12-20T01:02:03Z"})),
+            "/repos/lim/demo/contents" => ok(json!([{"name": "README.md", "type": "file"}, {"name": "src", "type": "dir"}])),
+            "/repos/lim/demo/readme" => (200, raw, "[![ci](https://x/y.svg)](https://x)\n<p align=\"center\">Xin chào</p>".into()),
+            "/repos/lim/demo/contents/src/a%20b.json?ref=dev" => (200, raw, "[1, 2]".into()),
+            "/repos/lim/demo/contents/logo.png" => (200, raw, "\u{0}PNG".into()),
+            "/repos/lim/demo/issues/7" => ok(json!({"number": 7, "title": "Sửa lỗi", "state": "closed", "user": {"login": "an"}, "created_at": "2026-12-01T00:00:00Z", "body": "Mô tả", "comments": 21, "pull_request": {}, "labels": [{"name": "bug"}]})),
+            "/repos/lim/demo/pulls/7" => ok(json!({"state": "closed", "merged": true, "head": {"ref": "fix", "sha": "abc"}, "base": {"ref": "main"}, "commits": 1, "changed_files": 1, "additions": 4, "deletions": 2})),
+            "/repos/lim/demo/pulls/7/files?per_page=40" => ok(json!([{"filename": "src/a.rs", "additions": 4, "deletions": 2}])),
+            "/repos/lim/demo/commits/abc/check-runs?per_page=50" => ok(json!({"check_runs": [{"name": "test", "status": "completed", "conclusion": "failure"}, {"name": "lint", "status": "completed", "conclusion": "success"}]})),
+            "/repos/lim/demo/issues/7/comments?per_page=20&page=2" => ok(json!([{"user": {"login": "binh"}, "created_at": "2026-12-02T00:00:00Z", "body": "Xong"}])),
+            "/repos/lim/demo/actions/runs?per_page=8&branch=fix" => ok(json!({"workflow_runs": [{"id": 5, "name": "CI", "run_number": 9, "status": "completed", "conclusion": "failure", "head_branch": "fix", "display_title": "Sửa", "created_at": "2026-12-02T00:00:00Z"}]})),
+            "/repos/lim/demo/actions/runs/5/jobs?per_page=50" => ok(json!({"jobs": [{"name": "test", "conclusion": "failure", "steps": [{"name": "cargo test", "conclusion": "failure"}, {"name": "checkout", "conclusion": "success"}]}]})),
+            t if t.starts_with("/search/issues?q=l%E1%BB%97i%20repo%3Alim%2Fdemo%20is%3Aissue%20is%3Aopen&") => ok(json!({"total_count": 1, "items": [{"number": 3, "title": "Lỗi A", "state": "open", "user": {"login": "an"}, "created_at": "2026-12-01T00:00:00Z", "comments": 0}]})),
+            _ => (404, JSON, r#"{"message":"Not Found"}"#.into()),
+        }
+    });
+    let repo = read(&host, "github_repo", json!({"repo": "https://github.com/lim/demo.git"})).unwrap();
+    assert!(repo.contains("Tệp: src/, README.md") && repo.ends_with("README:\nXin chào\nLiên kết: https://github.com/lim/demo"), "{repo}");
+    // A JSON file is a file, not a folder listing.
+    let file = read(&host, "github_repo", json!({"repo": "lim/demo", "path": "/src/a b.json", "ref": "dev"})).unwrap();
+    assert!(file.contains("\n\n[1, 2]\n"), "{file}");
+    assert!(read(&host, "github_repo", json!({"repo": "lim/demo", "path": "logo.png"})).unwrap_err().contains("tệp nhị phân"));
+    let pull = read(&host, "github_read", json!({"repo": "lim/demo", "number": "#7"})).unwrap();
+    for part in ["Pull request #7 · Sửa lỗi [bug]", "đã gộp", "fix → main", "src/a.rs (+4 −2)", "2 kiểm tra, 1 lỗi, 0 đang chạy · lỗi: test", "(1 mới nhất trong 21)", "binh, 2026-12-02: Xong", "https://github.com/lim/demo/pull/7"] {
+        assert!(pull.contains(part), "{part} in {pull}");
+    }
+    let ci = read(&host, "github_ci", json!({"repo": "lim/demo", "branch": "fix"})).unwrap();
+    assert!(ci.contains("LỖI · CI #9") && ci.contains("Job test: lỗi ở bước cargo test"), "{ci}");
+    // Words cannot widen the search to another repository.
+    let found = read(&host, "github_issues", json!({"repo": "lim/demo", "query": "lỗi repo:other/private"})).unwrap();
+    assert!(found.contains("#3 Lỗi A"), "{found}");
+    // The default repository stands in for reads.
+    assert!(read(&host, "github_ci", json!({"branch": "fix"})).unwrap_err().contains("owner/repo"));
+    host.configure("github", "repo", Some("lim/demo")).unwrap();
+    assert!(read(&host, "github_ci", json!({"branch": "fix"})).is_ok());
+    for repo in ["demo", "../x", "lim/..", "https://evil.test/lim/demo"] {
+        let before = server.seen.lock().unwrap().len();
+        assert!(read(&host, "github_repo", json!({"repo": repo})).is_err(), "{repo}");
+        assert_eq!(server.seen.lock().unwrap().len(), before);
+    }
+}
+
+#[test]
+fn github_writes_need_a_token_a_named_repository_and_approval() {
+    let (_dir, host, server) = github(|method, target, token| match (method, target) {
+        ("GET", "/user") => (200, JSON, json!({"login": "lim"}).to_string()),
+        ("GET", "/rate_limit") => (200, JSON, json!({"rate": {"remaining": 4990, "limit": 5000}}).to_string()),
+        ("POST", "/repos/lim/demo/issues") => { assert_eq!(token, "github_pat_test"); (201, JSON, json!({"number": 8, "html_url": "https://github.com/lim/demo/issues/8"}).to_string()) }
+        ("POST", "/repos/lim/demo/issues/8/comments") => (201, JSON, json!({"html_url": "https://github.com/lim/demo/issues/8#issuecomment-1"}).to_string()),
+        ("POST", "/repos/lim/demo/issues/9/comments") => (502, JSON, "{}".into()),
+        _ => (403, JSON, r#"{"message":"Resource not accessible by personal access token"}"#.into()),
+    });
+    let ctx = Context::default();
+    let issue = json!({"repo": "lim/demo", "title": "Lỗi đăng nhập", "body": "Gọi 0912 345 678"});
+    let check = |name: &str, args: &Value| host.validate(name, args, &ctx);
+    assert!(check("github_create_issue", &issue).unwrap_err().contains("cần token GitHub"));
+    assert!(host.action("github", "check", &ctx).unwrap().contains("Chưa có token"));
+    host.configure("github", "token", Some("github_pat_test")).unwrap();
+    assert_eq!(host.action("github", "check", &ctx).unwrap(), "Token dùng được, thuộc tài khoản lim. Còn 4990/5000 lượt gọi trong giờ này.");
+    check("github_create_issue", &issue).unwrap();
+    // The card shows the repository the call names, never a default behind an empty name.
+    host.configure("github", "repo", Some("lim/demo")).unwrap();
+    let error = check("github_create_issue", &json!({"title": "a", "body": "b"})).unwrap_err();
+    assert!(error.contains("Nêu rõ repo") && error.contains("lim/demo"), "{error}");
+    assert!(check("github_comment", &json!({"repo": "lim/demo", "number": 0, "body": "x"})).is_err());
+    assert!(check("github_comment", &json!({"repo": "lim/demo", "number": 8, "body": " "})).is_err());
+
+    assert_eq!((host.needs_approval("github_create_issue"), host.needs_approval("github_comment")), (Some(true), Some(true)));
+    assert_eq!(host.title("github_create_issue", &issue).unwrap(), "Tạo issue \"Lỗi đăng nhập\" trong lim/demo");
+    let before = server.seen.lock().unwrap().len();
+    assert!(host.call_tool("github_create_issue", &issue, &ctx, false).is_err());
+    assert_eq!(server.seen.lock().unwrap().len(), before, "unapproved call must not reach the network");
+    // What the person approved is sent as they saw it.
+    assert!(host.call_tool("github_create_issue", &issue, &ctx, true).unwrap().contains("https://github.com/lim/demo/issues/8"));
+    assert!(server.seen.lock().unwrap().last().unwrap().contains("0912 345 678"));
+    assert!(host.call_tool("github_comment", &json!({"repo": "lim/demo", "number": 8, "body": "ok"}), &ctx, true).unwrap().contains("#issuecomment-1"));
+    let error = host.call_tool("github_comment", &json!({"repo": "lim/demo", "number": 9, "body": "ok"}), &ctx, true).unwrap_err();
+    assert!(error.contains("Chưa rõ kết quả gửi"), "{error}");
+    let error = host.call_tool("github_create_issue", &json!({"repo": "other/x", "title": "a", "body": "b"}), &ctx, true).unwrap_err();
+    assert!(error.contains("thiếu quyền"), "{error}");
+}
+
+#[test]
+fn github_errors_say_what_to_do() {
+    let (dir, mut host, server) = github(|_, target, token| match target.split('?').next().unwrap() {
+        "/repos/a/limit" => (403, "x-ratelimit-remaining: 0\r\nretry-after: 600\r\n", r#"{"message":"API rate limit exceeded"}"#.into()),
+        "/repos/a/moved" => (301, "Location: https://api.github.com/repositories/1\r\n", "{}".into()),
+        "/repos/a/down" => (503, "", "<html>".into()),
+        "/repos/a/odd" => (200, JSON, "<html>".into()),
+        "/search/issues" => (422, JSON, r#"{"message":"Validation Failed","errors":[{"message":"The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them."}]}"#.into()),
+        _ if token == "bad" => (401, JSON, r#"{"message":"Bad credentials"}"#.into()),
+        _ => (404, JSON, r#"{"message":"Not Found"}"#.into()),
+    });
+    let error = |host: &PluginHost, repo: &str| read(host, "github_repo", json!({"repo": repo})).unwrap_err();
+    let limit = error(&host, "a/limit");
+    assert!(limit.contains("sau khoảng 10 phút") && limit.contains("thêm token"), "{limit}");
+    assert!(error(&host, "a/none").contains("Không tìm thấy repo a/none. Nếu là repo riêng tư, thêm token"));
+    assert!(error(&host, "a/moved").contains("đổi tên"));
+    assert!(error(&host, "a/down").contains("đang gặp sự cố"));
+    assert!(error(&host, "a/odd").contains("không đọc được"));
+    let search = read(&host, "github_issues", json!({"repo": "a/none"})).unwrap_err();
+    assert!(search.contains("Không tìm thấy repo a/none"), "{search}");
+    // A read tool runs without asking: private values do not leave in its address.
+    let before = server.seen.lock().unwrap().len();
+    let leak = read(&host, "github_issues", json!({"repo": "a/b", "query": "lan@example.test"})).unwrap_err();
+    assert!(leak.contains("Chưa gửi"), "{leak}");
+    assert_eq!(server.seen.lock().unwrap().len(), before);
+    host.configure("github", "token", Some("bad")).unwrap();
+    assert!(error(&host, "a/b").contains("token sai hoặc đã hết hạn"));
+    assert!(!error(&host, "a/limit").contains("thêm token"));
+    // Nothing answers.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    host.override_origin("https://api.github.com", &format!("http://{closed}"));
+    assert!(error(&host, "a/b").contains("Không kết nối được"));
+    drop(dir);
+}
+
+const ARXIV_ENTRY: &str = r#"<feed><title>arXiv Query</title><entry><id>http://arxiv.org/abs/1706.03762v7</id><title>Attention Is
+  All You Need</title><published>2017-06-12T17:57:34Z</published><summary>Dựa trên &amp; chú ý.</summary><author><name>Ashish Vaswani</name></author><author><name>Laurens van der Maaten</name></author></entry></feed>"#;
+
+fn papers(route: impl Fn(&str) -> (u16, String) + Send + 'static) -> (Temp, PluginHost, Mock) {
+    let server = api_mock(move |_, target, _| { let (status, body) = route(target); (status, "", body) });
+    let dir = temp();
+    let (mut host, _) = host(&dir.0);
+    for origin in ["https://api.crossref.org", "https://api.datacite.org", "https://export.arxiv.org"] {
+        host.override_origin(origin, &server.origin);
+    }
+    host.install_bundled("papers").unwrap();
+    (dir, host, server)
+}
+
+fn lecun() -> Value {
+    json!({"DOI": "10.1038/nature14539", "type": "journal-article", "title": ["Deep learning"], "container-title": ["Nature"], "volume": "521", "issue": "7553", "page": "436-444",
+           "issued": {"date-parts": [[2015, 5, 27]]}, "publisher": "Springer", "is-referenced-by-count": 9, "abstract": "<jats:p>Học&amp;nbsp;sâu &lt; mọi thứ</jats:p>",
+           "author": [{"given": "Yann", "family": "LeCun"}, {"given": "Jean-Marc", "family": "Lê"}, {"given": "AJ", "family": "Hinton"}]})
+}
+
+#[test]
+fn papers_are_found_and_cited_from_the_record() {
+    let (_dir, host, server) = papers(|target| match target {
+        "/works/10.1038%2Fnature14539" => (200, json!({"message": lecun()}).to_string()),
+        "/works/10.1016%2FS0140-6736(97)11096-0" => (200, json!({"message": {"DOI": "10.1016/s0140-6736(97)11096-0", "type": "journal-article", "title": ["RETRACTED: X & Y"], "issued": {"date-parts": [[null]]}}}).to_string()),
+        "/dois/10.5281%2Fzenodo.1" => (200, json!({"data": {"attributes": {"doi": "10.5281/zenodo.1", "titles": [{"title": "BERT-VN: dữ liệu"}], "creators": [{"name": "Nhóm A"}], "publicationYear": 2024, "publisher": "Zenodo", "types": {"resourceTypeGeneral": "Dataset"}}}}).to_string()),
+        t if t.starts_with("/works?") => (200, json!({"message": {"items": [lecun(), {"DOI": "10.1/x", "title": ["Attention is all you need!"]}]}}).to_string()),
+        t if t.starts_with("/api/query?") => (200, ARXIV_ENTRY.into()),
+        _ => (404, "Resource not found.".into()),
+    });
+    // The two sources take turns, and a paper both have is listed once.
+    let found = read(&host, "papers_search", json!({"query": "attention mechanism", "from_year": 2010})).unwrap();
+    assert!(found.starts_with("1. Attention Is All You Need\n") && found.contains("2. Deep learning\n"), "{found}");
+    assert!(!found.contains("need!") && found.contains("Học sâu < mọi thứ") && found.contains("ID: arXiv:1706.03762"), "{found}");
+    assert!(server.seen.lock().unwrap().iter().any(|line| line.contains("from-pub-date:2010")));
+
+    let details = read(&host, "papers_get", json!({"id": "https://doi.org/10.1038/nature14539."})).unwrap();
+    assert!(details.contains("Nature, tập 521, số 7553, trang 436-444"), "{details}");
+
+    let cite = |ids: &str, style: &str| read(&host, "papers_cite", json!({"ids": ids, "style": style})).unwrap();
+    let ieee = cite("10.1038/nature14539, arXiv:1706.03762v7", "ieee");
+    assert!(ieee.contains("[1] Y. LeCun, J.-M. Lê, and A. J. Hinton, \"Deep learning,\" *Nature*, vol. 521, no. 7553, pp. 436–444, 2015, doi: 10.1038/nature14539."), "{ieee}");
+    assert!(ieee.contains("[2] A. Vaswani and L. van der Maaten, \"Attention Is All You Need,\" 2017, *arXiv:1706.03762*."), "{ieee}");
+    let apa = cite("10.5281/zenodo.1 10.1038/nature14539", "apa");
+    assert!(apa.contains("LeCun, Y., Lê, J.-M., & Hinton, A. J. (2015). Deep learning. *Nature*, *521*(7553), 436–444. https://doi.org/10.1038/nature14539"), "{apa}");
+    assert!(apa.find("LeCun") < apa.find("Nhóm A. (2024). *BERT-VN: dữ liệu*. Zenodo."), "alphabetical: {apa}");
+    let bibtex = cite("10.1038/nature14539;10.5281/zenodo.1;10.1016/S0140-6736(97)11096-0", "bibtex");
+    for part in ["@article{lecun2015deep,", "author = {LeCun, Yann and Lê, Jean-Marc and Hinton, AJ}", "pages = {436--444}", "title = {{BERT-VN}: dữ liệu}", "author = {{Nhóm A}}", "X \\& Y", "đã bị rút"] {
+        assert!(bibtex.contains(part), "{part} in {bibtex}");
+    }
+    // One failing id does not lose the others.
+    let partial = cite("10.1038/nature14539, 10.9999/khong-co", "ieee");
+    assert!(partial.contains("Y. LeCun") && partial.contains("Chưa tạo được cho 10.9999/khong-co"), "{partial}");
+}
+
+#[test]
+fn papers_errors_say_what_to_do_and_private_values_stay_here() {
+    let (_dir, mut host, server) = papers(|target| match target {
+        t if t.starts_with("/works?") => (429, String::new()),
+        t if t.starts_with("/api/query?id_list") => (200, "<feed></feed>".into()),
+        t if t.starts_with("/api/query?") => (200, ARXIV_ENTRY.into()),
+        "/works/10.1000%2Fdown" => (503, String::new()),
+        _ => (404, String::new()),
+    });
+    // One source down: the other still answers, and the answer says what is missing.
+    let found = read(&host, "papers_search", json!({"query": "attention mechanism"})).unwrap();
+    assert!(found.contains("arXiv:1706.03762") && found.contains("Thiếu kết quả Crossref: Crossref đang giới hạn lượt gọi"), "{found}");
+    assert!(read(&host, "papers_search", json!({"query": "attention mechanism", "source": "crossref"})).unwrap_err().contains("Đợi khoảng một phút"));
+    assert!(read(&host, "papers_get", json!({"id": "10.1000/down"})).unwrap_err().contains("đang gặp sự cố"));
+    assert!(read(&host, "papers_get", json!({"id": "10.1000/none"})).unwrap_err().contains("Kiểm tra lại DOI"));
+    assert!(read(&host, "papers_get", json!({"id": "arXiv:9999.99999"})).unwrap_err().contains("Không có bài arXiv:9999.99999"));
+    assert!(read(&host, "papers_get", json!({"id": "bài của LeCun"})).unwrap_err().contains("papers_search"));
+    let before = server.seen.lock().unwrap().len();
+    let leak = read(&host, "papers_search", json!({"query": "bài của lan@example.test"})).unwrap_err();
+    assert!(leak.contains("Chưa gửi"), "{leak}");
+    assert_eq!(server.seen.lock().unwrap().len(), before);
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    for origin in ["https://api.crossref.org", "https://export.arxiv.org"] {
+        host.override_origin(origin, &format!("http://{closed}"));
+    }
+    assert!(read(&host, "papers_search", json!({"query": "attention mechanism"})).unwrap_err().contains("Không kết nối được"));
 }
