@@ -896,5 +896,20 @@
  "Cài bộ cơ bản": "Install base plugins",
  "Tool cho Agent": "Tools for Agent",
  "Chế độ thêm vào ô chọn cạnh khung chat": "Modes added to the picker next to the message box",
- "Đã cài": "Installed"
+ "Đã cài": "Installed",
+ "Trang từ {0}: {1}": "Page from {0}: {1}",
+ " · model này không đọc được trang": " · this model cannot read the page",
+ "Dừng chia sẻ trang": "Stop sharing the page",
+ "Không sao chép được. Chọn và sao chép đường dẫn bên trên.": "Could not copy. Select and copy the path above.",
+ " Đọc trang từ Chrome, Edge": " Read pages from Chrome, Edge",
+ "Tiện ích cho Chat và Agent đọc trang cậu chọn trong trình duyệt đang dùng. Mỗi trang chỉ đọc được sau khi cậu bấm biểu tượng Open Harness trên trang đó. App không đọc mật khẩu hay chữ trong ô nhập; khung soạn thảo như nháp Gmail, trang Notion là nội dung trang nên có đọc.": "The extension lets Chat and Agent read a page you choose in the browser you already use. A page can be read only after you click the Open Harness icon on it. The app does not read passwords or text in form fields; editors such as a Gmail draft or a Notion page are part of the page and are read.",
+ "Mở ": "Open ",
+ " hoặc ": " or ",
+ ", bật Chế độ dành cho nhà phát triển (Developer mode).": " and turn on Developer mode.",
+ "Bấm Tải tiện ích đã giải nén (Load unpacked) và chọn thư mục này:": "Choose Load unpacked and pick this folder:",
+ "Mở trang cần đọc, bấm biểu tượng Open Harness rồi chọn Cho đọc trang này.": "Open the page to read, click the Open Harness icon, then choose Let it read this page.",
+ " Đã sao chép": " Copied",
+ " Sao chép đường dẫn": " Copy path",
+ "Gỡ kết nối": "Remove connection",
+ "Cài kết nối": "Install connection"
 }

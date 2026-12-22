@@ -650,7 +650,7 @@ async fn generate_with(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty());
+        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some());
         if let Some(note) = continuation {
             history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
             history.push(json!({"role":"user","content":note}));
@@ -658,10 +658,11 @@ async fn generate_with(
         return crate::agent::session::run_turn(runtime, session, run, model, history, options, tools, question_without_attachment(text), context_size, settings, info.as_ref(), assistant, channel, sequence, content, thinking, metrics, &agent).await;
     }
     let question = question_without_attachment(text);
-    if settings.web_search && !question.is_empty() {
+    let shared_page = continuation.is_none() && crate::webext::wanted(question);
+    if shared_page || settings.web_search && !question.is_empty() {
         let client = crate::agent::client()?;
-        let (tool, args) = crate::agent::session::chat_lookup(question);
-        let step = crate::agent::session::app_runs(&client, 1_500, tool, args, channel, run, session, sequence).await;
+        let (tool, args) = if shared_page { ("shared_page", json!({"question": question})) } else { crate::agent::session::chat_lookup(question) };
+        let step = crate::agent::session::app_runs(&client, if shared_page { 4_000 } else { 1_500 }, tool, args, channel, run, session, sequence).await;
         if let Some(message) = history.last_mut() {
             let input = message["content"].as_str().unwrap_or_default();
             let result = step["output"].as_str().unwrap_or_default();

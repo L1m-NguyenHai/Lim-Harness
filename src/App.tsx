@@ -25,6 +25,7 @@ import { PluginManager } from "./Plugins";
 import { ReportPanel } from "./ReportPanel";
 import { NerSettings } from "./NerSettings";
 import { NetworkSettings } from "./NetworkSettings";
+import { BrowserLinkSettings, SharedPageChip, useSharedPage } from "./BrowserLink";
 import { BrowserPanel } from "./BrowserPanel";
 import { thinkingSteps } from "./thinking-steps";
 import { contextUsage, estimateTokens, maxMessageBytes, utf8Bytes } from "./context-usage";
@@ -239,6 +240,7 @@ export default function App() {
   const searchDialog = useRef<HTMLDialogElement>(null);
   const noteDialog = useRef<HTMLDialogElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const sharedPage = useSharedPage();
   const messageEnd = useRef<HTMLDivElement>(null);
   const session = state.sessions.find((s) => s.id === state.active)!;
   const { text: draft, attachment, images = [] } = drafts[session.id] ?? emptyComposer;
@@ -1226,6 +1228,7 @@ export default function App() {
                       send();
                     }}
                   >
+                    {sharedPage && <SharedPageChip page={sharedPage} unread={!!cloudModel || effective.codeMode} />}
                     {attachment && (
                       <div className="attachment-chip">
                         <FileText size={14} />
@@ -1436,6 +1439,7 @@ export default function App() {
                 <div className="settings-form">
                   <AgentSetup lab={airllm} available={native && ready} visible={windows.settings === "open"} notify={setNotice} onModelsChanged={() => void refreshModels()} />
                   <NetworkSettings available={native && ready} visible={windows.settings === "open"} />
+                  <BrowserLinkSettings available={native && ready} visible={windows.settings === "open"} />
                   <NerSettings available={native && ready} visible={windows.settings === "open"} onChanged={() => setCloudReview(null)} />
                   <AgentWorkspace key={`workspace:${session.id}:${effective.agentWorkspace}`} value={effective.agentWorkspace}
                     disabled={!native || !ready || busy || savingTools} onSave={(agentWorkspace) => saveTools({ agentWorkspace })} />

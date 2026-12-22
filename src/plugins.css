@@ -545,3 +545,7 @@ button.plugin-row:focus-visible {
 .code-with-viewer { display: grid; gap: 6px; margin-block: 8px; }
 .code-with-viewer pre { margin: 0; }
 .code-with-viewer button { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+
+.browser-link-steps { display: grid; gap: 8px; margin: 0 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.5; }
+.browser-link-folder { display: block; margin-top: 4px; overflow-wrap: anywhere; user-select: all; }
+.shared-page-chip small { opacity: .75; }

@@ -15,6 +15,7 @@ Có hai cách dùng, chung dữ liệu và plugin: **app desktop** và **CLI** c
 | **Chat** | Trả lời theo dòng, dừng và tiếp tục được, đính kèm ảnh và tệp `.txt`, `.md`, `.pdf`, `.docx`. Hội thoại dài được tự tóm tắt để vừa context |
 | **Agent** | Đọc tệp trong thư mục bạn chọn, mở và thao tác trang trong trình duyệt của app. Ghi tệp, bấm nút và nhập chữ đều hỏi bạn trước |
 | **Code** | Đọc, sửa mã và chạy lệnh trong thư mục dự án; mỗi thay đổi cần bạn duyệt |
+| **Đọc trang từ Chrome, Edge** | Tiện ích cho hỏi đáp về trang bạn đang mở. Chỉ đọc, và chỉ trang bạn bấm cho phép |
 | **Tìm web** | Dùng SearXNG chạy trên máy, có DuckDuckGo và Bing dự phòng. Câu trả lời kèm nguồn |
 | **Bộ nhớ** | Tự rút ghi nhớ từ hội thoại và gọi lại khi cần. Lưu trong database của app hoặc vault Obsidian |
 | **Cookbook** | Gợi ý model vừa RAM/VRAM, chia nhóm Vision, Audio, Thinking, Tools, Embedding; tải, nạp và giải phóng model |
@@ -200,6 +201,7 @@ Làm trên nhánh riêng rồi mở pull request vào `main`. Quy tắc cho agen
 | Cài đặt và cùng làm | [getting-started.md](docs/getting-started.md) |
 | App desktop: dữ liệu, bộ nhớ, giao diện | [desktop.md](docs/desktop.md) |
 | Agent, trình duyệt, SearXNG và xử lý sự cố | [agent-web.md](docs/agent-web.md) |
+| Tiện ích đọc trang từ Chrome, Edge | [browser-extension.md](docs/browser-extension.md) |
 | Bộ lọc và đánh giá rò rỉ | [privacy.md](docs/privacy.md), [leak-eval.md](docs/leak-eval.md) |
 | Plugin và kết nối dịch vụ | [plugins.md](docs/plugins.md), [connections.md](docs/connections.md) |
 | CLI và MCP | [cli.md](docs/cli.md), [mcp.md](docs/mcp.md) |

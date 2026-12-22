@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Open Harness</title>
+    <style>
+      :root { color-scheme: light dark; --muted: #5b6472; --line: #d9dee6; --accent: #3f49cc; --error: #b3261e; }
+      @media (prefers-color-scheme: dark) { :root { --muted: #a3acba; --line: #3a4150; --accent: #6b74f0; --error: #ff8a80; } }
+      body { width: 300px; margin: 0; padding: 16px; font: 14px/1.45 system-ui, sans-serif; }
+      header { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+      #page { margin: 12px 0 4px; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      p { margin: 0 0 12px; color: var(--muted); }
+      #error { color: var(--error); }
+      p:empty { display: none; }
+      button { width: 100%; padding: 9px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+      button.stop { background: transparent; color: inherit; border-color: var(--line); }
+      button:disabled { opacity: .55; cursor: default; }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      small { display: block; margin-top: 12px; color: var(--muted); font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <header><img src="icons/32.png" width="20" height="20" alt="" />Open Harness</header>
+    <div id="page"></div>
+    <p id="status" role="status"></p>
+    <p id="error" role="alert"></p>
+    <button id="toggle" type="button" disabled></button>
+    <small id="note"></small>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

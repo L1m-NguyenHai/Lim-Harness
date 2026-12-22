@@ -21,6 +21,8 @@ mod searxng;
 mod storage;
 mod vault;
 mod vault_setup;
+mod webext;
+pub use webext::native_host;
 use std::sync::Arc;
 use tauri::Manager;
 
@@ -68,6 +70,7 @@ pub fn run() {
                 None => directory,
             };
             std::fs::create_dir_all(&directory)?;
+            webext::start(app.handle().clone(), &directory);
             let store = storage::Store::open(&directory.join("harness.sqlite3"))
                 .map_err(std::io::Error::other)?;
             app.manage(chatgpt::ChatGpt::new(&store));
@@ -193,7 +196,11 @@ pub fn run() {
             browser::browser_nav,
             browser::browser_select,
             browser::browser_close,
-            browser::browser_focus_main
+            browser::browser_focus_main,
+            webext::setup::webext_state,
+            webext::setup::webext_install,
+            webext::setup::webext_remove,
+            webext::setup::webext_unshare
         ]))
         .build(tauri::generate_context!())
         .expect("failed to build Lim Harness")
