@@ -131,6 +131,12 @@ pub(crate) fn output_room(context_size: usize, request: &Value) -> usize {
     context_size.saturating_sub(input + 256).max(512)
 }
 
+/// Bytes for a page read before the model is asked: 45% of the input budget, below the share at
+/// which the loop starts to shorten tool results.
+pub(crate) fn page_room(budget_bytes: usize, cap: usize) -> usize {
+    (budget_bytes * 9 / 20).clamp(cap, 24_000)
+}
+
 fn finish(turn: &mut Turn<'_>, assistant: &mut Message, counts: &Counts, metrics: &mut Option<ChatMetrics>, total_output: u64, text: String, reset: bool) -> Result<bool, String> {
     if reset {
         turn.content.clear();
@@ -183,7 +189,12 @@ pub(crate) async fn run_turn(
     let workspace = if agent.base != "chat" && !settings.agent_workspace.is_empty() {
         crate::agent::workspace_root(&settings.agent_workspace).ok()
     } else { None };
-    let setup = needs_setup(&steps, agent);
+    // The page the person shares from their browser is read before the model is asked: small
+    // models answered "tóm tắt trang này" from nothing instead of calling the tool.
+    let shared_page = steps.is_empty() && agent.base != "code"
+        && crate::agent::tool_enabled(&tools, "shared_page") && crate::webext::wanted(&question);
+    // What is asked is then known already: deciding it took about 15 s with the 3B model.
+    let setup = !shared_page && needs_setup(&steps, agent);
     // Every decision about the request comes from the decision model (see agent/intent.rs).
     let history = recent_turns(&messages, 2);
     let mut intent = if setup {
@@ -248,7 +259,27 @@ pub(crate) async fn run_turn(
             messages.push(json!({"role":"tool","tool_name":"project_tree","content":tree}));
         }
     }
-    let lookup = if !settings.web_search || question.is_empty() || !agent.searches_first() {
+    let mut page_text = String::new();
+    if shared_page {
+        let args = json!({});
+        let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":"shared_page","title":crate::agent::title("shared_page", &args),"args":args,"status":"running","output":""});
+        let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+        // The turn is about this page, so it gets more room than an ordinary tool result.
+        let (status, result) = match crate::webext::read(page_room(budget_bytes, cap), crate::webext::Want::About(question.clone())).await {
+            Ok(text) => ("done", text),
+            Err(error) => ("error", format!("Lỗi: {error}")),
+        };
+        step["status"] = json!(status);
+        step["output"] = json!(crate::agent::truncate(&result, 4_000));
+        let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+        steps.push(step);
+        messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"shared_page","arguments":{}}}]}));
+        messages.push(json!({"role":"tool","tool_name":"shared_page","content":result}));
+        if status == "done" {
+            page_text = result;
+        }
+    }
+    let lookup = if shared_page || !settings.web_search || question.is_empty() || !agent.searches_first() {
         None
     } else if agent.guards {
         intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
@@ -270,7 +301,7 @@ pub(crate) async fn run_turn(
     if !steps.is_empty() {
         assistant.steps = Some(steps.clone());
     }
-    let mut seen = question.clone();
+    let mut seen = format!("{question}\n{page_text}");
     for step in &steps {
         if step["status"] == "done" {
             seen.push('\n');
@@ -581,7 +612,7 @@ pub(crate) async fn run_turn(
             // Only real results count: an error (e.g. the refusal of a made-up URL) quotes that
             // URL, and must not make it "seen" for the model's next try.
             // A plugin tool's own result (e.g. discord_send's message link) is a real result too.
-            if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs")) {
+            if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs" | "shared_page")) {
                 turn.see(&result);
             }
             // A plugin answered: the page the decision model asked for is not what was wanted, unless

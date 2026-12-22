@@ -5,7 +5,7 @@ import { ThinkingSteps } from "./ThinkingSteps";
 import type { ThinkingStep } from "./thinking-steps";
 import { locale, t, tr } from "./i18n";
 
-const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
+const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, shared_page: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
 const statusLabels: Record<AgentStep["status"], string> = { waiting: t("Chờ cho phép"), running: t("Đang chạy"), done: t("Xong"), denied: t("Đã từ chối"), error: t("Lỗi") };
 
 /** A turn's activity is collapsible; approvals stay visible independently. */

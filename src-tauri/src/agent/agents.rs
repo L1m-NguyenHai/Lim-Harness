@@ -185,11 +185,16 @@ impl AgentInfo {
     }
 
     /// The tools offered this turn: what the base offers (`Tool::offered`), plugin tools if the
-    /// pack takes them, narrowed to the pack's list.
-    pub fn tools(&self, web: bool, workspace: bool) -> Value {
+    /// pack takes them, the page shared from a browser, narrowed to the pack's list.
+    pub fn tools(&self, web: bool, workspace: bool, shared_page: bool) -> Value {
         let mut tools = super::turn_tools(self.base, web, workspace);
         if self.plugin_tools {
             crate::plugins::extend_tools(&mut tools);
+        }
+        if self.base != "code" && shared_page {
+            if let (Some(tool), Some(list)) = (super::tool::Registry::builtin().get("shared_page"), tools.as_array_mut()) {
+                list.push(tool.spec());
+            }
         }
         if let (Some(keep), Some(list)) = (&self.keep, tools.as_array_mut()) {
             list.retain(|t| t["function"]["name"].as_str().is_some_and(|name| keep.iter().any(|k| k == name)));
@@ -269,9 +274,13 @@ mod tests {
 
     #[test]
     fn chat_and_agent_offer_the_old_tools() {
-        assert_eq!(names(by_id("chat").tools(true, false)), ["current_time", "web_search", "fetch_url"]);
-        assert_eq!(names(by_id("chat").tools(false, false)), ["current_time"]);
-        assert_eq!(names(by_id("agent").tools(true, true)).len(), 15);
+        assert_eq!(names(by_id("chat").tools(true, false, false)), ["current_time", "web_search", "fetch_url"]);
+        assert_eq!(names(by_id("chat").tools(false, false, false)), ["current_time"]);
+        assert_eq!(names(by_id("agent").tools(true, true, false)).len(), 15);
+        // A shared page is for talking about it: chat and agent, not code.
+        assert_eq!(names(by_id("chat").tools(false, false, true)), ["current_time", "shared_page"]);
+        assert_eq!(names(by_id("agent").tools(true, true, true)).last().unwrap(), "shared_page");
+        assert!(!names(by_id("code").tools(true, true, true)).iter().any(|n| n == "shared_page"));
     }
 
     #[test]
@@ -286,8 +295,8 @@ mod tests {
     #[test]
     fn code_agent_has_its_tools_rules_and_limits() {
         let code = by_id("code");
-        assert_eq!(names(code.tools(false, true)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
-        assert_eq!(names(code.tools(true, true)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
+        assert_eq!(names(code.tools(false, true, false)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
+        assert_eq!(names(code.tools(true, true, false)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
         assert!(!code.guards && !code.extract_memory);
         assert_eq!((code.max_rounds, code.turn_limit.as_secs()), (25, 1800), "qwen3.5:4b wrote the GREEN LEAF page (3 files) in 1120 s on 10/12");
         let agent = by_id("agent");
@@ -324,7 +333,7 @@ mod tests {
         })));
         assert_eq!(review.base, "code");
         assert_eq!(review.plugin.as_deref(), Some("demo"));
-        assert_eq!(names(review.tools(true, true)), ["read_file", "grep"], "browser_open is not a code tool");
+        assert_eq!(names(review.tools(true, true, false)), ["read_file", "grep"], "browser_open is not a code tool");
         assert_eq!(review.effect("shell", "rm -rf ."), Effect::Ask, "an allow cannot skip the base's ask");
         assert_eq!(review.effect("edit", "a.py"), Effect::Deny);
         assert_eq!(review.effect("read", "a.py"), Effect::Allow);

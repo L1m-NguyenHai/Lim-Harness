@@ -1,0 +1,46 @@
+{
+  "description": {
+    "message": "Cho app Open Harness trên máy này đọc trang bạn chọn."
+  },
+  "ask": {
+    "message": "App chưa đọc được trang này."
+  },
+  "share": {
+    "message": "Cho đọc trang này"
+  },
+  "stop": {
+    "message": "Dừng chia sẻ"
+  },
+  "sharing": {
+    "message": "Đang chia sẻ. Hỏi về trang trong Open Harness."
+  },
+  "sharingOther": {
+    "message": "Đang chia sẻ trang khác: $title$",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
+  },
+  "note": {
+    "message": "App đọc chữ và liên kết trên trang, kể cả khung soạn thảo; không đọc mật khẩu hay chữ trong ô nhập."
+  },
+  "ended_left_site": {
+    "message": "Đã dừng chia sẻ vì tab chuyển sang trang khác."
+  },
+  "ended_app_closed": {
+    "message": "Đã dừng chia sẻ vì Open Harness đã đóng."
+  },
+  "ended_not_installed": {
+    "message": "Đã dừng chia sẻ vì kết nối với app đã được gỡ."
+  },
+  "error_app_closed": {
+    "message": "Open Harness chưa mở. Mở app rồi thử lại."
+  },
+  "error_not_installed": {
+    "message": "Chưa có kết nối với app. Trong Open Harness, vào Cài đặt → Đọc trang từ Chrome, Edge rồi bấm Cài kết nối."
+  },
+  "error_unreadable": {
+    "message": "Trình duyệt không cho tiện ích đọc trang này. Trang cài đặt, cửa hàng tiện ích và tệp PDF không đọc được."
+  }
+}

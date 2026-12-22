@@ -48,6 +48,8 @@ Công cụ tìm kiếm, trang web và dịch vụ của plugin cần văn bản 
 - **Plugin (`host.http`):** tool chạy không cần hỏi (tool đọc) và bước `validate`, `status` gửi giá trị như trên thì **bị chặn**. Tool đã được duyệt, hành động người dùng bấm và phần chạy nền người dùng bật thì được gửi, vì đó là chủ ý của người dùng. Mọi request đều được ghi vào `plugin-data/<id>/egress.jsonl` (200 dòng gần nhất): lúc gửi, gọi từ đâu, máy chủ, phương thức, số byte, loại giá trị riêng tư, đã gửi hay đã chặn. Không ghi giá trị. Xem trong trang plugin (**Dữ liệu gửi ra ngoài**) hoặc `open-harness plugins egress ID`. Trên CLI chỉ kiểm giá trị có cấu trúc; giá trị đã che trong hội thoại mới được kiểm trên desktop.
 - Chưa kiểm: `host.ws` (WebSocket) của plugin và link mở bằng số `[i]` trên trang đang xem.
 
+Trang chia sẻ từ Chrome hoặc Edge cũng đi qua bộ lọc này; xem [browser-extension.md](browser-extension.md).
+
 ## Đánh giá rò rỉ
 
 Bộ đo canary (giá trị giả đi qua mọi đường gửi tới một máy chủ giả) và kết quả: [leak-eval.md](leak-eval.md).

@@ -1,0 +1,46 @@
+{
+  "description": {
+    "message": "Lets the Open Harness app on this computer read the pages you choose."
+  },
+  "ask": {
+    "message": "The app cannot read this page yet."
+  },
+  "share": {
+    "message": "Let it read this page"
+  },
+  "stop": {
+    "message": "Stop sharing"
+  },
+  "sharing": {
+    "message": "Shared. Ask about this page in Open Harness."
+  },
+  "sharingOther": {
+    "message": "Another page is shared: $title$",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
+  },
+  "note": {
+    "message": "The app reads the text and links on the page, including editors, but not passwords or form fields."
+  },
+  "ended_left_site": {
+    "message": "Sharing stopped because the tab went to another site."
+  },
+  "ended_app_closed": {
+    "message": "Sharing stopped because Open Harness was closed."
+  },
+  "ended_not_installed": {
+    "message": "Sharing stopped because the connection to the app was removed."
+  },
+  "error_app_closed": {
+    "message": "Open Harness is not running. Open the app, then try again."
+  },
+  "error_not_installed": {
+    "message": "Not connected to the app. In Open Harness, go to Settings → Read pages from Chrome, Edge and choose Install connection."
+  },
+  "error_unreadable": {
+    "message": "The browser does not let extensions read this page. Settings pages, extension stores and PDF files cannot be read."
+  }
+}

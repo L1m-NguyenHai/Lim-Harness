@@ -382,5 +382,11 @@
  "Đọc một issue hoặc pull request/PR GitHub khi biết số (#123): nội dung, bình luận; với PR có thêm danh sách tệp đã sửa và kết quả CI.": "Reads an issue or pull request and its comments by number; a pull request also shows its changed files and CI result.",
  "Xem kết quả CI (GitHub Actions) mới nhất của repo hoặc một nhánh: chạy đạt hay lỗi, lỗi ở job và bước nào.": "Shows the latest CI (GitHub Actions) results of a repository or branch: passed or failed, and at which job and step.",
  "Tạo issue mới trong một repo GitHub. Người dùng sẽ duyệt trước khi gửi.": "Creates an issue in a GitHub repository. You approve it first.",
- "Thêm bình luận vào một issue hoặc pull request GitHub đã có. Người dùng sẽ duyệt trước khi gửi.": "Adds a comment to an existing GitHub issue or pull request. You approve it first."
+ "Thêm bình luận vào một issue hoặc pull request GitHub đã có. Người dùng sẽ duyệt trước khi gửi.": "Adds a comment to an existing GitHub issue or pull request. You approve it first.",
+ "Đọc trang được chia sẻ": "Read the shared page",
+ "Đọc trang được chia sẻ (phần {0})": "Read the shared page (part {0})",
+ "Không ghi được tệp của tiện ích: {0}": "Could not write the extension's files: {0}",
+ "Windows không cho đăng ký kết nối với trình duyệt (mã {0}).": "Windows did not allow registering the browser connection (code {0}).",
+ "Windows không cho gỡ kết nối với trình duyệt (mã {0}).": "Windows did not allow removing the browser connection (code {0}).",
+ "Tiện ích trình duyệt mới chạy trên Windows.": "The browser extension works on Windows only for now."
 }

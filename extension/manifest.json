@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Open Harness",
+  "version": "0.1.0",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy12EqS5RAhq8wOcrZGGudcOl5OHmOqwAvJhiD1gY633D2pRbI+cJ5QXR72+/8OuMzm1wSb4JEdP+BKK8626FedAJE7kJmfYYKdYFmxS4xB8mH9FhuzyT/2ET98bzvP9xYdrfuAOOOc19OXJc6RfFfowVqmj5/2Iez1SrYrUN2/VMJN2EUvVaqX7BFdka3A1YKSvX7/zfeC42sXF2baKVlAqQHAdToVIlIKMH8jksQg3SLXlSQOOo95PZFKRLFCqDzvIyldYmak5960n1m7VV8FuJ4WKmKsmMRyU/7E09W0Vk25XEFb9ixjHVSQDhHyCjA/ktqv7p2LwIuaca2fPLNQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open Harness",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}
