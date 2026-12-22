@@ -1,44 +1,52 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" width="88" alt="Open Harness">
+
 # Open Harness
 
-<p><kbd>&nbsp;<b>English</b>&nbsp;</kbd> <a href="README.vi.md"><kbd>&nbsp;Tiếng Việt&nbsp;</kbd></a></p>
+**A privacy-first AI workspace that runs on your own Windows PC.**
 
-A privacy-first AI app that runs on your Windows PC and grows through plugins. Chat, read and edit code, search the web and keep a memory, all with Ollama models on your own machine. When you pick an online model, sensitive details are masked before they leave the machine.
+[![CI](https://github.com/L1m-NguyenHai/Lim-Harness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/L1m-NguyenHai/Lim-Harness/actions/workflows/ci.yml)
+[![MIT licence](https://img.shields.io/badge/license-MIT-4650d2)](LICENSE)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-4650d2)
+![Tauri 2, Rust, React](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React-4650d2)
 
-There are two ways to use it, sharing the same data and plugins: a **desktop app** and a **CLI** for Windows Terminal. The interface comes in Vietnamese and English. This is a graduation project in progress; the repository is named Lim Harness.
+<b>English</b> · <a href="README.vi.md">Tiếng Việt</a>
 
-![Chatting with a model on this machine, with a diagram next to the answer](docs/images/chat.png)
+[Quick start](#quick-start) · [Privacy](#privacy) · [Plugins](#plugins) · [CLI](#cli) · [Architecture](#architecture) · [Documentation](#documentation)
 
-**Contents:** [Features](#features) · [Install and run](#install-and-run) · [First use](#first-use) · [Privacy](#privacy) · [Plugins](#plugins) · [CLI](#cli) · [Architecture](#architecture) · [Development](#development) · [Limitations](#limitations) · [Documentation](#documentation)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
+  <img src="docs/images/chat.png" alt="A chat with a model on this machine, with the diagram it drew next to the answer">
+</picture>
 
-## Features
+</div>
 
-| | What it does |
-| --- | --- |
-| **Chat** | Streams answers, can be stopped and continued, takes images and `.txt`, `.md`, `.pdf`, `.docx` files. Long chats are summarised to fit the context |
-| **Agent** | Reads files in a folder you choose, opens and works with pages in the app's browser. Writing files, clicking and typing always ask you first |
-| **Code** | Reads and edits code and runs commands in a project folder; you approve every change |
-| **Pages from Chrome and Edge** | An extension lets you ask about the page you have open. Read only, and only the page you allow |
-| **Web search** | Uses SearXNG on your machine, with DuckDuckGo and Bing as fallbacks. Answers come with sources |
-| **Memory** | Picks up things worth remembering from chats and recalls them when needed. Kept in the app's database or an Obsidian vault |
-| **Cookbook** | Suggests models that fit your RAM and VRAM, grouped by Vision, Audio, Thinking, Tools and Embedding; downloads, loads and unloads them |
-| **Online models** | ChatGPT, OpenAI API, OpenRouter, OpenCode Zen and Ollama cloud, always through the privacy filter |
-| **Plugins** | Eleven come with the app; install more from a `.zip`, or write your own in JavaScript |
+Open Harness chats, works with your files and code, searches the web and remembers what matters, using [Ollama](https://ollama.com) models on your own machine. When you choose an online model instead, personal data is masked before the request leaves. New abilities come as plugins, and you can remove any of them.
 
-## Install and run
+It comes as a **desktop app** and a **command line tool** that share the same chats, memory and plugins, in English and Vietnamese.
 
-There is no installer yet; you run it from source on Windows 10 or 11.
+> [!NOTE]
+> Open Harness is a graduation project under active development. There is no installer yet, so you build it from source.
 
-### 1. Prerequisites
+## Highlights
 
-| You need | For |
-| --- | --- |
-| [Node.js](https://nodejs.org/) 22.18 or later, [Git](https://git-scm.com/downloads/win) | Interface and scripts |
-| [Rust](https://rustup.rs/) (MSVC) and Visual Studio Build Tools with the **Desktop development with C++** workload | Building the app |
-| [Strawberry Perl](https://strawberryperl.com/) | Building SQLCipher, which encrypts the database |
-| WebView2 Runtime | The app window; included in Windows 11 |
-| [Ollama](https://ollama.com/download/windows) | Running models on your machine |
+- **Local by default.** Chats with a local model never leave your PC, and they are stored encrypted.
+- **Masked when online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen and Ollama cloud all go through one privacy filter, and you can see exactly what was sent.
+- **Agents that ask first.** Agent works with files and web pages, Code edits a project and runs commands. Writing, clicking and running commands need your approval.
+- **Memory you own.** Useful facts are kept in the app or as plain Markdown in your Obsidian vault.
+- **Models that fit your PC.** Cookbook reads your RAM and VRAM and suggests models that will run well.
+- **Built from plugins.** Eleven come with the app, from diagrams and scientific papers to a 3D avatar. Write your own in JavaScript.
+- **Ask about the page you are on.** An extension for Chrome and Edge shares only the tab you click.
 
-### 2. Get the code and open the app
+## Quick start
+
+You need Windows 10 or 11 with:
+
+- [Ollama](https://ollama.com/download/windows)
+- [Node.js](https://nodejs.org/) 22.18 or later and [Git](https://git-scm.com/downloads/win)
+- [Rust](https://rustup.rs/) (MSVC) and Visual Studio Build Tools with **Desktop development with C++**
+- [Strawberry Perl](https://strawberryperl.com/), to build the encrypted database
 
 ```powershell
 git clone https://github.com/L1m-NguyenHai/Lim-Harness.git
@@ -46,180 +54,159 @@ cd Lim-Harness
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-The script checks what is missing, installs dependencies from the lockfiles and opens the app. The first build takes longer because SQLCipher has to be compiled (about 7 more minutes).
+The script tells you what is missing, installs the dependencies and opens the app. The first build takes several minutes longer than later ones.
 
-The app starts in Vietnamese. To switch, click **English** at the bottom of the sidebar.
+Then, in the app:
 
-| Command | What it does |
-| --- | --- |
-| `.\check.ps1` | Only checks your setup |
-| `.\start.ps1 -Mode Web` | Shows the interface only, without models |
-| `.\start.ps1 -Mode Setup` | Only installs dependencies |
-| `.\start.ps1 -Mode Build` | Makes a debug build |
-| `npm run tauri build -- --no-bundle` | Makes a release build at `src-tauri/target/release/lim-harness.exe` |
+1. Click **English** at the bottom of the sidebar; the app starts in Vietnamese.
+2. Open **Cookbook → Get models** and download one that fits your machine.
+3. Choose it in the top bar and say hello.
+4. Open **Plugins → Install base plugins** to add the basics.
 
-Full guide and how to contribute: [docs/getting-started.md](docs/getting-started.md).
-
-## First use
-
-1. Start Ollama, then open **Cookbook → Get models** and download a model that fits your machine.
-2. Pick the model in the top bar and send your first message.
-3. Go to **Plugins → Install base plugins** to get Roles, Diagrams, Scientific papers, GitHub, Avatar 3D and the Kev decision model.
-4. Choose **Chat**, **Agent**, **Code** or a role next to the message box. Agent and Code need you to choose a working folder.
-5. For reliable web search, install SearXNG in **Settings → Setup** (needs Git and Python 3.10 or later from python.org).
-
-Agent uses one more small model to understand requests, `granite4:3b` by default (about 2 GB); install it on the same Setup page. **Cookbook → Test room** measures it against other decision models on the same set of requests and lets you switch with one button. It also has a JSON page for asking your own questions; see [docs/agent-web.md](docs/agent-web.md#model-ra-quyết-định).
+Agent also needs a small model that reads your requests, `granite4:3b` (about 2 GB); install it in **Settings → Setup**. The [setup guide](docs/getting-started.md) covers web search, build options and common problems.
 
 ![Cookbook suggesting models for this machine](docs/images/cookbook.png)
 
 ## Privacy
 
-- **Models on your machine:** chats never leave it.
-- **Online models:** the whole request goes through a filter. Emails, phone numbers, Vietnamese ID numbers, card and account numbers, addresses, passwords, API keys and more are replaced with labels such as `[EMAIL_1]`, then turned back into the real values on your machine. A new message that contains a password or a key is blocked.
-- **You can check:** **See what was sent out** under an answer compares the original with what was sent.
-- **Local only:** one switch in **Settings → Outside connections** blocks every outside connection, for both the app and the CLI. The same page lists recent connections.
-- **Storage:** chats are encrypted with SQLCipher; the key is kept in Windows Credential Manager. Memories in an Obsidian vault are plain Markdown so that Obsidian can read them.
+With an online model, the text you send is checked on your machine first:
 
-> **Good to know:** the default filter recognises structured data. **Names of people and organisations, and usernames, are masked only when you turn on NER** in Settings, and NER can still miss some.
+| You write | The online model receives |
+| --- | --- |
+| Email `lan.pham@example.com` or call `0912 345 678` | Email `[EMAIL_1]` or call `[PHONE_1]` |
 
-In a test on 17 December 2026 with made-up values, none of the 152 requests carrying types the default filter supports leaked a value. The method, the results and the cases that did leak are in [docs/leak-eval.md](docs/leak-eval.md). More on the filter: [docs/privacy.md](docs/privacy.md).
+The answer comes back with the labels, and your machine puts the real values back.
+
+- **Check it yourself.** *See what was sent out* under an answer compares your message with what left the machine.
+- **Go fully offline.** One switch blocks every outside connection, for the app and the CLI alike.
+- **Passwords and keys are stopped,** not masked: a new message that contains one is not sent.
+- **Encrypted at rest** with SQLCipher; the key is kept in Windows Credential Manager.
+
+In our test with made-up values, none of the 152 requests holding structured data such as emails, phone and card numbers leaked a value.
+
+> [!IMPORTANT]
+> Names of people and organisations, and usernames, are masked only when you turn on name recognition (NER) in Settings, and it can still miss some. The cases that did leak are listed in the [leak evaluation](docs/leak-eval.md).
+
+[How the filter works](docs/privacy.md)
 
 ## Plugins
 
-![The Plugins page with the Base and Connections groups](docs/images/plugins.png)
+![The Plugins page, with the Base and Connections groups](docs/images/plugins.png)
 
-| Group | Plugin | What it does | You need |
-| --- | --- | --- | --- |
-| Base | **Roles** | Adds Code review (read only), Translator, Tutor and Editor modes | Nothing; a model of 8B or larger works best |
-| Base | **Diagrams** | Draws Mermaid diagrams in answers, lets you edit the code and save SVG/PNG, works offline | Nothing |
-| Base | **Scientific papers** | Finds papers on Crossref and arXiv, looks up DOIs, makes IEEE/APA/BibTeX citations from the original records | Nothing |
-| Base | **GitHub** | Reads repositories, issues, pull requests and CI results; creates issues and comments after you approve | Nothing for public repositories; a token for private ones and for writing. A model of 8B or larger works best |
-| Base | **Kev decision model** | A small model on your machine that reads requests for Agent, more accurate and faster than the default one | A 2.7 GB model download |
-| Base | **Avatar 3D** | A character whose expression follows the answer | A `.vrm` file |
-| Connections | **Jev (online)** | TypeSafe AI's decision model; questions are masked before they are sent | A TypeSafe API key |
-| Connections | **Discord** | A two-way bot that reads and sends messages | A bot token |
-| Connections | **Slack** | Reads and sends messages in public channels | A Slack app |
-| Connections | **Google Drive** | Reads files you pick, creates Markdown files | An OAuth client |
-| Connections | **Jira Cloud** | Reads issues, adds comments | An OAuth relay |
+| Plugin | What it adds |
+| --- | --- |
+| **Roles** | Code review, Translator, Tutor and Editor modes |
+| **Diagrams** | Mermaid diagrams next to the chat, editable, saved as SVG or PNG |
+| **Scientific papers** | Search on Crossref and arXiv, with IEEE, APA and BibTeX citations |
+| **GitHub** | Repositories, issues, pull requests and CI results |
+| **Kev decision model** | A small local model that reads requests for Agent |
+| **Avatar 3D** | A VRM character whose expression follows the answer |
+| **Jev (online)** | TypeSafe AI's decision model, with masked questions |
+| **Discord, Slack** | Read and send messages |
+| **Google Drive, Jira Cloud** | Read files and issues, create files and comments |
 
-Roles, Diagrams, Avatar 3D and the two decision models work only in the desktop app. No plugin installs itself. Plugin code runs in a sandbox: it can only call the addresses it declares and cannot read files on your machine, and tools that write or send something out need your approval.
-
-Write your own plugin:
+Nothing installs itself. Plugin code runs in a sandbox, can reach only the addresses it declares, cannot read your files, and needs your approval to write or send. Roles, Diagrams, Avatar 3D and the decision models work in the desktop app only.
 
 ```powershell
-open-harness plugins new notes
+open-harness plugins new notes        # start your own plugin from a template
 open-harness plugins validate .\notes
 open-harness plugins pack .\notes
 ```
 
-Plugin API, panels, roles and the standard for bundled plugins: [docs/plugins.md](docs/plugins.md). Connecting each service: [docs/connections.md](docs/connections.md).
+[Plugin guide](docs/plugins.md) · [Connecting services](docs/connections.md)
+
+### Choosing the decision model
+
+Agent uses a small model to work out what you are asking for. You can swap it, and measure the choice in **Cookbook → Test room**:
+
+| Model | Right action, of 84 requests | Time per request on the CPU |
+| --- | --- | --- |
+| `granite4:3b` (default) | 66 | 4–5 s |
+| Kev 4B (plugin) | 82 | 1.7 s |
+
+We wrote the requests ourselves, mostly in Vietnamese, so read this as a comparison inside the app rather than a general benchmark. [More details](docs/agent-web.md)
 
 ## CLI
 
-The CLI has two modes: **Plan** (read only) and **Build** (edits files and runs tasks after you approve).
-
 ```powershell
-open-harness                          # open the chat in the current folder
-open-harness doctor                   # check connections
-open-harness cookbook                 # see your machine and suggested models
+open-harness                          # chat in the current folder
 open-harness run --model granite4:3b "Summarise this repo's architecture"
-open-harness plugins base             # install the base plugins you are missing
+open-harness cookbook                 # models that fit this machine
 open-harness privacy local-only on    # block every outside connection
-open-harness mcp                      # let other agents read the memory through MCP
+open-harness mcp                      # share the memory with other agents over MCP
 ```
 
-Build the CLI's ZIP file:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-cli.ps1
-```
-
-Shortcuts, tasks and model providers: [docs/cli.md](docs/cli.md). Using the memory from Claude Code or OpenCode: [docs/mcp.md](docs/mcp.md).
+**Plan** mode only reads; **Build** mode edits files and runs tasks after you approve. Build the CLI with `.\scripts\build-cli.ps1`. [CLI guide](docs/cli.md) · [MCP](docs/mcp.md)
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-  UI["Desktop interface<br/>React, TypeScript"] --> APP["Tauri app<br/>src-tauri"]
-  CLI["CLI<br/>harness-cli"] --> CORE
-  APP --> CORE["harness-core<br/>model providers, Cookbook"]
-  APP --> MEM["harness-memory<br/>memory"]
-  CLI --> MEM
-  APP --> PLUG["harness-plugins<br/>QuickJS sandbox"]
-  CLI --> PLUG
-  APP --> STORE["harness-store<br/>encrypted database"]
-  CLI --> STORE
-  CORE --> PRIV["harness-privacy<br/>masking, connection control"]
-  PLUG --> PRIV
+flowchart LR
+  APP["Desktop app<br/>Tauri, React"] --> CORE
+  CLI["CLI"] --> CORE
+  subgraph Shared Rust crates
+    CORE["harness-core<br/>models, Cookbook"]
+    MEM["harness-memory"]
+    PLUG["harness-plugins<br/>QuickJS sandbox"]
+    STORE["harness-store<br/>SQLCipher"]
+    PRIV["harness-privacy<br/>masking, connection control"]
+  end
+  APP --> MEM & PLUG & STORE
+  CLI --> MEM & PLUG & STORE
   CORE --> LOCAL["Ollama on this machine"]
-  PRIV --> NET["Online models and outside services"]
+  CORE --> PRIV
+  PLUG --> PRIV
+  PRIV --> NET["Online models<br/>and services"]
 ```
+
+<details>
+<summary><b>Repository layout</b></summary>
 
 | Folder | Contents |
 | --- | --- |
-| `src/` | React interface. Translations are in `src/data/en.json` and `en-core.json` |
-| `src-tauri/` | Desktop app: chats, agent and tools, browser, plugin panels |
-| `crates/` | Shared Rust code and the CLI |
-| `plugins/` | The eleven bundled plugins |
-| `extension/` | The Chrome and Edge extension |
-| `sdk/plugin/` | Template, TypeScript types and JSON Schema for plugin authors |
-| `scripts/`, `tools/` | Scripts for checks, builds and installing SearXNG; Jira's OAuth relay |
+| `src/` | React interface and its translations |
+| `src-tauri/` | Desktop app: chats, agent, tools, browser, plugin panels |
+| `crates/` | Shared Rust crates and the CLI |
+| `plugins/` | Bundled plugins |
+| `extension/` | Chrome and Edge extension |
+| `sdk/plugin/` | Template, types and JSON Schema for plugin authors |
 | `docs/` | Documentation |
 
-## Development
+</details>
+
+<details>
+<summary><b>Build and test</b></summary>
 
 ```powershell
 npm ci
-npm run tauri dev
-```
-
-Each Rust crate has its own lockfile, so test them one at a time:
-
-```powershell
+npm run tauri dev                     # run while developing
+npm run build                         # types and interface
+npm run test:i18n                     # one of the test:* checks in package.json
 cargo test --manifest-path crates/harness-plugins/Cargo.toml
+npm run tauri build -- --no-bundle    # release build
 ```
 
-| Check | Command |
-| --- | --- |
-| Types and interface build | `npm run build` |
-| English translations are complete | `npm run test:i18n` |
-| Colour contrast | `npm run test:colors` |
-| Diagrams plugin and panel bridge | `npm run test:diagram`, `npm run test:panel` |
-| The rest | `test:state`, `test:context`, `test:attachment`, `test:thinking`, `test:model-fit`, `test:sent` |
+Each crate has its own lockfile and is tested on its own. The `src-tauri` tests need `npm run build` first. CI runs everything on each pull request.
 
-The `src-tauri` tests need `dist/`, so run `npm run build` first. CI runs these checks and every crate's tests on each pull request.
-
-After changing panel code, rebuild the bundled files with `npm run build:diagram` or `npm run build:avatar`.
-
-Work on your own branch, then open a pull request into `main`. Rules for AI agents working in this repo: [AGENTS.md](AGENTS.md).
+</details>
 
 ## Limitations
 
-- Windows only; no installer yet, and builds are not signed.
-- Small models can answer wrongly or ignore instructions. The app shows every tool step and warns when an answer has no web source.
-- Images cannot be sent to online models, because the filter cannot read them.
-- Some sites block automated browsers or ask for a captcha; you have to verify yourself.
-- If the key in Windows Credential Manager is lost, so are the saved chats.
+- Windows only, and builds are not signed.
+- Small models can be wrong or skip instructions. The app shows each tool step and warns when an answer has no web source.
+- Images are never sent to online models, because the filter cannot read them.
+- Losing the key in Windows Credential Manager means losing the saved chats.
 
 ## Documentation
 
-These documents are in Vietnamese.
+The documents are in Vietnamese for now.
 
-| Topic | File |
-| --- | --- |
-| Setup and contributing | [getting-started.md](docs/getting-started.md) |
-| Desktop app: data, memory, interface | [desktop.md](docs/desktop.md) |
-| Agent, browser, SearXNG and troubleshooting | [agent-web.md](docs/agent-web.md) |
-| Chrome and Edge extension | [browser-extension.md](docs/browser-extension.md) |
-| Privacy filter and leak evaluation | [privacy.md](docs/privacy.md), [leak-eval.md](docs/leak-eval.md) |
-| Plugins and connecting services | [plugins.md](docs/plugins.md), [connections.md](docs/connections.md) |
-| CLI and MCP | [cli.md](docs/cli.md), [mcp.md](docs/mcp.md) |
-| Cookbook and model catalog | [cookbook.md](docs/cookbook.md), [model-catalog.md](docs/model-catalog.md) |
-| Memory | [memory-v1.md](docs/memory-v1.md) |
-| Model parameters | [inference-panel.md](docs/inference-panel.md) |
+[Setup](docs/getting-started.md) · [Desktop app](docs/desktop.md) · [Agent and web](docs/agent-web.md) · [Browser extension](docs/browser-extension.md) · [Cookbook](docs/cookbook.md) · [Memory](docs/memory-v1.md) · [Model parameters](docs/inference-panel.md)
 
-## Credits and licence
+Contributions are welcome: work on a branch and open a pull request into `main`. Rules for AI agents working in this repo are in [AGENTS.md](AGENTS.md).
 
-The interface layout is inspired by Odysseus; Open Harness's code is written separately. The Diagrams plugin bundles [Mermaid](https://github.com/mermaid-js/mermaid) and the Avatar 3D plugin bundles three.js and three-vrm, all under the MIT licence (details are in each package).
+## Licence
 
-Open Harness's code is released under the [MIT licence](LICENSE). It does not cover the models you download: each has its own licence, and the NER model used for masking is for non-commercial use only.
+[MIT](LICENSE) © 2026 Nguyễn Hồng Nguyên Hải and Châu Quang Huy.
+
+The licence covers this repository's code, not the models you download; the NER model is for non-commercial use only. The interface layout is inspired by Odysseus. Diagrams bundles [Mermaid](https://github.com/mermaid-js/mermaid), and Avatar 3D bundles three.js and three-vrm, all MIT.
