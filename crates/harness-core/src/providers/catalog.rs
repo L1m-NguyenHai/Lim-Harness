@@ -118,7 +118,10 @@ fn openai(catalog: &Value) -> Vec<RemoteModel> {
 }
 
 fn openrouter(catalog: &Value) -> Vec<RemoteModel> {
-    catalog["data"].as_array().into_iter().flatten().filter_map(|m| {
+    // Models that answer with audio, images or video want extra request fields ("modalities");
+    // a chat turn here only takes text back.
+    let text_only = |m: &Value| m["architecture"]["output_modalities"].as_array().is_none_or(|out| out.iter().all(|o| o == "text"));
+    catalog["data"].as_array().into_iter().flatten().filter(|m| text_only(m)).filter_map(|m| {
         let id = m["id"].as_str()?;
         let price = |key: &str| m["pricing"][key].as_str().and_then(|p| p.parse::<f64>().ok());
         Some(RemoteModel {
@@ -186,17 +189,25 @@ pub async fn check_key(client: &Client, provider: &Provider, key: &str) -> Resul
         "openrouter" => get_json(client, "https://openrouter.ai/api/v1/key", Some(key), "Kiểm tra API key OpenRouter").await.map(|_| ()),
         "opencode" => {
             // The catalog is public; a one-token request to a free model shows whether the key works.
+            // Free models are rate limited (429): then the next free model is tried.
             let models = list(client, provider, None).await?;
-            let probe = models.iter().find(|m| m.free && m.api == Some(Api::ChatCompletions)).ok_or("Không tìm thấy model miễn phí để thử key.")?;
-            let route = probe.route()?;
-            let body = serde_json::json!({"model": route.model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1});
-            let response = client.post(format!("{}/chat/completions", route.base)).bearer_auth(key).json(&body).timeout(Duration::from_secs(45)).send().await
-                .map_err(|_| "Không kết nối được OpenCode Zen.".to_string())?;
-            match response.status().as_u16() {
-                200..=299 => Ok(()),
-                401 | 403 => Err("API key OpenCode Zen không hợp lệ.".into()),
-                code => Err(format!("OpenCode Zen trả HTTP {code} khi thử key.")),
+            let probes: Vec<&RemoteModel> = models.iter().filter(|m| m.free && m.api == Some(Api::ChatCompletions)).take(4).collect();
+            if probes.is_empty() {
+                return Err("Không tìm thấy model miễn phí để thử key.".into());
             }
+            for probe in probes {
+                let route = probe.route()?;
+                let body = serde_json::json!({"model": route.model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1});
+                let response = client.post(format!("{}/chat/completions", route.base)).bearer_auth(key).json(&body).timeout(Duration::from_secs(45)).send().await
+                    .map_err(|_| "Không kết nối được OpenCode Zen.".to_string())?;
+                match response.status().as_u16() {
+                    200..=299 => return Ok(()),
+                    401 | 403 => return Err("API key OpenCode Zen không hợp lệ.".into()),
+                    429 => continue,
+                    code => return Err(format!("OpenCode Zen trả HTTP {code} khi thử key.")),
+                }
+            }
+            Err("Các model miễn phí của OpenCode Zen đang bị giới hạn lượt gọi (HTTP 429), nên chưa thử được key. Thử lại sau ít phút.".into())
         }
         _ => Err("Nhà cung cấp này không dùng API key.".into()),
     }
@@ -244,5 +255,10 @@ mod tests {
         let routers = openrouter(&json!({"data": [{"id": "qwen/qwen3-coder:free", "name": "Qwen3 Coder (free)", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]}]}));
         assert!(routers[0].free && routers[0].tools);
         assert_eq!(routers[0].id, "openrouter:qwen/qwen3-coder:free");
+        let mixed = openrouter(&json!({"data": [
+            {"id": "google/lyria-4", "architecture": {"output_modalities": ["text", "audio"]}},
+            {"id": "some/image-model", "architecture": {"output_modalities": ["image", "text"]}},
+            {"id": "some/chat-model", "architecture": {"output_modalities": ["text"]}}]}));
+        assert_eq!(mixed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["openrouter:some/chat-model"], "audio/image output needs fields a chat turn does not send");
     }
 }
