@@ -628,13 +628,6 @@ kbd {
   border-radius: 9px;
   background: var(--surface);
 }
-.composer:focus-within {
-  border-color: var(--accent-border);
-}
-.composer:has(textarea:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-}
 .composer textarea {
   display: block;
   width: 100%;
@@ -1169,6 +1162,7 @@ dialog::backdrop {
 .sidebar-collapsed .sidebar-action span,
 .sidebar-collapsed .sidebar-action kbd,
 .sidebar-collapsed .nav-item span,
+.sidebar-collapsed .nav-count,
 .sidebar-collapsed .session-label,
 .sidebar-collapsed .session-list,
 .sidebar-collapsed .footer-action span {
@@ -1202,6 +1196,7 @@ dialog::backdrop {
   .sidebar-action span,
   .sidebar-action kbd,
   .nav-item span,
+  .nav-count,
   .session-label,
   .session-list,
   .footer-action span {

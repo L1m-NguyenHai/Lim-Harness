@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, Cpu, Download, ExternalLink, Flame, Globe, HardDrive, Layers3, RefreshCw, Search, Settings, Square, Trash2, Unplug, X } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowRight, ArrowUp, AudioLines, Brain, Check, ChevronDown, Cpu, Download, Eye, ExternalLink, Flame, Globe, HardDrive, Layers3, RefreshCw, Search, Settings, Square, Trash2, Unplug, Waypoints, Wrench, X } from "lucide-react";
 import { CONTEXT_SIZES, native } from "./core";
 import { ChatGptSettings } from "./ChatGptSettings";
 import { ProviderSettings } from "./ProviderSettings";
@@ -10,27 +10,41 @@ import { BUNDLED_CATALOG, getModelFit, estimateMemoryBytes } from "./model-catal
 import type { AssessmentMode, CatalogModel, CatalogSnapshot } from "./model-catalog";
 import { ModelAvatar } from "./ModelAvatar";
 import "./cookbook.css";
+import { locale, t, tr } from "./i18n";
 
 const GiB = 1024 ** 3;
 const memory = (bytes: number | null | undefined) => bytes == null ? "—" : `${(bytes / GiB).toFixed(1)} GiB`;
-const downloadSize = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} GB` : `${Math.round(bytes / 1e6)} MB`;
-const fitLabels = { recommended: "Phù hợp", caution: "Cân nhắc", limited: "Giới hạn", unknown: "Chưa rõ" };
-const stepLabels = { started: "Chuẩn bị", progress: "Đang tải", loading: "Đang nạp", downloaded: "Đã tải", ready: "Đã nạp", failed: "Bị lỗi", cancelled: "Đã ngắt" };
+const downloadSize = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString(locale, { maximumFractionDigits: 1 })} GB` : `${Math.round(bytes / 1e6)} MB`;
+const fitLabels = { recommended: t("Phù hợp"), caution: t("Cân nhắc"), limited: t("Giới hạn"), unknown: t("Chưa rõ") };
+const stepLabels = { started: t("Chuẩn bị"), progress: t("Đang tải"), loading: t("Đang nạp"), downloaded: t("Đã tải"), ready: t("Đã nạp"), failed: t("Bị lỗi"), cancelled: t("Đã ngắt") };
 const tabs = [
-  { id: "active", label: "Đang chạy", icon: Cpu },
-  { id: "launch", label: "Nạp model", icon: Flame },
-  { id: "download", label: "Tải model", icon: Download },
-  { id: "subscriptions", label: "Gói AI", icon: Globe },
+  { id: "active", label: t("Đang chạy"), icon: Cpu },
+  { id: "launch", label: t("Nạp model"), icon: Flame },
+  { id: "download", label: t("Tải model"), icon: Download },
+  { id: "subscriptions", label: t("Gói AI"), icon: Globe },
   { id: "airllm", label: "AirLLM", icon: Layers3 },
-  { id: "settings", label: "Cài đặt", icon: Settings },
+  { id: "settings", label: t("Cài đặt"), icon: Settings },
 ] as const;
 export type CookbookTab = typeof tabs[number]["id"];
 type Sort = "fit" | "model" | "memory" | "params" | "quant" | "context" | "score" | "speed" | "source";
 type Row = { id: string; catalog?: CatalogModel; local?: InstalledModel };
+/** What a model can do, in the order that decides its section: a model with several is listed under the first. */
+const capabilities = [
+  { id: "vision", label: "Vision", group: t("Vision · đọc được ảnh"), hint: t("Nhận ảnh cùng câu hỏi"), icon: Eye },
+  { id: "audio", label: "Audio", group: t("Audio · nghe được âm thanh"), hint: t("Nhận âm thanh"), icon: AudioLines },
+  { id: "thinking", label: "Thinking", group: t("Thinking · suy nghĩ trước khi trả lời"), hint: t("Suy nghĩ từng bước trước khi trả lời, chậm hơn nhưng kỹ hơn"), icon: Brain },
+  { id: "tools", label: "Tools", group: t("Tools · gọi được công cụ"), hint: t("Gọi được công cụ, cần cho chế độ Agent và Code"), icon: Wrench },
+  { id: "embedding", label: "Embedding", group: t("Embedding · tìm theo nghĩa, không dùng để chat"), hint: t("Biến chữ thành vector để tìm kiếm, không trò chuyện"), icon: Waypoints },
+];
+function CapabilityTags({ ids }: { ids: string[] }) {
+  const shown = capabilities.filter(({ id }) => ids.includes(id));
+  return shown.length ? <span className="capability-tags">{shown.map(({ id, label, hint, icon: Icon }) =>
+    <span key={id} className={`capability-tag ${id}`} title={hint}><Icon size={11} aria-hidden="true" />{label}</span>)}</span> : null;
+}
 type Provider = "all" | "ollama" | "huggingface";
 const providerOf = (id: string, entry?: CatalogModel) => entry?.provider ?? (id.toLowerCase().startsWith("hf.co/") ? "huggingface" : "ollama");
 const providerLabels = { ollama: "Ollama", huggingface: "Hugging Face" };
-const compact = (value: number) => new Intl.NumberFormat("vi-VN", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+const compact = (value: number) => new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
 const variantBase = (id: string) => /^hf\.co\//i.test(id) ? id.split(":")[0] : id.replace(/-(?:i?q[1-8](?:_[a-z0-9]+)*|bf16|fp16|f16|f32)$/i, "");
 const variantGroup = (id: string) => variantBase(id).toLowerCase();
 
@@ -86,7 +100,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
         onInventory(result.ollamaAvailable, result.models.map(({ name }) => name));
       }
     } catch (failure) {
-      if (alive.current) setError(String(failure));
+      if (alive.current) setError(tr(String(failure)));
     } finally {
       refreshLock.current = false;
       if (alive.current) setLoading(false);
@@ -99,9 +113,9 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
       const result = await cookbook.catalog(force);
       if (alive.current) {
         if (result.models.length) setCatalog(result);
-        setCatalogError(result.warnings.join(" · "));
+        setCatalogError(result.warnings.map((warning) => tr(warning)).join(" · "));
       }
-    } catch (failure) { if (alive.current) setCatalogError(String(failure)); }
+    } catch (failure) { if (alive.current) setCatalogError(tr(String(failure))); }
     finally { catalogLock.current = false; if (alive.current) setCatalogBusy(false); }
   }
   async function searchOnline() {
@@ -113,8 +127,8 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
       const result = await cookbook.search(term, provider);
       if (!alive.current || sequence !== searchSeq.current) return;
       setFound(result.models); setFoundQuery(term);
-      setCatalogError([`Tìm online "${term}": ${result.models.length} kết quả`, ...result.warnings].join(" · "));
-    } catch (failure) { if (alive.current && sequence === searchSeq.current) setCatalogError(String(failure)); }
+      setCatalogError([t("Tìm online \"{0}\": {1} kết quả", term, result.models.length), ...result.warnings.map((warning) => tr(warning))].join(" · "));
+    } catch (failure) { if (alive.current && sequence === searchSeq.current) setCatalogError(tr(String(failure))); }
     finally { if (alive.current && sequence === searchSeq.current) setSearching(false); }
   }
   function clearSearch() { searchSeq.current++; setFound([]); setFoundQuery(""); setSearching(false); setCatalogError(""); }
@@ -164,8 +178,8 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
     } catch (failure) {
       ended = true;
       if (alive.current) {
-        setError(String(failure));
-        setOperation({ type: "failed", operationId: "", sequence, model, error: String(failure) });
+        setError(tr(String(failure)));
+        setOperation({ type: "failed", operationId: "", sequence, model, error: tr(String(failure)) });
       }
       void refresh().finally(finish);
     }
@@ -176,7 +190,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
     try {
       const accepted = await cookbook.cancel(operation.operationId);
       if (!accepted) { setCancelling(false); void refresh(); }
-    } catch (failure) { setError(String(failure)); setCancelling(false); }
+    } catch (failure) { setError(tr(String(failure))); setCancelling(false); }
   }
   async function unload(model: string) {
     if (actionLock.current || chatBusy) return;
@@ -185,7 +199,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
     setError("");
     setOperation(null);
     try { await cookbook.unload(model); await refresh(); }
-    catch (failure) { setError(String(failure)); }
+    catch (failure) { setError(tr(String(failure))); }
     finally { actionLock.current = false; setWorking(false); }
   }
 
@@ -198,7 +212,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
       setDeleteTarget("");
       onDeleted(model);
       await refresh();
-    } catch (failure) { if (alive.current) setError(String(failure)); }
+    } catch (failure) { if (alive.current) setError(tr(String(failure))); }
     finally { actionLock.current = false; if (alive.current) setWorking(false); }
   }
 
@@ -216,7 +230,9 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
   const rowMemory = (row: Row) => fitFor(row)?.estimatedMemoryGiB ?? (row.catalog ? estimateMemoryBytes(row.catalog, contextSize) / GiB : row.local ? row.local.sizeBytes / GiB : null);
   const rowParams = (row: Row) => row.local?.parameterSize ?? row.catalog?.parameterSize ?? "—";
   const observation = (row: Row) => snapshot?.measurements?.find((entry) => sameTag(entry.model, row.id) && entry.contextSize === contextSize);
-  const embedding = (row: Row) => row.catalog?.capabilities.some((capability) => capability.toLowerCase() === "embedding");
+  // A downloaded model outside the catalog takes the abilities of another quantization of the same model.
+  const capabilitiesOf = (row: Row) => (row.catalog ?? entries.find((entry) => variantGroup(entry.id) === variantGroup(row.id)))?.capabilities.map((capability) => capability.toLowerCase()) ?? [];
+  const embedding = (row: Row) => capabilitiesOf(row).includes("embedding");
   const parameterValue = (row: Row) => {
     const label = rowParams(row).toUpperCase();
     return (parseFloat(label) || 0) / (label.endsWith("M") ? 1000 : 1);
@@ -229,22 +245,27 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
       const models = await cookbook.variants(id);
       if (alive.current) setVariants((current) => ({ ...current, [id]: { models, loading: false } }));
     } catch (failure) {
-      if (alive.current) setVariants((current) => ({ ...current, [id]: { models: [], loading: false, error: String(failure) } }));
+      if (alive.current) setVariants((current) => ({ ...current, [id]: { models: [], loading: false, error: tr(String(failure)) } }));
     }
   }
   const downloadGroups = new Map<string, Row>();
   const fitOrder = { recommended: 0, caution: 1, unknown: 2, limited: 3 };
-  const shownRows = rows.filter((row) => {
+  const matchingRows = rows.filter((row) => {
     if (tab === "active" && !running.some((model) => model.name === row.id)) return false;
     if (tab === "launch" && !row.local) return false;
-    if (filter === "installed" && !row.local) return false;
     if (provider !== "all" && providerOf(row.id, row.catalog) !== provider) return false;
-    if (["tools", "vision", "embedding", "thinking"].includes(filter) && !row.catalog?.capabilities.some((capability) => capability.toLowerCase() === filter)) return false;
     if (fitOnly && !["recommended", "caution"].includes(fitFor(row)?.status ?? "unknown")) return false;
     // Online hits already matched the search term on the server (e.g. "llama" → Meta-Llama repos).
     if (foundQuery && query.trim() === foundQuery && isFound(row)) return true;
     return `${row.id} ${row.catalog?.name ?? ""}`.toLowerCase().includes(query.toLowerCase());
-  }).sort((a, b) => {
+  });
+  const inFilter = (row: Row, id: string) => id === "all" || (id === "installed" ? !!row.local : capabilitiesOf(row).includes(id));
+  // Counts follow the list: one per model on the download tab, one per tag elsewhere.
+  const countFor = (id: string) => {
+    const hits = matchingRows.filter((row) => inFilter(row, id));
+    return tab === "download" ? new Set(hits.map((row) => variantGroup(row.id))).size : hits.length;
+  };
+  const shownRows = matchingRows.filter((row) => inFilter(row, filter)).sort((a, b) => {
     let order = 0;
     if (sort === "model") order = a.id.localeCompare(b.id);
     if (sort === "source") order = providerOf(a.id, a.catalog).localeCompare(providerOf(b.id, b.catalog)) || (b.catalog?.downloads ?? 0) - (a.catalog?.downloads ?? 0);
@@ -267,17 +288,24 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
       if (!previous || (row.id.toLowerCase() === group && previous.id.toLowerCase() !== group)) downloadGroups.set(group, row);
     }
   }
+  const downloadRows = [...downloadGroups.values()];
+  const sectionOf = (row: Row) => capabilities.find(({ id }) => capabilitiesOf(row).includes(id))?.id ?? "chat";
+  // Sections only help while everything is listed; a picked ability is already one group.
+  const sections = filter === "all" || filter === "installed"
+    ? [...capabilities.map(({ id, group }) => ({ id, title: group })), { id: "chat", title: t("Chỉ trò chuyện") }]
+      .map((section) => ({ ...section, rows: downloadRows.filter((row) => sectionOf(row) === section.id) })).filter((section) => section.rows.length)
+    : [{ id: filter, title: capabilities.find(({ id }) => id === filter)?.group ?? "", rows: downloadRows }].filter((section) => section.rows.length);
   const detail = rows.find((row) => row.id === detailId);
   const detailFit = detail ? fitFor(detail) : null;
   const liveDetail = running.find((model) => model.name === detailId);
   const hasProgress = operation?.total != null && operation.total > 0 && operation.completed != null;
   const percent = hasProgress ? Math.min(100, Math.round(100 * operation!.completed! / operation!.total!)) : undefined;
   const selectedReady = running.some((model) => model.name === selectedModel && model.contextLength === contextSize);
-  const connectionStatus = !native ? "Chỉ kiểm tra được trong ứng dụng desktop"
-    : loading ? "Đang kiểm tra Ollama…"
-    : !snapshot ? "Chưa xác định kết nối"
-    : !snapshot.ollamaAvailable ? "Chưa kết nối Ollama"
-    : installed.length ? `Đã kết nối · ${installed.length} model đã tải` : "Đã kết nối · chưa có model";
+  const connectionStatus = !native ? t("Chỉ kiểm tra được trong ứng dụng desktop")
+    : loading ? t("Đang kiểm tra Ollama…")
+    : !snapshot ? t("Chưa xác định kết nối")
+    : !snapshot.ollamaAvailable ? t("Chưa kết nối Ollama")
+    : installed.length ? t("Đã kết nối · {0} model đã tải", installed.length) : t("Đã kết nối · chưa có model");
   const contextOptions = CONTEXT_SIZES.filter((size) => !modelMax || size <= modelMax || size === contextSize)
     .map((size) => <option key={size} value={size}>{size / 1024}K</option>);
 
@@ -311,71 +339,74 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
         <ProviderSettings visible={visible} modelError={providerModelError} onConnectionChange={onSubscriptionsChanged} />
       </div>
         : tab === "airllm" ? <AirllmLab lab={lab} chatBusy={chatBusy} onSetup={onSetup} /> : <>
-      {!native && <p className="cookbook-callout">Mở ứng dụng desktop để đọc cấu hình máy, tải và nạp model.</p>}
+      {!native && <p className="cookbook-callout">{t("Mở ứng dụng desktop để đọc cấu hình máy, tải và nạp model.")}</p>}
       {error && <p className="cookbook-callout cookbook-error" role="alert">{error}</p>}
-      {tab === "download" && catalogBusy && <p className="cookbook-callout" role="status">Đang cập nhật danh mục từ Ollama và Hugging Face. Bảng đang hiển thị dữ liệu có sẵn.</p>}
+      {tab === "download" && catalogBusy && <p className="cookbook-callout" role="status">{t("Đang cập nhật danh mục từ Ollama và Hugging Face. Bảng đang hiển thị dữ liệu có sẵn.")}</p>}
       {tab === "download" && catalogError && <p className="cookbook-callout" role="status">{catalogError}</p>}
-      {chatBusy && <p className="cookbook-callout">Đợi hội thoại hoàn tất hoặc dừng trả lời để nạp/giải phóng model.</p>}
-      {operation && <section className="setup-progress" aria-label="Tiến độ model">
+      {chatBusy && <p className="cookbook-callout">{t("Đợi hội thoại hoàn tất hoặc dừng trả lời để nạp/giải phóng model.")}</p>}
+      {operation && <section className="setup-progress" aria-label={t("Tiến độ model")}>
         <div><strong>{stepLabels[operation.type]} · {operation.model}</strong>
-          {working && operation.operationId && <button className="secondary-button" disabled={cancelling} onClick={() => void cancel()}><Square size={12} />{cancelling ? "Đang ngắt…" : "Ngắt"}</button>}
-          {operation.type === "ready" && <button className="secondary-button" onClick={onChat}>Hội thoại <ArrowRight size={12} /></button>}
-          {operation.type === "downloaded" && <button className="secondary-button" onClick={() => onTabChange("launch")}>Nạp model <ArrowRight size={12} /></button>}
+          {working && operation.operationId && <button className="secondary-button" disabled={cancelling} onClick={() => void cancel()}><Square size={12} />{cancelling ? t("Đang ngắt…") : t("Ngắt")}</button>}
+          {operation.type === "ready" && <button className="secondary-button" onClick={onChat}>{t("Hội thoại ")}<ArrowRight size={12} /></button>}
+          {operation.type === "downloaded" && <button className="secondary-button" onClick={() => onTabChange("launch")}>{t("Nạp model ")}<ArrowRight size={12} /></button>}
         </div>
-        <p role="status">{operation.status || (operation.type === "loading" ? "Đang nạp và xác nhận model sẵn sàng." : operation.type === "ready" ? "Model đã được chọn cho hội thoại." : operation.type === "downloaded" ? "Đã tải model. Mở tab Nạp model để dùng." : "")}</p>
-        {operation.type === "progress" && <><progress max={100} value={percent} aria-label="Tiến độ layer hiện tại" /><small>{hasProgress ? `${percent}% layer · ${memory(operation.completed)} / ${memory(operation.total)}` : "Đang nhận thông tin tải…"}{operation.digest ? ` · ${operation.digest.slice(0, 16)}…` : ""}</small></>}
-        {operation.type === "cancelled" && <small>App đã ngắt yêu cầu; Ollama có thể vẫn xử lý phía server. Cache được giữ lại.</small>}
+        <p role="status">{operation.status || (operation.type === "loading" ? t("Đang nạp và xác nhận model sẵn sàng.") : operation.type === "ready" ? t("Model đã được chọn cho hội thoại.") : operation.type === "downloaded" ? t("Đã tải model. Mở tab Nạp model để dùng.") : "")}</p>
+        {operation.type === "progress" && <><progress max={100} value={percent} aria-label={t("Tiến độ layer hiện tại")} /><small>{hasProgress ? `${percent}% layer · ${memory(operation.completed)} / ${memory(operation.total)}` : t("Đang nhận thông tin tải…")}{operation.digest ? ` · ${operation.digest.slice(0, 16)}…` : ""}</small></>}
+        {operation.type === "cancelled" && <small>{t("App đã ngắt yêu cầu; Ollama có thể vẫn xử lý phía server. Cache được giữ lại.")}</small>}
       </section>}
 
       {tab === "download" && <details className="cookbook-direct">
-        <summary><h2>Tải theo tag hoặc liên kết</h2><Download size={13} aria-hidden="true" /></summary>
-        <p>Nhập tag Ollama hoặc repo GGUF Hugging Face (hf.co/user/repo:Q4_K_M, có thể dán link huggingface.co).</p>
+        <summary><h2>{t("Tải theo tag hoặc liên kết")}</h2><Download size={13} aria-hidden="true" /></summary>
+        <p>{t("Nhập tag Ollama hoặc repo GGUF Hugging Face (hf.co/user/repo:Q4_K_M, có thể dán link huggingface.co).")}</p>
         <form onSubmit={(event) => {
           event.preventDefault();
           // A pasted Hugging Face page URL becomes Ollama's hf.co name.
           const tag = directTag.trim().replace(/^https:\/\/(?:www\.)?huggingface\.co\//i, "hf.co/").replace(/\/$/, "");
-          if (!/^(?:hf\.co\/[a-zA-Z0-9_][a-zA-Z0-9._-]*\/[a-zA-Z0-9_][a-zA-Z0-9._-]*|[a-zA-Z0-9_][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9._-]*)?)(?::[a-zA-Z0-9._-]+)?$/.test(tag)) { setError("Nhập tag Ollama (qwen3:4b) hoặc repo GGUF Hugging Face (hf.co/user/repo:Q4_K_M)."); return; }
+          if (!/^(?:hf\.co\/[a-zA-Z0-9_][a-zA-Z0-9._-]*\/[a-zA-Z0-9_][a-zA-Z0-9._-]*|[a-zA-Z0-9_][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9._-]*)?)(?::[a-zA-Z0-9._-]+)?$/.test(tag)) { setError(t("Nhập tag Ollama (qwen3:4b) hoặc repo GGUF Hugging Face (hf.co/user/repo:Q4_K_M).")); return; }
           void setup(tag, true);
         }}>
-          <label className="sr-only" htmlFor="cookbook-direct-tag">Tên model Ollama</label>
-          <input id="cookbook-direct-tag" value={directTag} onChange={(event) => setDirectTag(event.target.value)} placeholder="qwen3:4b hoặc hf.co/user/repo:Q4_K_M" maxLength={200} autoComplete="off" disabled={working} />
-          <button className="primary-button" disabled={disabled || !directTag.trim()}><Download size={14} />Tải</button>
+          <label className="sr-only" htmlFor="cookbook-direct-tag">{t("Tên model Ollama")}</label>
+          <input id="cookbook-direct-tag" value={directTag} onChange={(event) => setDirectTag(event.target.value)} placeholder={t("qwen3:4b hoặc hf.co/user/repo:Q4_K_M")} maxLength={200} autoComplete="off" disabled={working} />
+          <button className="primary-button" disabled={disabled || !directTag.trim()}><Download size={14} />{t("Tải")}</button>
         </form>
       </details>}
 
       {["download", "launch", "active"].includes(tab) && <section className="cookbook-scan">
-        <div className="cookbook-section-title"><h2>{tab === "download" ? "Danh mục model" : tab === "launch" ? "Model đã tải" : "Model đang chạy"}</h2><span>{tab === "active" ? `${running.length} đang nạp` : `${installed.length} đã tải`}</span></div>
-        <p className="cookbook-section-help">{tab === "download" ? "Đánh giá bộ nhớ theo cấu hình hiện tại. Quét lại khi cần cập nhật RAM/VRAM trống." : tab === "launch" ? "Các model đã tải trên Ollama. Nạp model để dùng trong hội thoại." : "Trạng thái nạp thực tế từ Ollama; giải phóng model để trả lại bộ nhớ."}</p>
+        <div className="cookbook-section-title"><h2>{tab === "download" ? t("Danh mục model") : tab === "launch" ? t("Model đã tải") : t("Model đang chạy")}</h2><span>{tab === "active" ? t("{0} đang nạp", running.length) : t("{0} đã tải", installed.length)}</span></div>
+        <p className="cookbook-section-help">{tab === "download" ? t("Đánh giá bộ nhớ theo cấu hình hiện tại. Quét lại khi cần cập nhật RAM/VRAM trống.") : tab === "launch" ? t("Các model đã tải trên Ollama. Nạp model để dùng trong hội thoại.") : t("Trạng thái nạp thực tế từ Ollama; giải phóng model để trả lại bộ nhớ.")}</p>
         <div className="cookbook-toolbar">
           <span className="cookbook-local"><span className={`cookbook-dot ${snapshot?.ollamaAvailable ? "connected" : ""}`} />Local · Ollama</span>
           <form className="cookbook-search" role="search" onSubmit={(event) => { event.preventDefault(); if (tab === "download") void searchOnline(); }}>
-            <Search size={14} aria-hidden="true" /><label className="sr-only" htmlFor="cookbook-query">Tìm model</label>
-            <input id="cookbook-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tab === "download" ? "Tìm model · Enter để tìm online" : "Tìm model…"} maxLength={80} />
-            {foundQuery && <button type="button" className="icon-button" aria-label="Bỏ kết quả tìm online" onClick={clearSearch}><X size={13} /></button>}
+            <Search size={14} aria-hidden="true" /><label className="sr-only" htmlFor="cookbook-query">{t("Tìm model")}</label>
+            <input id="cookbook-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tab === "download" ? t("Tìm model · Enter để tìm online") : t("Tìm model…")} maxLength={80} />
+            {foundQuery && <button type="button" className="icon-button" aria-label={t("Bỏ kết quả tìm online")} onClick={clearSearch}><X size={13} /></button>}
           </form>
-          {tab === "download" && <button className="secondary-button" disabled={!native || searching || !query.trim()} onClick={() => void searchOnline()}><Globe size={14} />{searching ? "Đang tìm…" : "Tìm online"}</button>}
-          <button className="secondary-button" disabled={!native || loading || working} onClick={() => void refresh()}><RefreshCw size={14} />{loading ? "Đang quét…" : "Quét lại"}</button>
+          {tab === "download" && <button className="secondary-button" disabled={!native || searching || !query.trim()} onClick={() => void searchOnline()}><Globe size={14} />{searching ? t("Đang tìm…") : t("Tìm online")}</button>}
+          <button className="secondary-button" disabled={!native || loading || working} onClick={() => void refresh()}><RefreshCw size={14} />{loading ? t("Đang quét…") : t("Quét lại")}</button>
+        </div>
+        <div className="capability-filter" role="group" aria-label={t("Nhóm model")}>
+          {[{ id: "all", label: t("Tất cả"), hint: "" }, { id: "installed", label: t("Đã tải"), hint: "" }, ...capabilities].filter(({ id }) => id === "all" || id === filter || countFor(id) > 0).map((item) => <button key={item.id} type="button"
+            aria-pressed={filter === item.id} title={item.hint || undefined} onClick={() => setFilter(item.id)}>{"icon" in item && <item.icon size={13} aria-hidden="true" />}{item.label}<small>{countFor(item.id)}</small></button>)}
         </div>
         <div className="cookbook-controls">
-          <label><span className="sr-only">Lọc model</span><select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">Tất cả model</option><option value="installed">Đã tải</option><option value="tools">Tools</option><option value="vision">Vision</option><option value="embedding">Embedding</option><option value="thinking">Thinking</option></select></label>
-          <label><span className="sr-only">Nguồn model</span><select value={provider} onChange={(event) => setProvider(event.target.value as Provider)}><option value="all">Mọi nguồn</option><option value="ollama">Ollama</option><option value="huggingface">Hugging Face</option></select></label>
-          <div className="assessment-toggle" aria-label="Bộ nhớ để đánh giá">{(["auto", "ram", "gpu"] as const).map((mode) => <button key={mode} aria-pressed={assessment === mode} onClick={() => setAssessment(mode)}>{mode === "auto" ? "Auto" : mode.toUpperCase()}</button>)}</div>
+          <label><span className="sr-only">{t("Nguồn model")}</span><select value={provider} onChange={(event) => setProvider(event.target.value as Provider)}><option value="all">{t("Mọi nguồn")}</option><option value="ollama">Ollama</option><option value="huggingface">Hugging Face</option></select></label>
+          <div className="assessment-toggle" aria-label={t("Bộ nhớ để đánh giá")}>{(["auto", "ram", "gpu"] as const).map((mode) => <button key={mode} aria-pressed={assessment === mode} onClick={() => setAssessment(mode)}>{mode === "auto" ? "Auto" : mode.toUpperCase()}</button>)}</div>
           <label className="cookbook-context">Context<select aria-label="Context cho model" value={contextSize} disabled={working || chatBusy || !native} onChange={(event) => onContext(Number(event.target.value))}>{contextOptions}</select></label>
-          <button className="secondary-button" aria-pressed={showTechnical} onClick={() => setShowTechnical(!showTechnical)}>{tab === "download" ? "Chi tiết kỹ thuật" : "Cột kỹ thuật"}</button>
-          {tab === "download" && <label className="cookbook-context">Sắp xếp<select value={sort} onChange={(event) => { setSort(event.target.value as Sort); setDescending(event.target.value === "score"); }}>
-            <option value="fit">Mức phù hợp</option><option value="model">Tên model</option><option value="memory">Bộ nhớ ước tính</option><option value="score">Điểm bộ nhớ</option>
+          <button className="secondary-button" aria-pressed={showTechnical} onClick={() => setShowTechnical(!showTechnical)}>{tab === "download" ? t("Chi tiết kỹ thuật") : t("Cột kỹ thuật")}</button>
+          {tab === "download" && <label className="cookbook-context">{t("Sắp xếp")}<select value={sort} onChange={(event) => { setSort(event.target.value as Sort); setDescending(event.target.value === "score"); }}>
+            <option value="fit">{t("Mức phù hợp")}</option><option value="model">{t("Tên model")}</option><option value="memory">{t("Bộ nhớ ước tính")}</option><option value="score">{t("Điểm bộ nhớ")}</option>
           </select></label>}
-          <span className="cookbook-table-count">{tab === "download" ? downloadGroups.size : shownRows.length} model</span>
+          <span className="cookbook-table-count">{t("{0} model", tab === "download" ? downloadGroups.size : shownRows.length)}</span>
         </div>
-        <div className="catalog-toolbar"><label><input type="checkbox" checked={fitOnly} disabled={!hw} onChange={(event) => setFitOnly(event.target.checked)} />Chỉ model có khả năng chạy</label><span>{catalog.source === "online" ? "Ollama + Hugging Face online" : catalog.source === "cache" ? "Cache online" : "Snapshot kèm app"} · {catalog.models.length} mục · {catalog.updatedAt ? new Date(catalog.updatedAt).toLocaleDateString("vi-VN", { timeZone: "Asia/Bangkok" }) : "chưa có ngày"}</span><button className="secondary-button" disabled={!native || catalogBusy || working} onClick={() => void refreshCatalog(true)}><RefreshCw size={13} />{catalogBusy ? "Đang cập nhật…" : "Cập nhật catalog"}</button></div>
-        <div className="cookbook-hardware-chips" aria-label="Cấu hình máy">
-          <span><Cpu size={12} />{hw?.gpuName ?? "GPU chưa xác định"}</span>
+        <div className="catalog-toolbar"><label><input type="checkbox" checked={fitOnly} disabled={!hw} onChange={(event) => setFitOnly(event.target.checked)} />{t("Chỉ model có khả năng chạy")}</label><span>{catalog.source === "online" ? "Ollama + Hugging Face online" : catalog.source === "cache" ? "Cache online" : t("Snapshot kèm app")}{t(" · {0} mục · ", catalog.models.length)}{catalog.updatedAt ? new Date(catalog.updatedAt).toLocaleDateString(locale, { timeZone: "Asia/Bangkok" }) : t("chưa có ngày")}</span><button className="secondary-button" disabled={!native || catalogBusy || working} onClick={() => void refreshCatalog(true)}><RefreshCw size={13} />{catalogBusy ? t("Đang cập nhật…") : t("Cập nhật catalog")}</button></div>
+        <div className="cookbook-hardware-chips" aria-label={t("Cấu hình máy")}>
+          <span><Cpu size={12} />{hw?.gpuName ?? t("GPU chưa xác định")}</span>
           <span>VRAM {memory(hw?.gpuFreeBytes)} / {memory(hw?.gpuTotalBytes)}</span>
           <span>RAM {memory(hw?.ramAvailableBytes)} / {memory(hw?.ramTotalBytes)}</span>
-          <span><HardDrive size={12} />{memory(hw?.diskAvailableBytes)} trống</span>
+          <span><HardDrive size={12} />{memory(hw?.diskAvailableBytes)}{t(" trống")}</span>
         </div>
-        {tab === "download" ? <div className="cookbook-discovery" aria-label="Danh mục tải model">
-          {[...downloadGroups.values()].map((row) => {
+        {tab === "download" ? <div className="cookbook-discovery" aria-label={t("Danh mục tải model")}>
+          {sections.map((section) => <Fragment key={section.id}><h3 className="catalog-section">{section.title}<small>{section.rows.length}</small></h3>{section.rows.map((row) => {
             const expanded = detailId === row.id;
             const fetched = variants[row.id];
             const group = variantGroup(row.id);
@@ -404,82 +435,82 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
                 if (!expanded && !fetched && (row.catalog || group.startsWith("hf.co/") || !row.id.includes("/"))) void loadVariants(row.id);
               }}>
                 <span className="catalog-model-icon"><ModelAvatar model={row.id} size={20} /></span>
-                <span className="catalog-model-identity"><strong>{title}</strong><small>{providerLabels[providerOf(row.id, row.catalog)]}{row.catalog?.parameterSize ? ` · ${row.catalog.parameterSize}` : ""}{row.catalog?.capabilities.length ? ` · ${row.catalog.capabilities.join(" · ")}` : ""}</small></span>
-                <span className="catalog-model-summary"><span>{rowQuant(row)} · {size == null ? "—" : downloadSize(size)}</span><span className={`cookbook-fit ${fit?.status ?? "unknown"}`} title={fit?.reason}>{fit ? fitLabels[fit.status] : "Chưa rõ"}{fit?.mode === "gpu" ? " · GPU" : fit?.mode === "ram" ? " · RAM" : ""}</span><span>Điểm {fit?.score ?? "—"}</span></span>
+                <span className="catalog-model-identity"><strong>{title}</strong><small>{providerLabels[providerOf(row.id, row.catalog)]}{row.catalog?.parameterSize ? ` · ${row.catalog.parameterSize}` : ""}</small><CapabilityTags ids={capabilitiesOf(row)} /></span>
+                <span className="catalog-model-summary"><span>{rowQuant(row)} · {size == null ? "—" : downloadSize(size)}</span><span className={`cookbook-fit ${fit?.status ?? "unknown"}`} title={fit?.reason}>{fit ? fitLabels[fit.status] : t("Chưa rõ")}{fit?.mode === "gpu" ? " · GPU" : fit?.mode === "ram" ? " · RAM" : ""}</span><span>{t("Điểm ")}{fit?.score ?? "—"}</span></span>
                 <ChevronDown size={16} aria-hidden="true" />
               </button>
-              {expanded && <div className="catalog-variants" aria-label={`Bản quant của ${title}`}>
-                <h3>Bản tải và quant</h3>
-                {fetched?.loading && <p role="status">Đang tìm các bản quant từ nguồn…</p>}
-                {fetched?.error && <p role="status">Chưa đọc được các bản quant online. <button className="secondary-button" onClick={() => void loadVariants(row.id)}>Thử lại</button></p>}
-                {!native && <p>Mở Open Harness desktop để tìm thêm các bản quant từ nguồn và tải model.</p>}
-                {native && fetched && !fetched.loading && !fetched.error && choices.length === 1 && <p>Chưa tìm thấy bản quant khác cho tag này.</p>}
+              {expanded && <div className="catalog-variants" aria-label={t("Bản quant của {0}", title)}>
+                <h3>{t("Bản tải và quant")}</h3>
+                {fetched?.loading && <p role="status">{t("Đang tìm các bản quant từ nguồn…")}</p>}
+                {fetched?.error && <p role="status">{t("Chưa đọc được các bản quant online. ")}<button className="secondary-button" onClick={() => void loadVariants(row.id)}>{t("Thử lại")}</button></p>}
+                {!native && <p>{t("Mở Open Harness desktop để tìm thêm các bản quant từ nguồn và tải model.")}</p>}
+                {native && fetched && !fetched.loading && !fetched.error && choices.length === 1 && <p>{t("Chưa tìm thấy bản quant khác cho tag này.")}</p>}
                 <ul>{choices.map((choice) => {
                   const candidateFit = fitFor(choice);
                   const bytes = choice.catalog?.downloadBytes ?? choice.local?.sizeBytes;
                   const speed = observation(choice);
                   return <li key={choice.id}>
-                    <div className="catalog-variant-identity"><strong>{rowQuant(choice)}</strong><small>{choice.id}</small>{choice.catalog && <a href={choice.catalog.source} target="_blank" rel="noreferrer">Nguồn <ExternalLink size={10} /></a>}</div>
-                    <div className="catalog-variant-stat"><small>Dung lượng tải</small><strong>{bytes == null ? "—" : downloadSize(bytes)}</strong></div>
-                    <div className="catalog-variant-stat"><small>Bộ nhớ ước tính</small><strong>{candidateFit ? `${candidateFit.estimatedMemoryGiB.toFixed(1)} GiB` : choice.catalog ? memory(estimateMemoryBytes(choice.catalog, contextSize)) : "—"}</strong></div>
-                    <div className="catalog-variant-stat"><span className={`cookbook-fit ${candidateFit?.status ?? "unknown"}`} title={candidateFit?.reason}>{candidateFit ? fitLabels[candidateFit.status] : "Chưa rõ"}{candidateFit?.mode === "gpu" ? " · GPU" : candidateFit?.mode === "ram" ? " · RAM" : ""}</span><small>Điểm {candidateFit?.score ?? "—"}{showTechnical && speed ? ` · ${speed.tokensPerSecond.toFixed(1)} token/s` : ""}</small></div>
-                    {choice.local ? <button className="secondary-button" disabled={disabled} onClick={() => setDeleteTarget(choice.local!.name)} aria-label={`Xoá ${choice.local.name}`}><Check size={14} />Đã tải <Trash2 size={12} /></button> : <button className="primary-button" disabled={disabled} aria-label={`Tải ${choice.id}`} onClick={() => void setup(choice.id, true)}><Download size={14} />Tải</button>}
+                    <div className="catalog-variant-identity"><strong>{rowQuant(choice)}</strong><small>{choice.id}</small>{choice.catalog && <a href={choice.catalog.source} target="_blank" rel="noreferrer">{t("Nguồn ")}<ExternalLink size={10} /></a>}</div>
+                    <div className="catalog-variant-stat"><small>{t("Dung lượng tải")}</small><strong>{bytes == null ? "—" : downloadSize(bytes)}</strong></div>
+                    <div className="catalog-variant-stat"><small>{t("Bộ nhớ ước tính")}</small><strong>{candidateFit ? `${candidateFit.estimatedMemoryGiB.toFixed(1)} GiB` : choice.catalog ? memory(estimateMemoryBytes(choice.catalog, contextSize)) : "—"}</strong></div>
+                    <div className="catalog-variant-stat"><span className={`cookbook-fit ${candidateFit?.status ?? "unknown"}`} title={candidateFit?.reason}>{candidateFit ? fitLabels[candidateFit.status] : t("Chưa rõ")}{candidateFit?.mode === "gpu" ? " · GPU" : candidateFit?.mode === "ram" ? " · RAM" : ""}</span><small>{t("Điểm ")}{candidateFit?.score ?? "—"}{showTechnical && speed ? ` · ${speed.tokensPerSecond.toFixed(1)} token/s` : ""}</small></div>
+                    {choice.local ? <button className="secondary-button" disabled={disabled} onClick={() => setDeleteTarget(choice.local!.name)} aria-label={t("Xoá {0}", choice.local.name)}><Check size={14} />{t("Đã tải ")}<Trash2 size={12} /></button> : <button className="primary-button" disabled={disabled} aria-label={t("Tải {0}", choice.id)} onClick={() => void setup(choice.id, true)}><Download size={14} />{t("Tải")}</button>}
                     {candidateFit && <p className="catalog-variant-reason">{candidateFit.reason}</p>}
-                    {showTechnical && choice.catalog && <p className="catalog-variant-reason">{choice.catalog.parameterSize ?? "Chưa rõ tham số"} · Context tối đa {choice.catalog.maxContext?.toLocaleString("vi-VN") ?? "chưa rõ"} · {choice.catalog.metadataStatus === "partial" ? "Metadata còn thiếu" : "Metadata danh mục"}</p>}
+                    {showTechnical && choice.catalog && <p className="catalog-variant-reason">{choice.catalog.parameterSize ?? t("Chưa rõ tham số")}{t(" · Context tối đa {0} · ", choice.catalog.maxContext?.toLocaleString(locale) ?? t("chưa rõ"))}{choice.catalog.metadataStatus === "partial" ? t("Metadata còn thiếu") : t("Metadata danh mục")}</p>}
                   </li>;
                 })}</ul>
               </div>}
             </article>;
-          })}
-          {!downloadGroups.size && <p className="cookbook-empty">Không có model khớp bộ lọc.</p>}
+          })}</Fragment>)}
+          {!downloadGroups.size && <p className="cookbook-empty">{t("Không có model khớp bộ lọc.")}</p>}
         </div> : <div className="cookbook-table-wrap">
-          <table className={`cookbook-table ${showTechnical ? "" : "cookbook-table-summary"}`}><caption className="sr-only">Model Ollama/Hugging Face và đánh giá bộ nhớ</caption>
-            <thead><tr>{sortColumn("fit", "Mức phù hợp")}{sortColumn("model", "Model")}{sortColumn("memory", tab === "active" ? "VRAM" : "Ước tính GiB")}{sortColumn("params", "Params")}{sortColumn("quant", "Quant")}{sortColumn("context", "Context")}{sortColumn("speed", "Tốc độ")}{sortColumn("score", "Điểm bộ nhớ")}{sortColumn("source", "Nguồn")}<th scope="col"><span className="sr-only">Thao tác</span></th></tr></thead>
+          <table className={`cookbook-table ${showTechnical ? "" : "cookbook-table-summary"}`}><caption className="sr-only">{t("Model Ollama/Hugging Face và đánh giá bộ nhớ")}</caption>
+            <thead><tr>{sortColumn("fit", t("Mức phù hợp"))}{sortColumn("model", "Model")}{sortColumn("memory", tab === "active" ? "VRAM" : t("Ước tính GiB"))}{sortColumn("params", "Params")}{sortColumn("quant", "Quant")}{sortColumn("context", "Context")}{sortColumn("speed", t("Tốc độ"))}{sortColumn("score", t("Điểm bộ nhớ"))}{sortColumn("source", t("Nguồn"))}<th scope="col"><span className="sr-only">{t("Thao tác")}</span></th></tr></thead>
             <tbody>{shownRows.map((row) => {
               const fit = fitFor(row);
               const live = running.find((model) => model.name === row.id);
               return <tr key={row.id} className={detailId === row.id ? "is-selected" : ""}>
-                <td><span className={`cookbook-fit ${fit?.status ?? "unknown"}`} title={fit?.reason}>{fit ? fitLabels[fit.status] : "Chưa rõ"}{fit?.mode === "gpu" ? " · GPU" : fit?.mode === "ram" ? " · RAM" : ""}</span></td>
-                <td><button className="cookbook-model-name" aria-expanded={detailId === row.id} onClick={() => setDetailId(detailId === row.id ? "" : row.id)}><ModelAvatar model={row.id} /><span>{row.id}</span>{selectedModel === row.id ? <Check size={12} aria-label="Đang chọn" /> : row.local ? <span className="cookbook-installed-dot" aria-label="Đã tải" /> : null}</button></td>
+                <td><span className={`cookbook-fit ${fit?.status ?? "unknown"}`} title={fit?.reason}>{fit ? fitLabels[fit.status] : t("Chưa rõ")}{fit?.mode === "gpu" ? " · GPU" : fit?.mode === "ram" ? " · RAM" : ""}</span></td>
+                <td><button className="cookbook-model-name" aria-expanded={detailId === row.id} onClick={() => setDetailId(detailId === row.id ? "" : row.id)}><ModelAvatar model={row.id} /><span>{row.id}</span>{selectedModel === row.id ? <Check size={12} aria-label={t("Đang chọn")} /> : row.local ? <span className="cookbook-installed-dot" aria-label={t("Đã tải")} /> : null}</button><CapabilityTags ids={capabilitiesOf(row)} /></td>
                 <td>{tab === "active" ? memory(live?.sizeVramBytes) : rowMemory(row) == null ? "—" : `${rowMemory(row)!.toFixed(1)}${row.catalog ? "*" : "†"}`}</td>
                 <td className="cookbook-technical">{rowParams(row)}</td>
                 <td className="cookbook-technical">{rowQuant(row)}</td>
-                <td className="cookbook-technical" title={`Context đang chọn ${contextSize}, tối đa công bố ${row.catalog?.maxContext ?? "chưa rõ"}`}>{live?.contextLength ? `${live.contextLength / 1024}K` : `${Math.min(contextSize, row.catalog?.maxContext ?? contextSize) / 1024}K*`}</td>
-                <td className="cookbook-technical" title={observation(row) ? `Lượt chat ${observation(row)!.measuredAt}, context ${contextSize}` : "Chưa có lượt chat được ghi nhận ở context này"}>{observation(row) ? `${observation(row)!.tokensPerSecond.toFixed(1)} t/s` : "—"}</td>
-                <td title="Điểm phù hợp bộ nhớ cho chế độ đang đánh giá">{fit?.score ?? "—"}</td>
-                <td className="cookbook-technical" title={row.catalog?.downloads != null ? `${row.catalog.downloads.toLocaleString("vi-VN")} lượt tải trên Hugging Face` : "Thư viện Ollama"}>{providerOf(row.id, row.catalog) === "huggingface" ? `HF${row.catalog?.downloads != null ? ` · ${compact(row.catalog.downloads)}` : ""}` : "Ollama"}</td>
-                <td className="cookbook-row-actions">{tab === "active" ? <button className="secondary-button" aria-label={`Giải phóng ${row.id}`} disabled={disabled} onClick={() => void unload(row.id)}><Unplug size={13} />Giải phóng</button> : tab === "launch" ? <button className="secondary-button" disabled={disabled || embedding(row)} title={embedding(row) ? "Embedding dùng cho memory; chưa có luồng chat cho model này" : "Nạp và chọn cho hội thoại"} onClick={() => void setup(row.id)}>Nạp <ArrowRight size={12} /></button> : <button className="secondary-button" disabled={disabled || Boolean(row.local)} onClick={() => void setup(row.id, true)}>{row.local ? <Check size={12} /> : <Download size={12} />}{row.local ? "Đã tải" : "Tải"}</button>}{row.local && <button className="secondary-button" aria-label={`Xoá ${row.local.name}`} disabled={disabled} onClick={() => setDeleteTarget(row.local!.name)}><Trash2 size={13} />Xoá</button>}</td>
+                <td className="cookbook-technical" title={t("Context đang chọn {0}, tối đa công bố {1}", contextSize, row.catalog?.maxContext ?? t("chưa rõ"))}>{live?.contextLength ? `${live.contextLength / 1024}K` : `${Math.min(contextSize, row.catalog?.maxContext ?? contextSize) / 1024}K*`}</td>
+                <td className="cookbook-technical" title={observation(row) ? t("Lượt chat {0}, context {1}", observation(row)!.measuredAt, contextSize) : t("Chưa có lượt chat được ghi nhận ở context này")}>{observation(row) ? `${observation(row)!.tokensPerSecond.toFixed(1)} t/s` : "—"}</td>
+                <td title={t("Điểm phù hợp bộ nhớ cho chế độ đang đánh giá")}>{fit?.score ?? "—"}</td>
+                <td className="cookbook-technical" title={row.catalog?.downloads != null ? t("{0} lượt tải trên Hugging Face", row.catalog.downloads.toLocaleString(locale)) : t("Thư viện Ollama")}>{providerOf(row.id, row.catalog) === "huggingface" ? `HF${row.catalog?.downloads != null ? ` · ${compact(row.catalog.downloads)}` : ""}` : "Ollama"}</td>
+                <td className="cookbook-row-actions">{tab === "active" ? <button className="secondary-button" aria-label={t("Giải phóng {0}", row.id)} disabled={disabled} onClick={() => void unload(row.id)}><Unplug size={13} />{t("Giải phóng")}</button> : tab === "launch" ? <button className="secondary-button" disabled={disabled || embedding(row)} title={embedding(row) ? t("Embedding dùng cho memory; chưa có luồng chat cho model này") : t("Nạp và chọn cho hội thoại")} onClick={() => void setup(row.id)}>{t("Nạp ")}<ArrowRight size={12} /></button> : <button className="secondary-button" disabled={disabled || Boolean(row.local)} onClick={() => void setup(row.id, true)}>{row.local ? <Check size={12} /> : <Download size={12} />}{row.local ? t("Đã tải") : t("Tải")}</button>}{row.local && <button className="secondary-button" aria-label={t("Xoá {0}", row.local.name)} disabled={disabled} onClick={() => setDeleteTarget(row.local!.name)}><Trash2 size={13} />{t("Xoá")}</button>}</td>
               </tr>;
             })}</tbody>
           </table>
-          {shownRows.length === 0 && <p className="cookbook-empty">{tab === "active" ? "Chưa có model đang nạp." : tab === "launch" ? "Chưa có model đã tải. Mở tab Tải model để chọn." : "Không có model khớp bộ lọc."}</p>}
+          {shownRows.length === 0 && <p className="cookbook-empty">{tab === "active" ? t("Chưa có model đang nạp.") : tab === "launch" ? t("Chưa có model đã tải. Mở tab Tải model để chọn.") : t("Không có model khớp bộ lọc.")}</p>}
         </div>}
-        <p className="cookbook-table-note">Điểm 50 là sát ngân sách bộ nhớ, điểm 100 là ít nhất gấp đôi mức cần. Bấm tên model để xem lý do mức phù hợp. {showTechnical && "Tốc độ lấy từ lượt chat thực tế. Dấu — là chưa có số đo."}</p>
+        <p className="cookbook-table-note">{t("Điểm 50 là sát ngân sách bộ nhớ, điểm 100 là ít nhất gấp đôi mức cần. Bấm tên model để xem lý do mức phù hợp. ")}{showTechnical && t("Tốc độ lấy từ lượt chat thực tế. Dấu — là chưa có số đo.")}</p>
         {tab !== "download" && detail && <section className="cookbook-model-detail">
-          <div><strong>{detail.id}</strong><button aria-label="Đóng chi tiết model" onClick={() => setDetailId("")}>Đóng</button></div>
-          <p>{detailFit?.reason ?? "Model này chưa có đánh giá phần cứng trong catalog."}</p>
-          {detail.catalog && <><p>{detail.catalog.description} Capabilities: {detail.catalog.capabilities.join(" · ")}. Khả năng model không đồng nghĩa app đã có executor/đầu vào ảnh.</p><p>Nguồn {providerLabels[providerOf(detail.id, detail.catalog)]} · tải xấp xỉ {(detail.catalog.downloadBytes / 1e9).toFixed(1)} GB · kiểm tra {detail.catalog.verifiedAt} <a href={detail.catalog.source} target="_blank" rel="noreferrer">Nguồn <ExternalLink size={11} /></a></p></>}
-          {detailFit && <p>Context gợi ý: {detailFit.contextTokens / 1024}K. Đây là ước lượng, chưa phải benchmark.</p>}
+          <div><strong>{detail.id}</strong><button aria-label={t("Đóng chi tiết model")} onClick={() => setDetailId("")}>{t("Đóng")}</button></div>
+          <p>{detailFit?.reason ?? t("Model này chưa có đánh giá phần cứng trong catalog.")}</p>
+          {detail.catalog && <><p>{detail.catalog.description}{t(" Capabilities: {0}. Khả năng model không đồng nghĩa app đã có executor/đầu vào ảnh.", detail.catalog.capabilities.join(" · "))}</p><p>{t("Nguồn {0} · tải xấp xỉ {1} GB · kiểm tra ", providerLabels[providerOf(detail.id, detail.catalog)], (detail.catalog.downloadBytes / 1e9).toFixed(1))}{detail.catalog.verifiedAt} <a href={detail.catalog.source} target="_blank" rel="noreferrer">{t("Nguồn ")}<ExternalLink size={11} /></a></p></>}
+          {detailFit && <p>{t("Context gợi ý: {0}K. Đây là ước lượng, chưa phải benchmark.", detailFit.contextTokens / 1024)}</p>}
           {detailFit && <p>{detailFit.assumptions}</p>}
-          {detail.catalog && <p>Metadata: {detail.catalog.metadataStatus ?? "snapshot"} · params {detail.catalog.parameterSize ?? "chưa rõ"} · context tối đa {detail.catalog.maxContext?.toLocaleString("vi-VN") ?? "chưa rõ"} · digest {detail.catalog.digest?.slice(0, 24) ?? "chưa rõ"}.</p>}
-          {embedding(detail) && <p>Model embedding phục vụ truy xuất memory; hiện chỉ cho tải, không chọn làm model chat.</p>}
-          {liveDetail && <p>Đã nạp: {memory(liveDetail.sizeVramBytes)} VRAM · context {liveDetail.contextLength ?? "chưa xác định"}.</p>}
+          {detail.catalog && <p>{t("Metadata: {0} · params {1} · context tối đa {2} · digest {3}.", detail.catalog.metadataStatus ?? "snapshot", detail.catalog.parameterSize ?? t("chưa rõ"), detail.catalog.maxContext?.toLocaleString(locale) ?? t("chưa rõ"), detail.catalog.digest?.slice(0, 24) ?? t("chưa rõ"))}</p>}
+          {embedding(detail) && <p>{t("Model embedding phục vụ truy xuất memory; hiện chỉ cho tải, không chọn làm model chat.")}</p>}
+          {liveDetail && <p>{t("Đã nạp: {0} VRAM · context {1}.", memory(liveDetail.sizeVramBytes), liveDetail.contextLength ?? t("chưa xác định"))}</p>}
         </section>}
       </section>}
 
       {tab === "settings" && <section className="cookbook-config-section">
-        <h2>Cài đặt model</h2>
-        <div className="cookbook-setting-row"><div><strong>Ngân sách context</strong><p>Lịch sử, ghi chú Obsidian và phần trả lời dùng chung ngân sách này.</p></div><select aria-label="Ngân sách context" value={contextSize} disabled={working || chatBusy || !native} onChange={(event) => onContext(Number(event.target.value))}>{contextOptions}</select></div>
-        <div className="cookbook-setting-row"><div><strong>Thư mục model</strong><p>{hw?.modelDirectory ?? "Chưa xác định"}{hw?.modelDirectorySource === "default-estimate" ? " · đường dẫn mặc định ước lượng" : ""}</p></div></div>
-        <div className="cookbook-setting-row"><div><strong>Cấu hình phát hiện</strong><p>{hw?.cpu ?? "CPU chưa xác định"}</p>{hw?.notes.map((note) => <p key={note}>{note}</p>)}</div></div>
+        <h2>{t("Cài đặt model")}</h2>
+        <div className="cookbook-setting-row"><div><strong>{t("Ngân sách context")}</strong><p>{t("Lịch sử, ghi chú Obsidian và phần trả lời dùng chung ngân sách này.")}</p></div><select aria-label={t("Ngân sách context")} value={contextSize} disabled={working || chatBusy || !native} onChange={(event) => onContext(Number(event.target.value))}>{contextOptions}</select></div>
+        <div className="cookbook-setting-row"><div><strong>{t("Thư mục model")}</strong><p>{hw?.modelDirectory ?? t("Chưa xác định")}{hw?.modelDirectorySource === "default-estimate" ? t(" · đường dẫn mặc định ước lượng") : ""}</p></div></div>
+        <div className="cookbook-setting-row"><div><strong>{t("Cấu hình phát hiện")}</strong><p>{hw?.cpu ?? t("CPU chưa xác định")}</p>{hw?.notes.map((note) => <p key={note}>{tr(note)}</p>)}</div></div>
       </section>}
       </>}
     </div>
-    {deleteTarget && tab !== "airllm" && <div className="cookbook-delete-confirm" role="group" aria-label="Xác nhận xoá model">
-      <p>Xoá <strong>{deleteTarget}</strong> khỏi máy? Cần tải lại để dùng model này.</p>
-      <button autoFocus className="secondary-button" disabled={working} onClick={() => setDeleteTarget("")}>Huỷ</button>
-      <button className="secondary-button" disabled={disabled} onClick={() => void remove(deleteTarget)}>{working ? "Đang xoá…" : "Xác nhận xoá"}</button>
+    {deleteTarget && tab !== "airllm" && <div className="cookbook-delete-confirm" role="group" aria-label={t("Xác nhận xoá model")}>
+      <p>{t("Xoá ")}<strong>{deleteTarget}</strong>{t(" khỏi máy? Cần tải lại để dùng model này.")}</p>
+      <button autoFocus className="secondary-button" disabled={working} onClick={() => setDeleteTarget("")}>{t("Huỷ")}</button>
+      <button className="secondary-button" disabled={disabled} onClick={() => void remove(deleteTarget)}>{working ? t("Đang xoá…") : t("Xác nhận xoá")}</button>
     </div>}
-    {tab !== "airllm" && <footer className="cookbook-statusbar"><button onClick={onSetup} title="Mở thiết lập Ollama"><span className={`cookbook-dot ${snapshot?.ollamaAvailable ? "connected" : ""}`} />{connectionStatus}</button><button onClick={onChat}>{selectedModel || "Về hội thoại"}{selectedModel && <span> · {selectedReady ? "đã nạp" : "chưa nạp"}</span>}<ArrowRight size={11} /></button></footer>}
+    {tab !== "airllm" && <footer className="cookbook-statusbar"><button onClick={onSetup} title={t("Mở thiết lập Ollama")}><span className={`cookbook-dot ${snapshot?.ollamaAvailable ? "connected" : ""}`} />{connectionStatus}</button><button onClick={onChat}>{selectedModel || t("Về hội thoại")}{selectedModel && <span> · {selectedReady ? t("đã nạp") : t("chưa nạp")}</span>}<ArrowRight size={11} /></button></footer>}
   </section>;
 }

@@ -30,7 +30,7 @@ pub struct CatalogModel{
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct CatalogSnapshot{models:Vec<CatalogModel>,updated_at:String,source:String,#[serde(default)]warnings:Vec<String>}
-#[derive(Clone)]struct Tag{family:String,tag:String,context:Option<u64>,capabilities:Vec<String>}
+#[derive(Clone)]struct Tag{family:String,tag:String,context:Option<u64>,capabilities:Vec<String>,text_only:bool}
 
 fn bundled()->Result<CatalogSnapshot,String>{
     let mut value:CatalogSnapshot=serde_json::from_str(include_str!("../../src/data/model-catalog.json")).map_err(|_|"Danh mục đi kèm không hợp lệ")?;
@@ -112,10 +112,15 @@ async fn read_family_tags(client: &reqwest::Client, family: String, edition: Opt
         let max_context=context.captures(&nearby).and_then(|caps|{let value:f64=caps[1].parse().ok()?;let multiplier=match caps[2].to_lowercase().as_str(){"k"=>1024.,"m"=>1_048_576.,_=>1.};Some((value*multiplier)as u64)});
         let words:HashSet<String>=nearby.split_whitespace().map(|word|word.to_lowercase()).collect();
         let capabilities=["tools","thinking","vision","embedding","audio"].iter().filter(|capability|words.contains(**capability)).map(|s|s.to_string()).collect();
-        tags.push(Tag{family:family.clone(),tag,context:max_context,capabilities});
+        tags.push(Tag{family:family.clone(),tag,context:max_context,capabilities,text_only:text_only(&nearby)});
         if tags.len() >= if edition.is_some() { 32 } else { 6 } { break; }
     }
     tags.sort_by_key(|tag|tag.tag=="latest");Ok(tags)
+}
+/// The tags page lists each size's inputs ("Text input", "Text, Image input"). The model page only
+/// has the family's abilities: gemma3 reads images, but its 1b and 270m sizes do not.
+fn text_only(nearby: &str) -> bool {
+    Regex::new(r"(?i)([a-z]+(?:, *[a-z]+)*)\s+input\b").unwrap().captures(nearby).is_some_and(|inputs| !inputs[1].to_lowercase().contains("image"))
 }
 fn parameter_count(value:&str)->Option<f64>{let re=Regex::new(r"(?i)^([0-9]+(?:\.[0-9]+)?)\s*([bm])$").unwrap();let captures=re.captures(value)?;let number:f64=captures[1].parse().ok()?;Some(number*if captures[2].eq_ignore_ascii_case("b"){1e9}else{1e6})}
 async fn tag_metadata(client:&reqwest::Client,tag:Tag)->Result<CatalogModel,String>{
@@ -146,6 +151,7 @@ async fn tag_metadata(client:&reqwest::Client,tag:Tag)->Result<CatalogModel,Stri
             if pattern.is_match(&page) && !capabilities.iter().any(|old|old==capability){capabilities.push(capability.to_string());}
         }
     }
+    if tag.text_only { capabilities.retain(|capability| capability != "vision"); }
     let digest=digest.or_else(||Some(format!("sha256:{:x}",Sha256::digest(&bytes))));
     Ok(CatalogModel{id:id.clone(),name:id.clone(),download_bytes:download,weight_bytes:Some(weights),quantization,parameter_count:parameter_size.as_deref().and_then(parameter_count),parameter_size,max_context:tag.context,capabilities,description:format!("Tag thực {id} trong thư viện Ollama."),source,verified_at:Utc::now().to_rfc3339(),digest,metadata_status:if verified{"verified"}else{"partial"}.into(),provider:Some("ollama".into()),downloads:None})
 }
@@ -298,6 +304,13 @@ mod tests{
         assert_eq!(quant_edition("8b-thinking-fp16"), Some("8b-thinking"));
         assert_eq!(quant_edition("q4_K_M"), Some(""));
         assert_eq!(quant_edition("8b"), None);
+    }
+
+    #[test]
+    fn inputs_come_from_each_size() {
+        assert!(text_only("gemma3:1b 97558784bdc9 • 806MB • 32K context window • Text input • 2 months ago"));
+        assert!(!text_only("gemma3:4b a2af6cc3eb7f • 3.3GB • 128K context window • Text, Image input • 2 months ago"));
+        assert!(!text_only("gemma3:4b • 3.3GB"), "unknown inputs keep the family's abilities");
     }
 
     #[test]

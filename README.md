@@ -52,6 +52,8 @@ Mở Ollama tại `127.0.0.1:11434`, tải một model, rồi chạy `npm run ta
 - Chọn vault trong Cài đặt. Bật **Bộ nhớ cho vault** để tự ghi memory vào `LimMemory/` sau hội thoại; có thêm/sửa/ghim/quên, nguồn/lịch sử và tùy chọn dùng/tự ghi nhớ độc lập. Ghi chú ngoài thư mục này vẫn chỉ đọc. Chi tiết: [Memory v1](docs/memory-v1.md). Mục **Cài đặt → Bộ nhớ Obsidian** có hàng **Ứng dụng Obsidian**: **Kiểm tra** tìm Obsidian trên máy (thư mục cài mặc định hoặc chương trình đăng ký liên kết `obsidian://`), **Cài** cài Obsidian cho người dùng hiện tại qua WinGet (`Obsidian.Obsidian`), **Mở Obsidian** mở ứng dụng lần đầu để nó đăng ký vault.
 - Context mặc định 4K, chọn được 4K–128K theo mức tối đa model hỗ trợ (đọc từ Ollama). Ngân sách tính theo token ước lượng (~3 byte/token). Khi hội thoại vượt 75% chỗ trống, model tự tóm tắt các lượt cũ (auto-compact); có nút "Thu gọn ngay". Transcript gốc vẫn được giữ.
 - Một giới hạn output dùng chung cho suy nghĩ và trả lời; hết giới hạn thì tin dừng ở trạng thái "đã dừng" với nút **Tiếp tục** (model Qwen suy nghĩ tiếp đúng mạch cũ).
+- Giao diện có tiếng Việt và tiếng Anh, đổi bằng nút ở cuối sidebar (chữ trong `src/data/en.json`, thông báo từ lõi và plugin trong `src/data/en-core.json`; thông báo chưa có bản dịch hiện tiếng Việt). Kiểm tra bằng `npm run test:i18n`.
+- Cookbook chia model theo nhóm Vision, Audio, Thinking, Tools, Embedding và ghi tag khả năng dưới từng model.
 - Cookbook có tab Active/Launch/Download/Dependencies/Settings và bảng model compact. Đọc cấu hình Windows, gợi ý theo RAM/VRAM, tìm/lọc/sắp xếp catalog và model đã cài. Download tải tag Ollama và báo tiến độ từng layer; Launch nạp/xác nhận trước khi chọn cho chat. Có ngắt yêu cầu và giải phóng model. [Hướng dẫn Cookbook](docs/cookbook.md).
 - Catalog kèm app có 67 tag từ 20 family, metadata registry đã xác minh và cache/cập nhật online. Bảng đánh giá Auto/RAM/GPU, FIT SCORE phù hợp bộ nhớ và SPEED quan sát từ lượt chat khi có dữ liệu. [Nguồn và công thức](docs/model-catalog.md). `npm run catalog:refresh` thu thập snapshot metadata mới, không tải weights.
 
@@ -60,7 +62,7 @@ Mở Ollama tại `127.0.0.1:11434`, tải một model, rồi chạy `npm run ta
 - Hội thoại, tạo/chuyển phiên, tìm phiên và ghi chú, đính kèm tệp .txt/.md, sao chép tin nhắn.
 - Tạo/sửa ghi chú cục bộ, soạn báo cáo từ Obsidian và duyệt thay đổi Markdown, cấu hình Ollama/context/vault và sáng/tối.
 - Bố cục lấy cảm hứng từ Odysseus: sidebar thu gọn, lịch sử phiên ngay bên trái, chat rộng và composer gọn. Điều hướng gồm Hội thoại, Bộ nhớ, Cookbook, Plugin và Cài đặt.
-- Cookbook, Bộ nhớ, Plugin và Cài đặt mở thành cửa sổ nổi trong app: kéo, đổi kích thước, thu gọn về dock và phóng to/khôi phục. Chat là vùng chính; chọn Hội thoại thu gọn các cửa sổ đang mở. Đóng cửa sổ không hủy công việc nền.
+- Cookbook, Bộ nhớ, Plugin và Cài đặt mở thành trang lấp đầy vùng làm việc, mỗi lần một trang; chọn Hội thoại để về chat. Nút **Tách thành cửa sổ** biến trang thành cửa sổ nổi (kéo, đổi kích thước, thu gọn về dock, phóng to) và **Đưa về trang** làm ngược lại. Đóng trang hoặc cửa sổ không hủy công việc nền.
 - Logo hình học riêng dùng trong UI, favicon và icon Tauri; vector gốc tại `public/logo.svg` và `public/app-icon.svg`.
 - Ghi chú cục bộ và tùy chọn giao diện dùng localStorage; hội thoại native có SQLite làm nguồn chính.
 - Chọn **Chat** hoặc **Agent** ở ô soạn tin. **Tìm web** là tuỳ chọn riêng của hội thoại và dùng được ở cả hai chế độ. **Agent → Nguồn của phiên** đọc nguồn từ dịch vụ đã kết nối và xin duyệt từng thao tác gửi.

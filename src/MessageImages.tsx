@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { core } from "./core";
+import { t } from "./i18n";
 
 // Images already fetched this session, by "messageId/index".
 const fetched = new Map<string, string>();
@@ -26,11 +27,11 @@ export function MessageImages({ messageId, count, urls }: { messageId: string; c
   return (
     <div className="message-images">
       {shown.map((url, index) => url
-        ? <button key={index} type="button" className="message-image" title="Xem ảnh lớn" onClick={() => setLarge(url)}><img src={url} alt={`Ảnh ${index + 1}`} /></button>
-        : <div key={index} className="message-image message-image-loading" aria-label="Đang tải ảnh" />)}
+        ? <button key={index} type="button" className="message-image" title={t("Xem ảnh lớn")} onClick={() => setLarge(url)}><img src={url} alt={t("Ảnh {0}", index + 1)} /></button>
+        : <div key={index} className="message-image message-image-loading" aria-label={t("Đang tải ảnh")} />)}
       {large && (
-        <button type="button" className="image-viewer" aria-label="Đóng ảnh" onClick={() => setLarge(null)}>
-          <img src={large} alt="Ảnh đã gửi" />
+        <button type="button" className="image-viewer" aria-label={t("Đóng ảnh")} onClick={() => setLarge(null)}>
+          <img src={large} alt={t("Ảnh đã gửi")} />
         </button>
       )}
     </div>

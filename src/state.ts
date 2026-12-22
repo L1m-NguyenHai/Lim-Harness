@@ -1,3 +1,5 @@
+import { t } from "./i18n.ts";
+
 export type Page = "chat" | "memory" | "plugins" | "cookbook" | "settings";
 export type ChatMetrics = {
   outputTokens?: number;
@@ -145,7 +147,7 @@ export function readState(): { state: State; error: string } {
     return {
       state: initialState(),
       error:
-        "Không đọc được dữ liệu cục bộ. Bạn vẫn có thể thử giao diện; dữ liệu cũ chưa bị ghi đè.",
+        t("Không đọc được dữ liệu cục bộ. Bạn vẫn có thể thử giao diện; dữ liệu cũ chưa bị ghi đè."),
     };
   }
 }

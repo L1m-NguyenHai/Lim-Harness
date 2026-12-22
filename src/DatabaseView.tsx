@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { core, type DatabaseSchema, type DbTable, type MemorySnapshot } from "./core";
+import { locale, t } from "./i18n";
 
 type Tab = "schema" | "diagram" | "data";
-const categoryLabel: Record<string, string> = { preference: "Sở thích", personal: "Cá nhân", work: "Công việc" };
+const categoryLabel: Record<string, string> = { preference: t("Sở thích"), personal: t("Cá nhân"), work: t("Công việc") };
 
 /** Settings → Kho bộ nhớ → Xem cấu trúc DB: the app database (harness.sqlite3) as a schema
  *  list, a relation diagram, and the memories of the store in use. Structure only, no row data
@@ -24,13 +25,13 @@ export function DatabaseView() {
 
   return (
     <div className="db-view">
-      <div className="db-tabs" role="tablist" aria-label="Cấu trúc cơ sở dữ liệu">
-        {([["schema", "Lược đồ"], ["diagram", "Sơ đồ quan hệ"], ["data", "Dữ liệu bộ nhớ"]] as [Tab, string][]).map(([id, label]) =>
+      <div className="db-tabs" role="tablist" aria-label={t("Cấu trúc cơ sở dữ liệu")}>
+        {([["schema", t("Lược đồ")], ["diagram", t("Sơ đồ quan hệ")], ["data", t("Dữ liệu bộ nhớ")]] as [Tab, string][]).map(([id, label]) =>
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}
-        <button className="db-refresh" onClick={() => void load()}>Tải lại</button>
+        <button className="db-refresh" onClick={() => void load()}>{t("Tải lại")}</button>
       </div>
       {error && <p className="memory-error" role="alert">{error}</p>}
-      {!schema && !error && <p role="status">Đang đọc cơ sở dữ liệu…</p>}
+      {!schema && !error && <p role="status">{t("Đang đọc cơ sở dữ liệu…")}</p>}
       {schema && tab === "schema" && <SchemaList schema={schema} />}
       {schema && tab === "diagram" && <RelationDiagram tables={schema.tables} />}
       {tab === "data" && <MemoryData snapshot={memories} />}
@@ -40,12 +41,12 @@ export function DatabaseView() {
 
 function SchemaList({ schema }: { schema: DatabaseSchema }) {
   return <>
-    <p className="db-path">{schema.path} · {schema.tables.length} bảng · {schema.encrypted ? "mã hoá SQLCipher (AES-256), khoá trong Windows Credential Manager" : "chưa mã hoá"}</p>
+    <p className="db-path">{schema.path}{t(" · {0} bảng · ", schema.tables.length)}{schema.encrypted ? t("mã hoá SQLCipher (AES-256), khoá trong Windows Credential Manager") : t("chưa mã hoá")}</p>
     <div className="db-tables">
       {schema.tables.map((table) => <article key={table.name} className="db-table">
-        <header><strong>{table.name}</strong><span>{table.rows.toLocaleString("vi-VN")} dòng</span></header>
+        <header><strong>{table.name}</strong><span>{table.rows.toLocaleString(locale)}{t(" dòng")}</span></header>
         <table>
-          <thead><tr><th>Cột</th><th>Kiểu</th><th>Ràng buộc</th></tr></thead>
+          <thead><tr><th>{t("Cột")}</th><th>{t("Kiểu")}</th><th>{t("Ràng buộc")}</th></tr></thead>
           <tbody>{table.columns.map((column) => {
             const fk = table.foreignKeys.find((key) => key.column === column.name);
             return <tr key={column.name}>
@@ -114,9 +115,9 @@ function RelationDiagram({ tables }: { tables: DbTable[] }) {
   })).filter((link): link is { id: string; d: string } => !!link);
 
   return <div className="db-diagram">
-    <svg width={layout.width} height={layout.height + 18} viewBox={`0 0 ${layout.width} ${layout.height + 18}`} role="img" aria-label="Sơ đồ quan hệ giữa các bảng">
+    <svg width={layout.width} height={layout.height + 18} viewBox={`0 0 ${layout.width} ${layout.height + 18}`} role="img" aria-label={t("Sơ đồ quan hệ giữa các bảng")}>
       <defs><marker id="db-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" className="db-arrow-head" /></marker></defs>
-      {layout.standaloneX !== null && <text x={layout.standaloneX} y={layout.height + 12} className="db-note">Bảng không có khoá ngoại</text>}
+      {layout.standaloneX !== null && <text x={layout.standaloneX} y={layout.height + 12} className="db-note">{t("Bảng không có khoá ngoại")}</text>}
       {links.map((link) => <path key={link.id} d={link.d} className="db-link" markerEnd="url(#db-arrow)" />)}
       {tables.map((table) => {
         const box = layout.boxes.get(table.name);
@@ -133,24 +134,24 @@ function RelationDiagram({ tables }: { tables: DbTable[] }) {
         </g>;
       })}
     </svg>
-    <p className="db-legend">🔑 khoá chính · ↗ khoá ngoại (mũi tên chỉ tới bảng được tham chiếu) · số góc phải: số dòng</p>
+    <p className="db-legend">{t("🔑 khoá chính · ↗ khoá ngoại (mũi tên chỉ tới bảng được tham chiếu) · số góc phải: số dòng")}</p>
   </div>;
 }
 
 function MemoryData({ snapshot }: { snapshot: MemorySnapshot | null }) {
-  if (!snapshot) return <p>Chưa có kho bộ nhớ đang dùng.</p>;
-  const store = snapshot.store === "database" ? "Kho DB của app (bảng memories)" : snapshot.store === "obsidian" ? "Kho Obsidian (LimMemory/facts)" : "Chưa có kho";
+  if (!snapshot) return <p>{t("Chưa có kho bộ nhớ đang dùng.")}</p>;
+  const store = snapshot.store === "database" ? t("Kho DB của app (bảng memories)") : snapshot.store === "obsidian" ? t("Kho Obsidian (LimMemory/facts)") : t("Chưa có kho");
   const groups = new Map<string, typeof snapshot.records>();
   for (const record of snapshot.records) (groups.get(record.category) ?? groups.set(record.category, []).get(record.category)!).push(record);
   return <>
-    <p className="db-path">{store} · {snapshot.records.filter((r) => r.status === "active").length} ghi nhớ đang dùng, {snapshot.records.filter((r) => r.status !== "active").length} đã quên</p>
-    {snapshot.records.length === 0 && <p>Chưa có ghi nhớ nào. Sau mỗi câu trả lời hoàn tất, Lim tự trích điều cần nhớ khi model rảnh.</p>}
+    <p className="db-path">{store}{t(" · {0} ghi nhớ đang dùng, {1} đã quên", snapshot.records.filter((r) => r.status === "active").length, snapshot.records.filter((r) => r.status !== "active").length)}</p>
+    {snapshot.records.length === 0 && <p>{t("Chưa có ghi nhớ nào. Sau mỗi câu trả lời hoàn tất, Lim tự trích điều cần nhớ khi model rảnh.")}</p>}
     {[...groups].map(([category, records]) => <section key={category} className="db-memory-group">
       <h3>{categoryLabel[category] ?? category} <span>{records.length}</span></h3>
       {records.map((record) => <article key={record.id} className={`db-memory ${record.status !== "active" ? "retracted" : ""}`}>
-        <header><strong>{record.title}</strong>{record.pinned && <span className="db-badge pk">Ghim</span>}{record.status !== "active" && <span className="db-badge">Đã quên</span>}</header>
+        <header><strong>{record.title}</strong>{record.pinned && <span className="db-badge pk">Ghim</span>}{record.status !== "active" && <span className="db-badge">{t("Đã quên")}</span>}</header>
         <p>{record.content}</p>
-        <small>Cập nhật {new Date(record.updatedAt).toLocaleString("vi-VN")} · {record.sources.length} nguồn từ {new Set(record.sources.map((s) => s.sessionId)).size} phiên · {record.history.length} phiên bản cũ</small>
+        <small>{t("Cập nhật {0} · {1} nguồn từ {2} phiên · {3} phiên bản cũ", new Date(record.updatedAt).toLocaleString(locale), record.sources.length, new Set(record.sources.map((s) => s.sessionId)).size, record.history.length)}</small>
       </article>)}
     </section>)}
   </>;

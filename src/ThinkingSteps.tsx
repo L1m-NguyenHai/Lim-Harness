@@ -1,9 +1,10 @@
 import { Brain, ChevronDown } from "lucide-react";
 import type { ThinkingStep } from "./thinking-steps";
+import { t } from "./i18n";
 
 /** Thinking steps share the compact activity timeline. */
 export function ThinkingSteps({ steps, live }: { steps: ThinkingStep[]; live: boolean }) {
-  return <ol className="thinking-steps" aria-label="Các bước suy nghĩ">
+  return <ol className="thinking-steps" aria-label={t("Các bước suy nghĩ")}>
     {steps.map((step, index) => {
       const current = live && index === steps.length - 1;
       const label = <><Brain size={14} aria-hidden="true" /><span className="activity-step-title">{step.title}</span></>;
