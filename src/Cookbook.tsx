@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowRight, ArrowUp, AudioLines, Brain, Check, ChevronDown, Cpu, Download, Eye, ExternalLink, Flame, Globe, HardDrive, Layers3, RefreshCw, Search, Settings, Square, Trash2, Unplug, Waypoints, Wrench, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, AudioLines, Brain, Check, ChevronDown, Cpu, Download, Eye, ExternalLink, Flame, FlaskConical, Globe, HardDrive, Layers3, RefreshCw, Search, Settings, Square, Trash2, Unplug, Waypoints, Wrench, X } from "lucide-react";
 import { CONTEXT_SIZES, native } from "./core";
 import { ChatGptSettings } from "./ChatGptSettings";
 import { ProviderSettings } from "./ProviderSettings";
+import { DecisionLab } from "./DecisionLab";
 import { AirllmLab, type AirllmControls } from "./Airllm";
 import { cookbook } from "./cookbook-api";
 import type { CookbookSnapshot, InstalledModel, SetupEvent } from "./cookbook-api";
@@ -23,6 +24,7 @@ const tabs = [
   { id: "download", label: t("Tải model"), icon: Download },
   { id: "subscriptions", label: t("Gói AI"), icon: Globe },
   { id: "airllm", label: "AirLLM", icon: Layers3 },
+  { id: "lab", label: t("Phòng thử"), icon: FlaskConical },
   { id: "settings", label: t("Cài đặt"), icon: Settings },
 ] as const;
 export type CookbookTab = typeof tabs[number]["id"];
@@ -97,7 +99,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
       if (alive.current) {
         setSnapshot(result);
         setError(result.error ?? "");
-        onInventory(result.ollamaAvailable, result.models.map(({ name }) => name));
+        onInventory(result.ollamaAvailable, result.models.filter(({ decision }) => !decision).map(({ name }) => name));
       }
     } catch (failure) {
       if (alive.current) setError(tr(String(failure)));
@@ -338,6 +340,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
         <ChatGptSettings visible={visible} modelError={subscriptionModelError} onConnectionChange={onSubscriptionsChanged} />
         <ProviderSettings visible={visible} modelError={providerModelError} onConnectionChange={onSubscriptionsChanged} />
       </div>
+        : tab === "lab" ? <DecisionLab visible={visible} installed={installed.filter(({ decision }) => decision).map(({ name }) => name)} onChanged={() => void refresh()} />
         : tab === "airllm" ? <AirllmLab lab={lab} chatBusy={chatBusy} onSetup={onSetup} /> : <>
       {!native && <p className="cookbook-callout">{t("Mở ứng dụng desktop để đọc cấu hình máy, tải và nạp model.")}</p>}
       {error && <p className="cookbook-callout cookbook-error" role="alert">{error}</p>}
@@ -479,7 +482,7 @@ export default function Cookbook({ lab, visible, tab, selectedModel, contextSize
                 <td className="cookbook-technical" title={observation(row) ? t("Lượt chat {0}, context {1}", observation(row)!.measuredAt, contextSize) : t("Chưa có lượt chat được ghi nhận ở context này")}>{observation(row) ? `${observation(row)!.tokensPerSecond.toFixed(1)} t/s` : "—"}</td>
                 <td title={t("Điểm phù hợp bộ nhớ cho chế độ đang đánh giá")}>{fit?.score ?? "—"}</td>
                 <td className="cookbook-technical" title={row.catalog?.downloads != null ? t("{0} lượt tải trên Hugging Face", row.catalog.downloads.toLocaleString(locale)) : t("Thư viện Ollama")}>{providerOf(row.id, row.catalog) === "huggingface" ? `HF${row.catalog?.downloads != null ? ` · ${compact(row.catalog.downloads)}` : ""}` : "Ollama"}</td>
-                <td className="cookbook-row-actions">{tab === "active" ? <button className="secondary-button" aria-label={t("Giải phóng {0}", row.id)} disabled={disabled} onClick={() => void unload(row.id)}><Unplug size={13} />{t("Giải phóng")}</button> : tab === "launch" ? <button className="secondary-button" disabled={disabled || embedding(row)} title={embedding(row) ? t("Embedding dùng cho memory; chưa có luồng chat cho model này") : t("Nạp và chọn cho hội thoại")} onClick={() => void setup(row.id)}>{t("Nạp ")}<ArrowRight size={12} /></button> : <button className="secondary-button" disabled={disabled || Boolean(row.local)} onClick={() => void setup(row.id, true)}>{row.local ? <Check size={12} /> : <Download size={12} />}{row.local ? t("Đã tải") : t("Tải")}</button>}{row.local && <button className="secondary-button" aria-label={t("Xoá {0}", row.local.name)} disabled={disabled} onClick={() => setDeleteTarget(row.local!.name)}><Trash2 size={13} />{t("Xoá")}</button>}</td>
+                <td className="cookbook-row-actions">{tab === "active" ? <button className="secondary-button" aria-label={t("Giải phóng {0}", row.id)} disabled={disabled} onClick={() => void unload(row.id)}><Unplug size={13} />{t("Giải phóng")}</button> : tab === "launch" ? <button className="secondary-button" disabled={disabled || embedding(row) || !!row.local?.decision} title={row.local?.decision ? t("Model quyết định dùng trong Phòng thử, không trò chuyện được") : embedding(row) ? t("Embedding dùng cho memory; chưa có luồng chat cho model này") : t("Nạp và chọn cho hội thoại")} onClick={() => void setup(row.id)}>{t("Nạp ")}<ArrowRight size={12} /></button> : <button className="secondary-button" disabled={disabled || Boolean(row.local)} onClick={() => void setup(row.id, true)}>{row.local ? <Check size={12} /> : <Download size={12} />}{row.local ? t("Đã tải") : t("Tải")}</button>}{row.local && <button className="secondary-button" aria-label={t("Xoá {0}", row.local.name)} disabled={disabled} onClick={() => setDeleteTarget(row.local!.name)}><Trash2 size={13} />{t("Xoá")}</button>}</td>
               </tr>;
             })}</tbody>
           </table>

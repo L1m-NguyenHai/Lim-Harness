@@ -127,7 +127,7 @@ async fn choose(ollama: &Ollama, model: Option<&str>) -> Result<String, String> 
     if let Some(model) = model.filter(|value| !value.trim().is_empty()) {
         return validate_model(model).map(str::to_string);
     }
-    let names = ollama.model_names().await?;
+    let names = ollama.answering_model_names().await?;
     match names.as_slice() {
         [model] => Ok(model.clone()),
         [] => Err("Ollama chưa có model. Hãy tải model hỗ trợ công cụ.".into()),
@@ -526,7 +526,7 @@ impl Interactive {
             }
             Command::Models => {
                 // Ollama on this machine, then every connected provider; one that fails is named.
-                let mut rows: Vec<(String, String)> = match self.ollama.model_names().await {
+                let mut rows: Vec<(String, String)> = match self.ollama.answering_model_names().await {
                     Ok(names) => names.into_iter().map(|n| (n.clone(), format!("Ollama · {n}"))).collect(),
                     Err(_) => Vec::new(),
                 };
@@ -899,7 +899,7 @@ async fn app() -> Result<u8, String> {
         ["memory", rest @ ..] => memory::command(rest, &root(args.workspace.as_deref())?, ollama.client()).await,
         ["mcp", rest @ ..] => mcp::run(rest, &root(args.workspace.as_deref())?, ollama.client().clone()).await,
         ["models"] | ["doctor"] => {
-            let names = ollama.model_names().await?;
+            let names = ollama.answering_model_names().await?;
             if cmd[0] == "doctor" {
                 println!("Ollama sẵn sàng ở {BASE} · {} model", names.len());
             } else {

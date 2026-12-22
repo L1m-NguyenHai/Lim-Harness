@@ -74,6 +74,8 @@ pub const BUNDLED: &[Bundled] = &[
         // panel.js is built from plugins/diagram/src (npm run build:diagram).
         files: &[("panel.html", include_str!("../../../plugins/diagram/panel.html")), ("panel.js", include_str!("../../../plugins/diagram/panel.js")), ("NOTICES.txt", include_str!("../../../plugins/diagram/NOTICES.txt"))],
     },
+    Bundled { id: "kev", manifest: include_str!("../../../plugins/kev/plugin.json"), source: include_str!("../../../plugins/kev/main.js"), icon: include_str!("../../../plugins/kev/icon.svg"), files: &[] },
+    Bundled { id: "jev", manifest: include_str!("../../../plugins/jev/plugin.json"), source: include_str!("../../../plugins/jev/main.js"), icon: include_str!("../../../plugins/jev/icon.svg"), files: &[] },
     Bundled { id: "papers", manifest: include_str!("../../../plugins/papers/plugin.json"), source: include_str!("../../../plugins/papers/main.js"), icon: include_str!("../../../plugins/papers/icon.svg"), files: &[] },
     Bundled { id: "github", manifest: include_str!("../../../plugins/github/plugin.json"), source: include_str!("../../../plugins/github/main.js"), icon: include_str!("../../../plugins/github/icon.svg"), files: &[] },
     Bundled { id: "discord", manifest: include_str!("../../../plugins/discord/plugin.json"), source: include_str!("../../../plugins/discord/main.js"), icon: include_str!("../../../plugins/discord/icon.svg"), files: &[] },
@@ -91,6 +93,19 @@ pub const BUNDLED: &[Bundled] = &[
 ];
 
 const BUNDLED_MARK: &str = ".bundled";
+
+/// A decision model as the app calls it.
+#[derive(Clone)]
+pub struct DecisionModel {
+    pub plugin: String,
+    pub name: String,
+    pub url: String,
+    pub model: String,
+    /// The person chose the GPU (setting `device`); the CPU otherwise.
+    pub gpu: bool,
+    /// None: the service needs no key. Empty: it does and none is set.
+    pub key: Option<String>,
+}
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -613,6 +628,28 @@ impl PluginHost {
             .filter(|id| !state.disabled.contains(id))
             .filter_map(|id| self.load(&id).ok())
             .flat_map(|(manifest, _)| manifest.agents.into_iter().map(move |agent| (manifest.id.clone(), agent)))
+            .collect()
+    }
+
+    /// Decision models of enabled plugins, with the person's settings applied.
+    pub fn decisions(&self) -> Vec<DecisionModel> {
+        let state = self.state();
+        self.installed_ids()
+            .into_iter()
+            .filter(|id| !state.disabled.contains(id))
+            .filter_map(|id| self.load(&id).ok())
+            .filter_map(|(manifest, _)| {
+                let decision = manifest.decision.clone()?;
+                let set = |key: &str| self.stored(&manifest.id, key).as_str().map(str::to_string);
+                Some(DecisionModel {
+                    model: set("model").unwrap_or(decision.model),
+                    gpu: set("device").is_some_and(|d| d == "GPU"),
+                    key: (!decision.key.is_empty()).then(|| self.secrets.get(&secrets::name(&manifest.id, &decision.key)).ok().flatten().unwrap_or_default()),
+                    url: decision.url,
+                    plugin: manifest.id,
+                    name: manifest.name,
+                })
+            })
             .collect()
     }
 

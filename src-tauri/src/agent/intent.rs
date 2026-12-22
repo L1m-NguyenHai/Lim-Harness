@@ -324,9 +324,24 @@ pub(crate) fn mostly_from(query: &str, question: &str, site: &str) -> bool {
 /// The decision for this turn (see "Decision" above): the decision model, on the CPU so it
 /// stays loaded beside the chat model; if it is not installed or fails, the chat model itself
 /// with the same prompt. None when neither answers.
-pub(crate) async fn decide(runtime: &crate::runtime::Runtime, model: &str, thinks: bool, context_size: usize, question: &str, history: &[(String, String)]) -> Option<Intent> {
+///
+/// With a plugin's model in the decision slot (crate::decision), that model picks the action and
+/// the kind, and the models here (the chat model first) only write what it cannot: the stand-alone
+/// message of a follow-up, and the subject and query of a look-up.
+pub(crate) async fn decide(runtime: &crate::runtime::Runtime, session: &str, model: &str, thinks: bool, context_size: usize, question: &str, history: &[(String, String)]) -> Option<Intent> {
+    let mut slot: Option<Intent> = None;
     let shown = history.iter().map(|(u, a)| format!("{u}\n{a}")).collect::<Vec<_>>().join("\n");
-    let chosen = runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
+    let chosen = own_decision_model(runtime);
+    if history.is_empty() {
+        // Nothing to write for a request that looks nothing up: the 3B model is not asked at all.
+        if let Some(choice) = crate::decision::read(runtime, session, question).await {
+            let intent = Intent { action: choice.action, kind: choice.kind, needs_current_info: choice.current, ..Default::default() };
+            if !intent.looks_up() {
+                return Some(intent);
+            }
+            slot = Some(intent);
+        }
+    }
     let decider_thinks = crate::runtime::model_show(runtime, &chosen).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let mut candidates = Vec::new();
     if !crate::privacy::online(&chosen) {
@@ -337,6 +352,12 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, model: &str, think
     if !crate::privacy::online(model) {
         candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
     }
+    // With the slot in use the chat model writes, and the 3B one stays out: Ollama keeps three
+    // models, and the chat, the slot's and the embedding one are three. A fourth pushed the chat
+    // model out in the middle of a turn (measured 2026-12-23: over a minute to load it back).
+    if crate::decision::in_use(runtime) {
+        candidates.reverse();
+    }
     for (decider, decider_thinks, options) in candidates {
         // A follow-up is first rewritten to stand alone; the decision never sees the earlier turns.
         let rewritten = if history.is_empty() {
@@ -345,15 +366,44 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, model: &str, think
             let reply = structured(runtime, &decider, decider_thinks, options.clone(), crate::agent::rewrite_system(), crate::agent::rewrite_schema(), &crate::agent::decision_user(question, history)).await;
             reply.and_then(|r| r["message"].as_str().and_then(|m| crate::agent::standalone(question, m, &shown)))
         };
-        let asked = crate::agent::decision_user(rewritten.as_deref().unwrap_or(question), &[]);
+        let standalone = rewritten.as_deref().unwrap_or(question);
+        if !history.is_empty() && slot.is_none() {
+            slot = crate::decision::read(runtime, session, standalone).await.map(|c| Intent { action: c.action, kind: c.kind, needs_current_info: c.current, ..Default::default() });
+            if let Some(intent) = slot.clone().filter(|i| !i.looks_up()) {
+                return Some(Intent { refers_to_previous: rewritten.is_some(), earlier: shown, ..intent });
+            }
+        }
+        let asked = crate::agent::decision_user(standalone, &[]);
         let reply = structured(runtime, &decider, decider_thinks, options, crate::agent::decision_system(), crate::agent::decision_schema(), &asked).await;
         if let Some(mut intent) = reply.and_then(|m| crate::agent::parse_decision(&m.to_string())) {
+            if let Some(read) = &slot {
+                (intent.action, intent.kind, intent.needs_current_info) = (read.action.clone(), read.kind.clone(), read.needs_current_info);
+            }
             intent.refers_to_previous = rewritten.is_some();
             intent.earlier = shown;
             return Some(intent);
         }
     }
-    None
+    // Read by the slot, but no local model to write the query: the person's own words are searched.
+    slot.map(|intent| Intent { refers_to_previous: !history.is_empty(), earlier: shown, ..intent })
+}
+
+/// The model that decides when no plugin does.
+pub(crate) fn own_decision_model(runtime: &crate::runtime::Runtime) -> String {
+    runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DECISION_MODEL.to_string())
+}
+
+/// One message read by the app's own decision model, as a turn would (for the test room).
+pub(crate) async fn own_reading(runtime: &crate::runtime::Runtime, question: &str) -> Result<crate::decision::Choice, String> {
+    let model = own_decision_model(runtime);
+    if crate::privacy::online(&model) {
+        return Err("Model quyết định của app phải chạy trên máy.".into());
+    }
+    let thinks = crate::runtime::model_show(runtime, &model).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
+    let options = json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0});
+    let reply = structured(runtime, &model, thinks, options, decision_system(), decision_schema(), &decision_user(question, &[])).await;
+    let intent = reply.and_then(|r| parse_decision(&r.to_string())).ok_or_else(|| format!("{model} không trả lời. Kiểm tra Ollama và model này."))?;
+    Ok(crate::decision::Choice { action: intent.action, kind: intent.kind, current: intent.needs_current_info, probability: None })
 }
 
 /// The web search of a Chat follow-up: the chat model reads the earlier turns and decides whether

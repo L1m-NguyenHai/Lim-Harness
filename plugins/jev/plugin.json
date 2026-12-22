@@ -1,0 +1,29 @@
+{
+  "id": "jev",
+  "name": "Jev (online)",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Model quyết định Jev của TypeSafe AI. Chạy online: câu hỏi được che thông tin riêng rồi mới gửi tới api.typesafe.ai. Bật trong Cookbook → Phòng thử.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "category": "connect",
+  "permissions": { "http": ["https://api.typesafe.ai"], "secrets": true },
+  "decision": {
+    "url": "https://api.typesafe.ai/v1/systemone",
+    "model": "jev-latest",
+    "key": "api_key"
+  },
+  "settings": [
+    {
+      "key": "api_key",
+      "label": "API key TypeSafe",
+      "type": "secret",
+      "required": true,
+      "help": "Tạo ở console.typesafe.ai/keys. Key lưu trong kho mật khẩu của hệ điều hành."
+    }
+  ],
+  "actions": [
+    { "id": "connect", "label": "Kiểm tra key", "help": "Hỏi TypeSafe xem key còn dùng được không; không gửi nội dung nào của bạn." }
+  ]
+}

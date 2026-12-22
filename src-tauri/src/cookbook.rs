@@ -74,7 +74,7 @@ pub async fn cookbook_snapshot(runtime: State<'_, Arc<Runtime>>) -> Result<Value
     let mut errors = Vec::new();
     let available = tags.is_ok();
     let version = version.ok();
-    let models=match tags{Ok(models)=>models.into_iter().map(|m|json!({"name":m["name"],"sizeBytes":m["size"],"parameterSize":m["details"]["parameter_size"],"quantizationLevel":m["details"]["quantization_level"],"modifiedAt":m["modified_at"]})).collect::<Vec<_>>(),Err(e)=>{errors.push(e);vec![]}};
+    let models=match tags{Ok(models)=>models.into_iter().filter(|m|!m["name"].as_str().is_some_and(|n|n.starts_with(harness_core::ollama::DERIVED))).map(|m|json!({"name":m["name"],"sizeBytes":m["size"],"parameterSize":m["details"]["parameter_size"],"quantizationLevel":m["details"]["quantization_level"],"modifiedAt":m["modified_at"],"decision":m["capabilities"]==json!(["decision"])})).collect::<Vec<_>>(),Err(e)=>{errors.push(e);vec![]}};
     let running=match ps{Ok(models)=>models.into_iter().map(|m|json!({"name":m["name"],"sizeBytes":m["size"],"sizeVramBytes":m["size_vram"],"contextLength":m["context_length"],"expiresAt":m["expires_at"]})).collect::<Vec<_>>(),Err(e)=>{if !errors.contains(&e){errors.push(e)}vec![]}};
     let hardware =
         hardware.unwrap_or_else(|_| unknown_hardware("Không đọc được thông tin phần cứng"));

@@ -148,7 +148,7 @@ pub struct Runtime {
     pub store: Store,
     active: Mutex<HashMap<String, ActiveRun>>,
     pub(crate) client: reqwest::Client,
-    ollama: Ollama,
+    pub(crate) ollama: Ollama,
     pub(crate) model_gate: Arc<RwLock<()>>,
     /// Agent steps waiting for the user's Allow/Deny, keyed by approval id.
     pub(crate) approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,

@@ -18,5 +18,5 @@ pub mod onnx;
 pub mod shield;
 
 pub use detect::{Kind, Span};
-pub use locality::is_online;
+pub use locality::{is_loopback, is_online};
 pub use shield::{FrameRestorer, Report, Shield};

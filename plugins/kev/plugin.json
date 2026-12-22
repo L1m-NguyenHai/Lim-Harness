@@ -1,0 +1,31 @@
+{
+  "id": "kev",
+  "name": "Model quyết định Kev",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.js",
+  "description": "Model quyết định chạy trên máy: chọn việc cần làm cho Agent thay granite4:3b. Cài xong, tải và bật trong Cookbook → Phòng thử. Cần Ollama 0.40 trở lên.",
+  "author": "Open Harness",
+  "icon": "icon.svg",
+  "category": "base",
+  "decision": {
+    "url": "http://127.0.0.1:11434/v1/systemone",
+    "model": "kev:4b-q4_K_M"
+  },
+  "settings": [
+    {
+      "key": "model",
+      "label": "Model",
+      "type": "select",
+      "options": ["kev:4b-q4_K_M", "kev:0.8b-q8_0", "kev:9b-q4_K_M"],
+      "help": "Mặc định kev:4b-q4_K_M (2,7 GB). Bản 0.8b nhẹ hơn nhưng sai nhiều hơn."
+    },
+    {
+      "key": "device",
+      "label": "Chạy trên",
+      "type": "select",
+      "options": ["CPU", "GPU"],
+      "help": "Mặc định CPU, để VRAM cho model trò chuyện. GPU nhanh hơn nhiều nhưng cần thêm khoảng 4 GB VRAM."
+    }
+  ]
+}

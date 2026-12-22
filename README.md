@@ -20,7 +20,7 @@ Có hai cách dùng, chung dữ liệu và plugin: **app desktop** và **CLI** c
 | **Bộ nhớ** | Tự rút ghi nhớ từ hội thoại và gọi lại khi cần. Lưu trong database của app hoặc vault Obsidian |
 | **Cookbook** | Gợi ý model vừa RAM/VRAM, chia nhóm Vision, Audio, Thinking, Tools, Embedding; tải, nạp và giải phóng model |
 | **Model online** | ChatGPT, OpenAI API, OpenRouter, OpenCode Zen và Ollama cloud, luôn qua bộ lọc riêng tư |
-| **Plugin** | Chín plugin đi kèm, cài thêm từ tệp `.zip`, hoặc tự viết bằng JavaScript |
+| **Plugin** | Mười một plugin đi kèm, cài thêm từ tệp `.zip`, hoặc tự viết bằng JavaScript |
 
 ## Cài và chạy
 
@@ -60,11 +60,11 @@ Hướng dẫn đầy đủ và cách cùng làm: [docs/getting-started.md](docs
 
 1. Mở Ollama, rồi mở **Cookbook → Tải model** và tải một model vừa máy.
 2. Chọn model ở thanh trên cùng và gửi tin nhắn đầu tiên.
-3. Vào **Plugin → Cài bộ cơ bản** để có Vai trò, Sơ đồ, Tài liệu khoa học, GitHub và Avatar 3D.
+3. Vào **Plugin → Cài bộ cơ bản** để có Vai trò, Sơ đồ, Tài liệu khoa học, GitHub, Avatar 3D và model quyết định Kev.
 4. Chọn **Chat**, **Agent**, **Code** hoặc một vai trò ở ô cạnh khung soạn tin. Agent và Code cần bạn chọn thư mục làm việc.
 5. Muốn tra web ổn định, cài SearXNG trong **Cài đặt → Thiết lập** (cần Git và Python 3.10 trở lên từ python.org).
 
-Agent dùng thêm một model nhỏ để hiểu yêu cầu, mặc định là `granite4:3b` (khoảng 2 GB); cài ở cùng trang Thiết lập.
+Agent dùng thêm một model nhỏ để hiểu yêu cầu, mặc định là `granite4:3b` (khoảng 2 GB); cài ở cùng trang Thiết lập. **Cookbook → Phòng thử** đo model này với các model quyết định khác trên cùng một bộ câu, rồi đổi bằng một nút, và có trang thử JSON để tự đặt câu hỏi; xem [docs/agent-web.md](docs/agent-web.md#model-ra-quyết-định).
 
 ![Cookbook gợi ý model theo cấu hình máy](docs/images/cookbook.png)
 
@@ -90,13 +90,15 @@ Trong bài đo ngày 17/12/2026 với giá trị giả, 152 lượt gửi thuộ
 | Cơ bản | **Sơ đồ** | Vẽ sơ đồ Mermaid trong câu trả lời, sửa mã, lưu SVG/PNG, không cần mạng | Không |
 | Cơ bản | **Tài liệu khoa học** | Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE/APA/BibTeX từ dữ liệu gốc | Không |
 | Cơ bản | **GitHub** | Đọc repo, issue, pull request, kết quả CI; tạo issue và bình luận sau khi duyệt | Không với repo công khai; token cho repo riêng tư và khi ghi. Nên dùng model từ 8B |
+| Cơ bản | **Model quyết định Kev** | Model nhỏ chạy trên máy đọc yêu cầu cho Agent, chính xác và nhanh hơn model mặc định | Tải model 2,7 GB |
 | Cơ bản | **Avatar 3D** | Nhân vật đổi biểu cảm theo câu trả lời | Một tệp `.vrm` |
+| Kết nối | **Jev (online)** | Model quyết định của TypeSafe AI; câu hỏi được che trước khi gửi | API key TypeSafe |
 | Kết nối | **Discord** | Bot trả lời hai chiều, đọc và gửi tin | Bot token |
 | Kết nối | **Slack** | Đọc và gửi tin trong kênh công khai | Slack app |
 | Kết nối | **Google Drive** | Đọc tệp bạn chọn, tạo tệp Markdown | OAuth client |
 | Kết nối | **Jira Cloud** | Đọc issue, thêm bình luận | Relay OAuth |
 
-Vai trò, Sơ đồ và Avatar 3D chỉ hoạt động trong app desktop. Không plugin nào tự cài. Mã plugin chạy trong hộp cách ly: chỉ gọi được những địa chỉ đã khai báo và không đọc được tệp trên máy; tool ghi hoặc gửi ra ngoài phải được bạn duyệt.
+Vai trò, Sơ đồ, Avatar 3D và hai model quyết định chỉ hoạt động trong app desktop. Không plugin nào tự cài. Mã plugin chạy trong hộp cách ly: chỉ gọi được những địa chỉ đã khai báo và không đọc được tệp trên máy; tool ghi hoặc gửi ra ngoài phải được bạn duyệt.
 
 Tự viết plugin:
 
@@ -154,7 +156,7 @@ flowchart TD
 | `src/` | Giao diện React. Bản dịch ở `src/data/en.json` và `en-core.json` |
 | `src-tauri/` | App desktop: hội thoại, agent và tool, trình duyệt, panel plugin |
 | `crates/` | Phần Rust dùng chung và CLI |
-| `plugins/` | Chín plugin đi kèm |
+| `plugins/` | Mười một plugin đi kèm |
 | `sdk/plugin/` | Mẫu, kiểu TypeScript và JSON Schema cho người viết plugin |
 | `scripts/`, `tools/` | Script kiểm tra, build, cài SearXNG; relay OAuth của Jira |
 | `docs/` | Tài liệu |

@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Hardware, CatalogModel, CatalogSnapshot } from "./model-catalog";
 
-export type InstalledModel = { name: string; sizeBytes: number; parameterSize?: string; quantizationLevel?: string; modifiedAt?: string };
+export type InstalledModel = { name: string; sizeBytes: number; parameterSize?: string; quantizationLevel?: string; modifiedAt?: string; decision?: boolean };
 export type RunningModel = { name: string; sizeBytes: number; sizeVramBytes: number; contextLength?: number; expiresAt?: string };
 export type ModelObservation = { model: string; contextSize: number; tokensPerSecond: number; outputTokens: number; measuredAt: string };
 export type CookbookSnapshot = { hardware: Hardware; ollamaAvailable: boolean; error?: string; version?: string | null; models: InstalledModel[]; running: RunningModel[]; measurements?: ModelObservation[] };

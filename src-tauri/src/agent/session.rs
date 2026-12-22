@@ -198,7 +198,7 @@ pub(crate) async fn run_turn(
     // Every decision about the request comes from the decision model (see agent/intent.rs).
     let history = recent_turns(&messages, 2);
     let mut intent = if setup {
-        decide(runtime, model, thinks, context_size, &question, &history).await
+        decide(runtime, session, model, thinks, context_size, &question, &history).await
     } else {
         None
     }

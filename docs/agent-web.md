@@ -23,6 +23,41 @@ Khi phiên đã có lượt trước, model quyết định làm hai bước: (1
 
 Đổi model quyết định bằng cài đặt `decision_model` trong cơ sở dữ liệu của app. Chưa cài model quyết định thì model chat tự ra quyết định với cùng mẫu. App vẫn giữ các chốt an toàn: chặn link bịa, dừng khi đã mở đúng trang, nhắc khi model im lặng, trang web và câu tìm phải lấy từ những gì model quyết định được xem, yêu cầu mới không mang tên chỉ có ở lượt trước.
 
+### Ổ cắm model quyết định và Phòng thử
+
+Model quyết định là một ổ cắm (`src-tauri/src/decision/`): plugin khai một model có định dạng System One, người dùng bật nó trong **Cookbook → Phòng thử**. Loại model này chỉ chọn đáp án kèm xác suất, không viết chữ, nên phần việc chia như sau:
+
+| Việc | Ai làm khi đã cắm model khác |
+| --- | --- |
+| Chọn việc, loại nội dung, có cần tin mới không | Model trong ổ cắm |
+| Viết câu tìm kiếm, tên trang web; viết lại câu nối tiếp | Model trò chuyện đang chọn; `granite4:3b` nếu model đó chạy online |
+| Trò chuyện, dịch, làm với tệp | Không cần viết gì thêm nếu là câu đầu phiên |
+
+`granite4:3b` không tham gia vì Ollama mặc định chỉ giữ ba model cùng lúc: model trò chuyện, model quyết định và `bge-m3`. Thử với model thứ tư thì model trò chuyện bị đẩy ra giữa lượt và mất hơn một phút để nạp lại (máy 16 GB RAM).
+
+Plugin bị tắt, bị gỡ hoặc model lỗi thì app dùng cách mặc định ở trên, không cần chỉnh gì.
+
+**Thử JSON** (Phòng thử → Thử JSON) gửi nội dung và câu hỏi tuỳ ý tới một hay nhiều model quyết định, gồm model của plugin và mọi model quyết định đã tải trong Ollama. Có ba kiểu câu hỏi, dùng biểu mẫu hoặc sửa thẳng JSON:
+
+| Kiểu | `type` | `criteria` | Trả về |
+| --- | --- | --- | --- |
+| Chọn một đáp án | `choice` | Tên và mô tả của 2–26 đáp án | Đáp án và xác suất từng đáp án |
+| Có hay không | `noul` | Không bắt buộc: nghĩa của `false`, `true` | Xác suất của "có" |
+| Chấm điểm | `score` | 2–10 mức, từ thấp lên cao | Điểm trung bình theo xác suất, từ 0 đến số mức trừ 1 |
+
+JSON gửi đi giữ đúng thứ tự người dùng viết. Với model online, app hiện bản đã che trước, bấm **Gửi bản này** mới gửi. Nội dung thử không được lưu. Granite không có ở đây vì không nhận định dạng này.
+
+Số đo ngày 23/12/2026 (RTX 5070, 84 câu trong `cases.json`, đa số tiếng Việt):
+
+| Model | Chọn đúng việc | Mỗi câu trên GPU | Mỗi câu trên CPU |
+| --- | --- | --- | --- |
+| `granite4:3b` (mặc định) | 66/84 | 0,34 s | 4–5 s |
+| `kev:4b-q4_K_M` | 82/84 | 0,08 s | 1,7 s |
+
+Trên 52 câu đầu, `kev:0.8b-q8_0` đúng 41 và `laya:322m-multilingual` đúng 24–29, nên không dùng làm mặc định của plugin. Cách đặt câu hỏi cho Kev (tiếng Anh, đúng 52/52; tiếng Việt 49/52) được chọn trên 52 câu này; 32 câu còn lại viết sau để kiểm tra, Kev đúng 30 và granite đúng 23. Bộ câu do nhóm tự viết, nên đây là so sánh giữa các model trong app, không phải điểm chuẩn chung. Jev chưa được đo vì cần API key.
+
+Ollama không nhận kích thước context trong lời gọi quyết định, còn Kev mặc định mở 73.728 token (6,6 GB VRAM). App tạo một bản cùng tệp gốc với context 2.048 (8.192 cho yêu cầu dài trên 3.000 byte), tên `openharness-…`, không tốn thêm dung lượng đáng kể và không hiện trong danh sách model. Gỡ plugin không xoá các bản này; xoá bằng `ollama rm`.
+
 ## Trình duyệt trong app
 
 Nút hình quả địa cầu trên thanh trên cùng mở trình duyệt bên cạnh khung chat (tab, quay lại/tiến tới/tải lại, ô địa chỉ hoặc từ khóa). Mỗi tab là một WebView2 thật nằm trong cửa sổ app (`src-tauri/src/browser.rs`), nên trang hiển thị như Edge và đăng nhập được giữ trong hồ sơ của app. Khi Agent mở trang, khung trình duyệt tự hiện. Mỗi thao tác trả cho model nội dung chữ của trang và danh sách phần tử tương tác đánh số `[i]`, model dùng số đó để bấm/nhập. URL dùng với browser_open hoặc fetch_url phải đến từ lời người dùng hoặc kết quả công cụ. Mở link theo số cần xác nhận vì trang xử lý thao tác như một lần bấm. Trình duyệt tạm ẩn khi một cửa sổ (Cookbook, Bộ nhớ, Cài đặt…) đang mở, vì trang native luôn vẽ đè lên giao diện. Tối đa 8 tab.
