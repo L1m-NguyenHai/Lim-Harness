@@ -213,4 +213,4 @@ Làm trên nhánh riêng rồi mở pull request vào `main`. Quy tắc cho agen
 
 Bố cục giao diện lấy cảm hứng từ Odysseus; mã của Open Harness được viết riêng. Plugin Sơ đồ đóng gói [Mermaid](https://github.com/mermaid-js/mermaid), plugin Avatar 3D đóng gói three.js và three-vrm, đều theo giấy phép MIT (thông tin nằm trong từng gói).
 
-Repo chưa công bố giấy phép cho mã của Open Harness.
+Mã của Open Harness phát hành theo [giấy phép MIT](LICENSE). Giấy phép này không áp dụng cho các model tải về: mỗi model theo giấy phép riêng, trong đó model NER che thông tin chỉ dùng cho mục đích phi thương mại.
