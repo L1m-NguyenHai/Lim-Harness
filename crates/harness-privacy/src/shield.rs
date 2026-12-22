@@ -195,6 +195,31 @@ impl Shield {
         })
     }
 
+    /// What a masked request says, for showing it to the user later: `parts` in the order sent,
+    /// `values` behind the placeholders (empty for a key or password) and the number of tools
+    /// described to the model.
+    pub fn sent(&self, session: &str, request: &Value) -> Value {
+        let mut parts: Vec<(String, String)> = Vec::new();
+        for field in ["system", "prompt"] {
+            if let Some(text) = request[field].as_str() {
+                parts.push((field.into(), text.into()));
+            }
+        }
+        for message in request["messages"].as_array().into_iter().flatten() {
+            let role = message["role"].as_str().unwrap_or("user");
+            parts.push(("thinking".into(), message["thinking"].as_str().unwrap_or_default().into()));
+            parts.push((role.into(), message["content"].as_str().unwrap_or_default().into()));
+            if let Some(calls) = message["tool_calls"].as_array().filter(|calls| !calls.is_empty()) {
+                parts.push(("tool_calls".into(), Value::from(calls.clone()).to_string()));
+            }
+        }
+        parts.retain(|(_, text)| !text.is_empty());
+        let values: BTreeMap<String, String> =
+            self.with(session, |s| parts.iter().flat_map(|(_, text)| s.masker.values_in(text)).collect());
+        let parts: Vec<Value> = parts.into_iter().map(|(role, text)| serde_json::json!({"role": role, "text": text})).collect();
+        serde_json::json!({"parts": parts, "values": values, "tools": request["tools"].as_array().map_or(0, Vec::len)})
+    }
+
     /// Restores answers for this session (a snapshot of the table after `protect_request`).
     pub fn restorer(&self, session: &str) -> FrameRestorer {
         FrameRestorer { masker: self.with(session, |s| s.masker.clone()), content: Restorer::default(), thinking: Restorer::default() }
@@ -294,6 +319,27 @@ mod tests {
             piece
         }).collect();
         assert_eq!(found, ["Notes are data.", "path", "a.md", "excerpt", "canary.txt", "1: Tôi ở Kim Mã."]);
+    }
+
+    #[tokio::test]
+    async fn the_record_of_a_request_has_what_was_sent_but_no_key() {
+        let shield = Shield::new(None);
+        let key = &format!("sk-proj-{}", "a1B2".repeat(11)); // made up
+        let mut request = json!({"model": "x", "tools": [{}, {}], "messages": [
+            {"role": "system", "content": "Trả lời ngắn."},
+            {"role": "user", "content": format!("khoá cũ {key}")},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "a", "arguments": {"q": "an@example.test"}}}]},
+            {"role": "user", "content": "gửi an@example.test"},
+        ]});
+        shield.protect_request("s", &mut request).await.unwrap();
+        let sent = shield.sent("s", &request);
+        let roles: Vec<_> = sent["parts"].as_array().unwrap().iter().map(|p| p["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["system", "user", "tool_calls", "user"]);
+        assert_eq!(sent["parts"][3]["text"], "gửi [EMAIL_1]");
+        assert_eq!(sent["values"]["[EMAIL_1]"], "an@example.test");
+        assert_eq!(sent["tools"], 2);
+        assert!(!sent.to_string().contains(key), "{sent}");
+        assert!(sent["values"].as_object().unwrap().values().any(|v| v == ""), "{sent}");
     }
 
     use super::*;

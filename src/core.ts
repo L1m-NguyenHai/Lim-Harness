@@ -70,6 +70,8 @@ export type RunEvent = {
 };
 export const core = {
   snapshot: () => invoke<Snapshot>("get_snapshot"),
+  /** The snapshot when the CLI (or another program) changed the shared chats, else null. */
+  changedSnapshot: () => invoke<Snapshot | null>("get_changed_snapshot"),
   importSessions: (sessions: Session[]) => invoke<void>("import_sessions", { sessions }),
   createSession: () => invoke<Session>("create_session"),
   deleteSession: (sessionId: string) => invoke<Session | null>("delete_session", { sessionId }),
@@ -88,6 +90,8 @@ export const core = {
   providerModels: () => invoke<{ models: ProviderModel[]; errors: string[] }>("provider_models"),
   chatGptPreview: (session: string, model: string, text: string, effort?: string) =>
     invoke<{ approvalId: string; text: string; masked: Record<string, number> }>("chatgpt_preview", { session, model, text, effort }),
+  /** What an answer's turn sent to its online model; null when it is no longer kept. */
+  sentRequest: (runId: string) => invoke<import("./sent").SentRequest | null>("sent_request", { runId }),
   setModel: (model: string) => invoke<void>("set_model", { model }),
   setContext: (contextSize: number) => invoke<void>("set_context_size", { contextSize }),
   setInference: (settings: InferenceSettings, contextSize: number) => invoke<void>("set_inference_settings", { settings, contextSize }),

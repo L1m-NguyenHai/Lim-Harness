@@ -10,6 +10,7 @@
 //!   Credential Manager.
 //!
 //! Lost key, lost data: the key is not stored anywhere else.
+pub mod chats;
 pub use rusqlite;
 
 use rusqlite::{Connection, OpenFlags};

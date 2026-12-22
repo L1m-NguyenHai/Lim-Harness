@@ -39,6 +39,8 @@ export type Message = {
   images?: number;
   /** Local copies of those images while the message was just sent (not saved). */
   imageUrls?: string[];
+  /** The request this turn sent to an online model is kept (core.sentRequest). */
+  sent?: boolean;
 };
 /** All run settings of one session: context window plus every inference parameter. */
 export type SessionConfig = import("./core").InferenceSettings & { contextSize: number };

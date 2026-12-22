@@ -89,6 +89,21 @@ fn root(path: Option<&str>) -> Result<PathBuf, String> {
     )
 }
 
+/// "12 phút trước" for a session's last change.
+fn ago(rfc3339: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(rfc3339).map_or_else(|_| String::new(), |at| privacy::when(at.timestamp()))
+}
+
+/// Tells whether a conversation changed since it was last shown.
+fn fingerprint(entries: &[store::Entry]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for entry in entries {
+        (&entry.role, &entry.text, &entry.model).hash(&mut hash);
+    }
+    hash.finish()
+}
+
 /// Current branch for the footer; empty when git is missing or this is not a repository.
 fn git_branch(root: &Path) -> String {
     std::process::Command::new("git")
@@ -208,7 +223,7 @@ async fn one_shot(
                 }
                 Some(Event::Metrics { context_tokens, tokens_per_sec }) => metrics=Some((context_tokens,tokens_per_sec)),
                 Some(Event::Approval { reply, .. }) => { let _ = reply.send(false); }
-                Some(Event::Masked(report)) => {
+                Some(Event::Masked(report, _)) => {
                     let _ = Store::open(root).and_then(|store| store.log_privacy(model, &report));
                     if jsonl { writeln!(stdout, "{}", json!({"type":"masked","counts":report.counts,"ner":report.ner})).map_err(|e| e.to_string())?; }
                     else { eprintln!("Đã che trước khi gửi: {}", report.summary()); }
@@ -259,9 +274,39 @@ struct Interactive {
     warned: std::collections::HashSet<String>,
     /// The Discord bot started with `/discordbot`.
     bot: Option<plugins::Background>,
+    /// Fingerprint of the conversation on screen, to notice what the app adds to it.
+    shown: u64,
 }
 
 impl Interactive {
+    fn load(&mut self) -> Result<Vec<store::Entry>, String> {
+        let entries = self.store.entries(&self.session)?;
+        self.shown = fingerprint(&entries);
+        Ok(entries)
+    }
+
+    /// Shows what the app wrote to this session since it was last loaded.
+    async fn follow_app(&mut self, ui: &mpsc::Sender<Update>) -> Result<(), String> {
+        if !self.store.changed()? {
+            return Ok(());
+        }
+        let before = self.shown;
+        let entries = self.load()?;
+        if self.shown == before {
+            return Ok(());
+        }
+        if entries.is_empty() {
+            let (id, title) = self.store.create_session()?;
+            self.session = id;
+            self.load()?;
+            let _ = ui.send(Update::Session { title, history: Vec::new() }).await;
+            let _ = ui.send(Update::Notice("Phiên vừa mở đã bị xoá trong app; đây là phiên mới.".into())).await;
+        } else {
+            let _ = ui.send(Update::History(entries)).await;
+        }
+        Ok(())
+    }
+
     /// Opens the model picker with one provider's models.
     async fn provider_models(&self, provider: &harness_core::providers::Provider, ui: &mpsc::Sender<Update>) {
         match self.accounts.models(provider).await {
@@ -298,19 +343,27 @@ impl Interactive {
         if online && self.warned.insert(self.session.clone()) {
             let _ = ui.send(Update::Notice(privacy::ONLINE_NOTICE.into())).await;
         }
-        let history = self.store.history(&self.session)?;
+        // Read again: the app may have answered in this session meanwhile.
+        let entries = self.store.entries(&self.session)?;
+        let behind = fingerprint(&entries) != self.shown;
+        let history: Vec<_> = entries.into_iter().map(|entry| (entry.role, entry.text)).collect();
         let registered = self.store.tasks()?;
+        let mut steps: Vec<String> = Vec::new();
         let recalled = memory::recall_for_turn(&self.store, self.ollama.client(), &text).await;
         if let Some((_, hits)) = &recalled {
-            let _ = ui.send(Update::Activity(format!("Dùng {} ghi nhớ liên quan", hits.len()))).await;
+            let label = format!("Dùng {} ghi nhớ liên quan", hits.len());
+            steps.push(label.clone());
+            let _ = ui.send(Update::Activity(label)).await;
         }
         // Before the turn is stored: a provider that is not connected fails here, cleanly.
         let backend = self.accounts.backend(&self.ollama, &self.model).await?;
-        let id = self.store.begin(&self.session, &text)?;
+        let id = self.store.begin(&self.session, &self.model, &text)?;
+        let started = Instant::now();
+        let mut speed = 0.0;
         let (tx, mut rx) = mpsc::channel(24);
         let mut written = Instant::now();
         let mut output = String::new();
-        let mut pending: Option<oneshot::Sender<bool>> = None;
+        let mut pending: Option<(String, oneshot::Sender<bool>)> = None;
         let (exit, status, error) = {
             let generate = engine::generate(
                 &backend,
@@ -341,13 +394,20 @@ impl Interactive {
                     command = commands.recv() => match command {
                         Some(Command::Cancel) => break (Exit::Cancelled, "cancelled", None),
                         Some(Command::Approve(value)) => {
-                            if let Some(reply) = pending.take() { let _ = reply.send(value); }
+                            if let Some((title, reply)) = pending.take() {
+                                steps.push(format!("{} · {title}", if value { "Đã duyệt" } else { "Đã từ chối" }));
+                                let _ = reply.send(value);
+                            }
                         }
                         Some(Command::Quit) | None => break (Exit::Quit, "interrupted", None),
                         _ => {}
                     },
                     event = rx.recv(), if open => match event {
-                        Some(Event::Activity(label)) => { let _ = ui.send(Update::Activity(label)).await; }
+                        Some(Event::Activity(label)) => {
+                            let label = safe_terminal(&label);
+                            if label != engine::THINKING && steps.last() != Some(&label) { steps.push(label.clone()); }
+                            let _ = ui.send(Update::Activity(label)).await;
+                        }
                         Some(Event::Thinking(text)) => { let _ = ui.send(Update::Thinking(text)).await; }
                         Some(Event::FirstChunk(at)) => { let _ = ui.send(Update::FirstChunk(at)).await; }
                         Some(Event::Delta(text)) => {
@@ -360,18 +420,23 @@ impl Interactive {
                             if ui.send(Update::Delta(text)).await.is_err() { break (Exit::Quit, "interrupted", None); }
                         }
                         Some(Event::Approval { title, detail, reply }) => {
-                            pending = Some(reply);
-                            if ui.send(Update::Approval { title: safe_terminal(&title), detail: safe_terminal(&detail) }).await.is_err() {
+                            let title = safe_terminal(&title);
+                            pending = Some((title.clone(), reply));
+                            if ui.send(Update::Approval { title, detail: safe_terminal(&detail) }).await.is_err() {
                                 break (Exit::Quit, "interrupted", None);
                             }
                         }
                         Some(Event::Metrics { context_tokens, tokens_per_sec }) => {
+                            speed = tokens_per_sec;
                             let _ = ui.send(Update::Metrics { context_tokens, tokens_per_sec }).await;
                         }
-                        Some(Event::Masked(report)) => {
+                        Some(Event::Masked(report, sent)) => {
+                            self.store.save_sent(&id, &sent)?;
                             self.store.log_privacy(&self.model, &report)?;
                             if report.total() > 0 {
-                                let _ = ui.send(Update::Activity(format!("Đã che trước khi gửi: {}", report.summary()))).await;
+                                let label = format!("Đã che trước khi gửi: {}", report.summary());
+                                if !steps.contains(&label) { steps.push(label.clone()); }
+                                let _ = ui.send(Update::Activity(label)).await;
                             }
                         }
                         None => open = false,
@@ -385,7 +450,19 @@ impl Interactive {
                 }
             }
         };
-        self.store.finish(&id, &output, status)?;
+        let details = store::Details {
+            error: error.as_deref(),
+            build: self.build,
+            seconds: started.elapsed().as_secs_f64(),
+            tokens_per_sec: speed,
+            steps: &steps,
+        };
+        self.store.finish(&id, &output, status, &details)?;
+        let entries = self.load()?;
+        if behind {
+            let _ = ui.send(Update::Done).await;
+            let _ = ui.send(Update::History(entries)).await;
+        }
         if let (Some((target, hits)), "done") = (&recalled, status) {
             memory::note_usage(&self.store, target, hits, &output);
         }
@@ -410,11 +487,42 @@ impl Interactive {
                 };
                 self.session = id;
                 self.build = false;
-                let history = self.store.history(&self.session)?;
+                let history = self.load()?;
                 let _ = ui.send(Update::Session { title, history }).await;
             }
             Command::Sessions => {
-                let _ = ui.send(Update::Sessions(self.store.list_sessions()?)).await;
+                let rows: Vec<_> = self.store.list_sessions()?.into_iter()
+                    .map(|row| {
+                        let place = if row.here { "" } else { "  · app" };
+                        (row.id, format!("{}  · {}{place}", tui::pad(&row.title, 48), ago(&row.updated)))
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    let _ = ui.send(Update::Notice("Chưa có phiên nào. Hỏi một câu để bắt đầu.".into())).await;
+                } else {
+                    let _ = ui.send(Update::Sessions(rows)).await;
+                }
+            }
+            Command::Memory(id) => {
+                let (command, rows) = match id {
+                    Some(id) => (format!("/memory show {id}"), memory::panel_one(&self.store, &id)?),
+                    None => ("/memory".into(), memory::panel(&self.store)?),
+                };
+                let _ = ui.send(Update::Panel { command, rows }).await;
+            }
+            Command::MemoryAsk(id) => {
+                let record = memory::lookup(&self.store, &id)?;
+                let _ = ui.send(Update::AskForget { id: record.id, title: record.title }).await;
+            }
+            Command::MemoryForget(id) => {
+                let title = memory::forget(&self.store, &id)?;
+                let _ = ui.send(Update::Notice(safe_terminal(&format!("Đã thu hồi: {title}. Lịch sử vẫn còn trong kho.")))).await;
+            }
+            Command::Privacy(local_only) => {
+                if let Some(on) = local_only {
+                    harness_privacy::network::set_local_only(on)?;
+                }
+                let _ = ui.send(Update::Panel { command: "/privacy".into(), rows: privacy::panel() }).await;
             }
             Command::Models => {
                 // Ollama on this machine, then every connected provider; one that fails is named.
@@ -675,7 +783,7 @@ async fn interactive(
         display(&root),
         model.clone(),
         title,
-        store.history(&session)?,
+        Vec::new(),
     );
     ui.set_branch(&git_branch(&root));
     // --theme for this run (and kept), otherwise the last /theme choice.
@@ -699,7 +807,9 @@ async fn interactive(
         accounts: std::sync::Arc::new(connect::Accounts::system()),
         warned: Default::default(),
         bot: None,
+        shown: 0,
     };
+    ui.load(app.load()?);
     let (tx, mut commands) = mpsc::channel(20);
     let (updates, rx) = mpsc::channel(48);
     let terminal = tui::run(ui, tx, rx);
@@ -708,7 +818,20 @@ async fn interactive(
         if let Ok(listeners) = tokio::task::spawn_blocking(plugins::listeners).await {
             let _ = updates.send(Update::Listeners(listeners)).await;
         }
-        while let Some(command) = commands.recv().await {
+        let mut look = tokio::time::interval(Duration::from_secs(2));
+        look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            let command = tokio::select! {
+                command = commands.recv() => match command {
+                    Some(command) => command,
+                    None => break,
+                },
+                _ = look.tick() => {
+                    // A database busy for a moment is looked at again on the next tick.
+                    let _ = app.follow_app(&updates).await;
+                    continue;
+                }
+            };
             match app.idle(command, &mut commands, &updates).await {
                 Ok(true) => {}
                 Ok(false) => break,

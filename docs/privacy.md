@@ -77,8 +77,8 @@ Không tính là ra ngoài: Ollama và SearXNG chạy trên máy (`127.0.0.1`), 
 
 | Dữ liệu | Ở đâu | Bảo vệ |
 |---|---|---|
-| Phiên, tin nhắn, ảnh, memory (kho DB), nhật ký lọc của app | `%APPDATA%\dev.lim.harness\harness.sqlite3` | Mã hoá SQLCipher |
-| Phiên và lượt chat của CLI | `%LOCALAPPDATA%\OpenHarness\cli\harness.sqlite3` | Mã hoá SQLCipher |
+| Phiên, tin nhắn (của cả app và CLI), ảnh, memory (kho DB), nhật ký lọc của app | `%APPDATA%\dev.lim.harness\harness.sqlite3` | Mã hoá SQLCipher |
+| Cài đặt, tác vụ, model đã chọn và nhật ký lọc của CLI | `%LOCALAPPDATA%\OpenHarness\cli\harness.sqlite3` | Mã hoá SQLCipher |
 | Memory trong vault Obsidian | `LimMemory/` trong vault | Markdown thường, để Obsidian đọc được. Muốn mã hoá thì dùng BitLocker cho ổ đĩa |
 | Nhật ký kết nối, nhật ký plugin | `%LOCALAPPDATA%\OpenHarness\outbound.jsonl`, `plugin-data/` | Không chứa nội dung |
 | Khoá API, token plugin, khoá DB | Windows Credential Manager | DPAPI của Windows |
@@ -87,6 +87,7 @@ Không tính là ra ngoài: Ollama và SearXNG chạy trên máy (`127.0.0.1`), 
 - **DB cũ:** DB chưa mã hoá được chuyển sang bản mã hoá ở lần mở đầu tiên. File cũ được ghi đè bằng số 0 rồi mới xoá.
 - **Mất khoá là mất dữ liệu:** khoá không được lưu ở nơi nào khác. Xoá mục `OpenHarness/DatabaseKey` trong Credential Manager thì không mở lại được DB.
 - **Xoá:** DB bật `secure_delete`, nên dòng bị xoá được ghi đè ngay trong file. Xoá một phiên thì WAL cũng được dọn. "Reset dữ liệu DB" mặc định **xoá hẳn**: xoá dữ liệu, dựng lại file (`VACUUM`), dọn WAL, và xoá cả các bản sao lưu từ lần reset trước. Bản sao lưu chỉ được tạo khi người dùng chọn, và cũng được mã hoá. Trên SSD, khối dữ liệu cũ có thể còn trong ổ ở mức phần cứng, nhưng đó là dữ liệu đã mã hoá.
+- **Bản đã gửi:** với mỗi lượt dùng model online (từ app hoặc CLI), DB giữ yêu cầu cuối cùng đã che và giá trị thật đứng sau từng ký hiệu, để mục **Xem bản đã gửi ra ngoài** dưới câu trả lời so sánh được hai bên. Khoá và mật khẩu không được lưu giá trị. Chỉ giữ 200 lượt gần nhất; xoá phiên hoặc reset DB thì xoá theo. Yêu cầu phụ như thu gọn hội thoại không có ở đây, chỉ có số lượng trong nhật ký lọc.
 - **Xem:** Cài đặt → Kho bộ nhớ → cấu trúc DB ghi DB đã mã hoá hay chưa. `open-harness privacy status` ghi trạng thái của DB CLI.
 
 ## NER

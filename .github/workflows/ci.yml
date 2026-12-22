@@ -23,7 +23,7 @@ jobs:
       - run: npm run build
       - name: State, colour, context, attachment, thinking and model-fit checks
         run: |
-          for check in state colors context attachment thinking model-fit; do
+          for check in state colors context attachment thinking model-fit sent; do
             npm run -s "test:$check"
           done
 
