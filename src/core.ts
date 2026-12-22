@@ -88,6 +88,10 @@ export const core = {
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
   providerModels: () => invoke<{ models: ProviderModel[]; errors: string[] }>("provider_models"),
+  /** A vision model on this machine reads images for an online model, which only gets the text. */
+  readImages: (images: string[]) => invoke<{ text: string; model: string }>("read_images", { images }),
+  /** What an online model would receive of this message. */
+  onlinePreview: (session: string, text: string) => invoke<{ text: string; masked: Record<string, number>; ner: boolean }>("online_preview", { session, text }),
   chatGptPreview: (session: string, model: string, text: string, effort?: string) =>
     invoke<{ approvalId: string; text: string; masked: Record<string, number> }>("chatgpt_preview", { session, model, text, effort }),
   /** What an answer's turn sent to its online model; null when it is no longer kept. */

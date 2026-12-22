@@ -108,7 +108,12 @@ input:is([type="checkbox"], [type="radio"]) { accent-color: var(--accent); }
 .chat-model-select { width: clamp(120px, 20vw, 240px); flex-shrink: 1; --select-height: 32px; --select-font: 13px; }
 .chat-effort-select { width: 134px; max-width: 100%; --select-height: 30px; --select-font: 12px; }
 .cloud-review { margin: 10px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+/* The card stays inside the window: its buttons must be reachable. */
+.composer:has(.cloud-review) { max-height: calc(100vh - 130px); overflow-y: auto; }
+.cloud-review details pre { max-height: 120px; }
 .cloud-review p { margin: 6px 0; color: var(--muted); font-size: 12px; }
+.cloud-review textarea { width: 100%; box-sizing: border-box; max-height: 132px; margin: 4px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: inherit; font: 13px/1.5 inherit; font-family: inherit; resize: vertical; }
+.cloud-review summary { cursor: pointer; font-size: 12px; }
 .cloud-review pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 12px; font: inherit; }
 .mode-select:has(option[value="agent"]:checked):not(:disabled) {
   color: var(--accent);

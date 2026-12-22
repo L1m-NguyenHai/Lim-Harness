@@ -184,7 +184,7 @@ Each crate has its own lockfile and is tested on its own. The `src-tauri` tests 
 
 - Windows only, and builds are not signed.
 - Small models can be wrong or skip instructions. The app shows each tool step and warns when an answer has no web source.
-- Images are never sent to online models, because the filter cannot read them.
+- Images are never sent to online models. A vision model on your machine reads them, you check the text, and only the masked text is sent. ChatGPT plan models do not take images yet.
 - Losing the key in Windows Credential Manager means losing the saved chats.
 
 ## Documentation

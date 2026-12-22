@@ -8,6 +8,14 @@ export function messageText(draft: string, attachment: Attachment | null) {
   return [draft.trim(), attachment ? `${MARK}${attachment.name}\n${attachment.text}` : ""].filter(Boolean).join("\n\n").trim();
 }
 
+/** Name the text read from images travels under (runtime image_text.rs MARK). */
+export const IMAGE_TEXT = "Nội dung ảnh (đọc trên máy)";
+
+/** A message for an online model: what a local model read from its images, never the images. */
+export function withImageText(question: string, text: string) {
+  return messageText(question, { name: IMAGE_TEXT, text: `(Bạn không nhận ảnh gốc. Đây là chữ và mô tả do một model trên máy người dùng đọc, có thể có chỗ sai.)\n${text.trim()}` });
+}
+
 /** The question and the attached file's name, so a message shows the file as a chip, not its text. */
 export function splitAttachment(text: string): { question: string; fileName: string | null } {
   const at = text.startsWith(MARK) ? 0 : text.indexOf(`\n\n${MARK}`);

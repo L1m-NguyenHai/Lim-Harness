@@ -6,6 +6,7 @@ mod chatgpt;
 mod cookbook;
 mod documents;
 mod embed;
+mod image_text;
 mod images;
 mod memory;
 mod memory_runtime;
@@ -131,6 +132,8 @@ pub fn run() {
             report::report_preview,
             report::report_resolve,
             report::report_audit,
+            image_text::read_images,
+            image_text::online_preview,
             ner::ner_status,
             ner::ner_install,
             ner::ner_install_onnx,

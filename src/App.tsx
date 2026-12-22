@@ -24,6 +24,8 @@ import { MessageActivity, WebSources } from "./AgentSteps";
 import { PluginManager } from "./Plugins";
 import { ReportPanel } from "./ReportPanel";
 import { NerSettings } from "./NerSettings";
+import { ImageReview } from "./ImageReview";
+import type { ImageReading } from "./ImageReview";
 import { NetworkSettings } from "./NetworkSettings";
 import { ProjectRules } from "./ProjectRules";
 import { BrowserLinkSettings, SharedPageChip, useSharedPage } from "./BrowserLink";
@@ -193,6 +195,8 @@ export default function App() {
   const [cloudModel, setCloudModel] = useState(() => keptForReload().cloudModel ?? "");
   const [effortByModel, setEffortByModel] = useState<Record<string, string>>({});
   const [cloudReview, setCloudReview] = useState<CloudReview | null>(null);
+  const [imageReading, setImageReading] = useState<ImageReading | null>(null);
+  const [readingImages, setReadingImages] = useState<object | null>(null);
   const [reviewingCloud, setReviewingCloud] = useState(false);
   const cloudRefresh = useRef(0);
   const modelPicker = useRef<HTMLSelectElement>(null);
@@ -291,12 +295,16 @@ export default function App() {
   const payload = messageText(draft, cloudModel ? null : attachment);
   const review = cloudReview?.session === session.id && cloudReview.model === cloudModel
     && cloudReview.effort === cloudEffort && cloudReview.raw === payload && !attachment ? cloudReview : null;
+  // An online model (Ollama cloud or a provider) gets text read on this machine instead of images.
+  const imagesAsText = !cloudModel && images.length > 0 && !!(activeProviderModel || ollamaCloud(selectedModel));
+  const imageReview = imagesAsText && imageReading?.session === session.id && imageReading.model === selectedModel
+    && imageReading.images === images && imageReading.question === (payload || t("Mô tả ảnh này.")) ? imageReading : null;
   const payloadBytes = utf8Bytes(payload);
   const messageLimitLabel = messageLimit.toLocaleString(locale);
   const payloadTooLarge = payloadBytes > (cloudModel ? 8000 : messageLimit);
   // Context left for a message with images (runtime message_room); estimated until the runtime answers.
   const roomTokens = nativeLimit?.key === effectiveKey ? nativeLimit.room : Math.floor(messageLimit / 3) + 16;
-  const imagesTooLarge = !cloudModel && !imagesFit(estimateTokens(payload || t("Mô tả ảnh này.")), images.length, roomTokens);
+  const imagesTooLarge = !cloudModel && !imagesAsText && !imagesFit(estimateTokens(payload || t("Mô tả ảnh này.")), images.length, roomTokens);
   // Keyed by value so a refreshed snapshot with identical settings does not reset the panel draft.
   const panelSettings = useMemo<InferenceSettings>(() => { const { contextSize: _context, ...settings } = JSON.parse(effectiveKey) as SessionConfig; return settings; }, [effectiveKey]);
   useEffect(() => {
@@ -658,13 +666,29 @@ export default function App() {
       if (names) modelPicker.current?.focus();
     } finally { checkingModel.current = false; }
   }
-  async function send(approved?: CloudReview) {
+  async function readImages(question: string) {
+    const mine = {};
+    setRuntimeError("");
+    setReadingImages(mine);
+    try {
+      const { text, model: reader } = await core.readImages(images.map((image) => image.url));
+      // Shown only while the same message for the same model is still in the box (imageReview).
+      setImageReading({ session: session.id, model: selectedModel, images, question, text, reader });
+    } catch (error) { setRuntimeError(tr(String(error))); }
+    finally { setReadingImages((current) => current === mine ? null : current); }
+  }
+  async function send(approved?: CloudReview, withImages?: string) {
     // A message with only images still needs words for the model; say what is asked.
-    const text = payload || (images.length ? t("Mô tả ảnh này.") : "");
+    const question = payload || (images.length ? t("Mô tả ảnh này.") : "");
+    const text = withImages ?? question;
     if (!text || !ready || runLock.current.has(session.id)) return;
     if (!native) { setRuntimeError(t("Mở ứng dụng desktop bằng npm run tauri dev để dùng Ollama và vault.")); return; }
     if (needsModel) { void explainModel(); return; }
     if (payloadTooLarge) return;
+    if (imagesAsText && withImages === undefined) {
+      if (!readingImages && !imageReview) await readImages(question);
+      return;
+    }
     if (imagesTooLarge) { setRuntimeError(t("Tin nhắn kèm {0} ảnh không vừa context {1} token. Tăng context trong Cài đặt (nên từ 8K) hoặc bớt ảnh.", images.length, effective.contextSize.toLocaleString(locale))); return; }
     if (cloudModel) {
       if (attachment) { setRuntimeError(t("Gỡ tệp đính kèm trước khi gửi tới ChatGPT.")); return; }
@@ -683,6 +707,7 @@ export default function App() {
       if (approved !== review) return;
     }
     setCloudReview(null);
+    setImageReading(null);
     const sessionId = session.id;
     const userId = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
@@ -1184,7 +1209,7 @@ export default function App() {
                             {!isUser && m.status !== "running" && m.steps?.some((s) => s.tool === "web_search" || s.tool === "fetch_url") && !m.steps.some((s) => (s.tool === "web_search" && s.status === "done") || (s.tool === "fetch_url" && s.status === "done" && !/\(HTTP [45]\d\d\)/.test(s.output ?? ""))) && <p className="agent-unverified" role="note">{t("Chưa lấy được nguồn web nào trong lượt này. Câu trả lời dựa trên kiến thức có sẵn của model, có thể đã cũ hoặc sai.")}</p>}
                             <div className="message-bubble">
                               {isUser && !!m.images && <MessageImages messageId={m.id} count={m.images} urls={m.imageUrls} />}
-                              {sent?.fileName && <div className="attachment-chip message-attachment" title={t("Nội dung tệp đã gửi kèm cho model")}><FileText size={14} />{sent.fileName}</div>}
+                              {sent?.fileName && <div className="attachment-chip message-attachment" title={t("Nội dung tệp đã gửi kèm cho model")}><FileText size={14} />{tr(sent.fileName)}</div>}
                               {!isUser && answer
                                 ? <Suspense fallback={<p>{answer}</p>}><MarkdownReply text={answer} onError={setRuntimeError} /></Suspense>
                                 : (answer || !sent?.fileName) && <p>{answer || (isRunning ? t("Đang chờ model…") : t("Không có nội dung trả lời."))}</p>}
@@ -1352,13 +1377,16 @@ export default function App() {
                         type={busy ? "button" : "submit"}
                         onClick={busy ? () => void stop() : undefined}
                         aria-label={busy ? t("Dừng trả lời") : cloudModel ? t("Xem trước tin gửi tới ChatGPT") : t("Gửi tin nhắn")}
-                        disabled={!ready || (busy ? running[session.id] === "starting" : reviewingCloud || payloadTooLarge || imagesTooLarge || (payloadBytes === 0 && images.length === 0))}
+                        disabled={!ready || (busy ? running[session.id] === "starting" : reviewingCloud || !!readingImages || !!imageReview || payloadTooLarge || imagesTooLarge || (payloadBytes === 0 && images.length === 0))}
                       >
                         {busy ? <Square size={15} /> : <ArrowUp size={19} />}
                       </button>
                     </div>
                     {imagesTooLarge && !payloadTooLarge && <p className="composer-limit" role="status">{t("Tin nhắn kèm {0} ảnh không vừa context {1} token (mỗi ảnh khoảng 1.000 token). Tăng context trong Cài đặt (nên từ 8K) hoặc bớt ảnh.", images.length, effective.contextSize.toLocaleString(locale))}</p>}
                     {payloadTooLarge && <p id="composer-limit" className="composer-limit" role="status">{t("Nội dung dùng {0} / {1} byte UTF-8. Hãy rút gọn trước khi gửi.", payloadBytes.toLocaleString(locale), cloudModel ? "8.000" : messageLimitLabel)}</p>}
+                    {readingImages && <p className="composer-limit" role="status">{t("Đang đọc ảnh trên máy. Bạn sẽ xem nội dung trước khi gửi.")}</p>}
+                    {imageReview && !busy && <ImageReview key={imageReview.text} reading={imageReview} modelLabel={modelLabel} limit={messageLimit}
+                      onSend={(message) => void send(undefined, message)} onCancel={() => { setImageReading(null); composer.current?.focus(); }} />}
                     {review && <section className="cloud-review" aria-labelledby="cloud-review-title">
                       <strong id="cloud-review-title">{t("Tin sẽ gửi tới ")}{modelLabel}{review.effort && ` · Effort ${effortLabel[review.effort]}`}</strong>
                       <p>{t("Đã che {0}. Câu trả lời sẽ được đổi lại giá trị thật trên máy. Hãy kiểm tra chi tiết cần giữ kín mà bộ lọc chưa nhận ra.", Object.entries(review.masked ?? {}).map(([kind, n]) => `${n} ${kind}`).join(", ") || t("không mục nào"))}</p>

@@ -183,7 +183,7 @@ Mỗi crate có lockfile riêng và được test riêng. Test `src-tauri` cần
 
 - Chỉ chạy trên Windows, bản build chưa ký số.
 - Model nhỏ có thể trả lời sai hoặc bỏ qua chỉ dẫn. App hiện từng bước công cụ và cảnh báo khi câu trả lời không có nguồn web.
-- Ảnh không bao giờ được gửi tới model online, vì bộ lọc không đọc được ảnh.
+- Ảnh không bao giờ được gửi tới model online. Model trên máy đọc ảnh, bạn xem lại phần chữ, rồi chỉ phần chữ đã che được gửi. Model gói ChatGPT chưa nhận ảnh.
 - Mất khoá trong Windows Credential Manager là mất hội thoại đã lưu.
 
 ## Tài liệu

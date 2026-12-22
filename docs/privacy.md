@@ -24,9 +24,19 @@ Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyê
 4. **Khôi phục câu trả lời.** Câu trả lời và tham số tool mà model trả về được đổi nhãn lại thành giá trị thật trước khi hiện, lưu hoặc chạy tool. Khi stream, một nhãn bị cắt giữa hai đoạn (`[EMA` + `IL_1]`) được giữ lại cho tới khi đủ.
 5. **Chặn khi không chắc chắn.**
    - Khoá hoặc mật khẩu trong **tin mới của người dùng**: chặn cả lượt. Ở các phần khác (ví dụ kết quả đọc tệp), khoá được che thành `[SECRET_n]`.
-   - Ảnh: không gửi được tới model online, vì bộ lọc không đọc được ảnh.
+   - Ảnh: ảnh gốc không bao giờ được gửi tới model online. Xem mục **Ảnh và model online**.
    - NER đang bật mà runtime lỗi: **không gửi gì**. Tắt NER để gửi chỉ với regex.
 6. **Ghi nhật ký.** Mỗi request ghi lúc gửi, model, và loại cùng số lượng đã che. Nhật ký không ghi giá trị thật.
+
+## Ảnh và model online
+
+Bộ lọc chỉ đọc được chữ. Vì vậy, khi gửi ảnh cho model Ollama cloud hoặc model của nhà cung cấp:
+
+1. Một model đọc được ảnh **chạy trên máy** chép lại chữ và tả ngắn phần còn lại của ảnh. Cần cài sẵn một model như vậy.
+2. App hiện nội dung đọc được và bản đã che mà model online sẽ nhận. Bạn sửa hoặc xoá phần cần giữ kín rồi mới gửi. Nội dung có khoá hoặc mật khẩu thì không gửi được.
+3. Model online chỉ nhận phần chữ đã che. Ảnh vẫn hiện trong cuộc chat trên máy.
+
+Giới hạn: phần tả khuôn mặt, địa điểm hay cảnh trong ảnh là chữ thường, bộ lọc có thể không nhận ra điều riêng tư trong đó, nên hãy đọc kỹ trước khi gửi. Model đọc ảnh cũng có thể đọc sai. Model gói ChatGPT chưa dùng được cách này.
 
 ## Những gì không gửi tới model online
 
