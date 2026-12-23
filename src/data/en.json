@@ -1023,5 +1023,12 @@
  "Context hiện tại chỉ đủ cho khoảng {0}% đầu. Tăng context để dùng cả tệp.": "The current context only has room for about the first {0}%. Increase the context to use the whole file.",
  "Context hiện tại không đủ chỗ cho tệp này. Tăng context để dùng.": "The current context has no room for this file. Increase the context to use it.",
  "Không dùng": "Don't use",
- "Tin và dùng": "Trust and use"
+ "Tin và dùng": "Trust and use",
+ "Nội dung gửi thay cho ảnh tới {0}": "Text sent to {0} instead of the images",
+ "{0} đã đọc ảnh ngay trên máy. Ảnh gốc không được gửi. Hãy sửa chỗ đọc sai và xoá phần cần giữ kín.": "{0} read the images on this machine. The images themselves are not sent. Correct what was misread and remove what should stay private.",
+ "Nội dung đọc từ ảnh": "Text read from the images",
+ "Model online sẽ nhận · đã che {0}": "The online model will receive · masked {0}",
+ "Tên người, tổ chức và địa chỉ chưa được che vì NER đang tắt.": "Names of people and organisations and addresses are not masked because NER is off.",
+ "Gửi nội dung này": "Send this text",
+ "Đang đọc ảnh trên máy. Bạn sẽ xem nội dung trước khi gửi.": "Reading the images on this machine. You will see the text before it is sent."
 }

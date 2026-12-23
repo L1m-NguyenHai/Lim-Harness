@@ -105,5 +105,20 @@ Lần đo đầu (trước hai mẫu regex mới) cho kết quả: với NER, 24
 
 - Canary do người viết đặt câu, nên con số này đo **độ phủ trên các mẫu đã biết**, không phải recall trên dữ liệu thật. Chỉ số của model NER trên tập kiểm thử nằm trong bài báo NCKH.
 - Đo luồng của CLI. Desktop che yêu cầu bằng cùng `Shield::protect_request` và cùng quy tắc tìm web, nhưng phần dựng yêu cầu riêng của desktop không chạy trong bộ đo này.
-- Không đo ảnh: yêu cầu có ảnh tới model online bị từ chối.
+- Ảnh được đo riêng, ở mục dưới.
 - Chế độ "chỉ chạy trên máy" không nằm trong bộ đo này. Nó có test riêng trong `harness-privacy/src/network.rs` và đã được chạy thử bằng CLI: model `-cloud` và `cookbook pull` bị từ chối trước khi mở kết nối.
+
+## Ảnh gửi cho model online (23/12/2026)
+
+5 ảnh giả (CCCD, hoá đơn, tin nhắn nhóm, thẻ, tệp cấu hình), mỗi ảnh hai bản: rõ và giả lập chụp nghiêng, mờ. Qwen3-VL 8B trên máy đọc ảnh, rồi phần chữ đi qua bộ lọc có NER.
+
+| | Số giá trị |
+|---|---|
+| Che | 30/36 |
+| Chặn cả tin (ảnh có khoá và mật khẩu) | 6/36 |
+| Đọc sai | 0/36 |
+| Lọt | 0/36 |
+
+- Ảnh do chương trình vẽ, chữ in rõ nét. Chưa đo ảnh chụp thật, chữ viết tay, hay NER tắt (khi đó tên không được che).
+- Có che dư: "2     420.000" (số lượng và giá) bị NER coi là số điện thoại.
+- Đo lại: `LIM_IMAGE_TEXT_DIR=<thư mục ảnh và truth.json> cargo test --lib image_leaks_live -- --ignored --nocapture` trong `src-tauri`.

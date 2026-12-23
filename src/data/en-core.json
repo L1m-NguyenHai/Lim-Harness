@@ -423,5 +423,9 @@
  "AGENTS.md dài quá 64 KB nên không được dùng.": "AGENTS.md is longer than 64 KB, so it is not used.",
  "AGENTS.md không phải văn bản UTF-8 nên không được dùng.": "AGENTS.md is not UTF-8 text, so it is not used.",
  "Không đọc được AGENTS.md.": "Could not read AGENTS.md.",
- "AGENTS.md vừa thay đổi. Hãy xem lại nội dung mới trước khi cho dùng.": "AGENTS.md has just changed. Review the new text before allowing it."
+ "AGENTS.md vừa thay đổi. Hãy xem lại nội dung mới trước khi cho dùng.": "AGENTS.md has just changed. Review the new text before allowing it.",
+ "Nội dung ảnh (đọc trên máy)": "Image text (read on this machine)",
+ "Cần một model đọc được ảnh chạy trên máy để đọc ảnh trước khi gửi. Hãy cài một model có vision trong Cookbook, ví dụ qwen3.5:4b.": "A vision model on this machine is needed to read images before sending. Install one in the Cookbook, for example qwen3.5:4b.",
+ "Chưa đọc được ảnh: {0}.": "Could not read the images: {0}.",
+ "Model {0} không đọc được ảnh {1}. Hãy thử lại hoặc bỏ ảnh đó.": "Model {0} could not read image {1}. Try again or remove that image."
 }

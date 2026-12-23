@@ -56,9 +56,11 @@ pub async fn start_turn(
             return Err("ChatGPT chưa nhận ảnh trong Lim. Gỡ ảnh, hoặc chọn một model Ollama đọc được ảnh.".into());
         }
         if crate::privacy::online(&model) {
-            return Err(online_images_refused(&model, &models_with(&state, "vision").await));
-        }
-        if !crate::images::reads_images(model_show(&state, &model).await.as_ref()) {
+            // Kept with the message for the person to see; the model gets the text read from them.
+            if !crate::image_text::has_text(&text) {
+                return Err(online_images_refused(&model, &models_with(&state, "vision").await));
+            }
+        } else if !crate::images::reads_images(model_show(&state, &model).await.as_ref()) {
             let models = models_with(&state, "vision").await;
             return Err(if models.is_empty() {
                 format!("Model {model} không đọc được ảnh và máy chưa có model nào đọc được ảnh. Hãy cài một model có vision, ví dụ qwen3.5:4b, rồi chọn model đó.")
@@ -66,7 +68,9 @@ pub async fn start_turn(
                 format!("Model {model} không đọc được ảnh. Hãy đổi sang model có vision: {}.", models.join(", "))
             });
         }
-        new_message_fits(&text, images.len(), context_size, &settings)?;
+        if !crate::privacy::online(&model) {
+            new_message_fits(&text, images.len(), context_size, &settings)?;
+        }
     }
     let run_id = Uuid::new_v4().to_string();
     let (cancel, receiver) = watch::channel(false);
@@ -390,6 +394,17 @@ pub(crate) fn conversation(messages: Vec<Message>) -> Vec<Message> {
     kept
 }
 
+/// For an online model, a message that says what its images show needs neither the images nor
+/// room for them.
+pub(crate) fn words_for_images(mut messages: Vec<Message>, model: &str) -> Vec<Message> {
+    if crate::privacy::online(model) {
+        for message in messages.iter_mut().filter(|m| crate::image_text::has_text(&m.text)) {
+            message.images = None;
+        }
+    }
+    messages
+}
+
 pub(crate) fn bounded_history(messages: Vec<Message>, budget: usize) -> Vec<Value> {
     let mut selected = Vec::new();
     let mut remaining = budget;
@@ -618,7 +633,7 @@ async fn generate_with(
             json!({"type":"memory_sources","sources":assistant.sources.clone().unwrap_or_default(),"truncated":context_truncated,"skippedFiles":result.skipped_files,"scannedFiles":result.scanned_files,"diagnostics":memory_diagnostics}),
         )?;
     }
-    let mut transcript = bounded_history(after_summary(runtime.store.messages(session)?, until.as_deref()), history_budget);
+    let mut transcript = bounded_history(words_for_images(after_summary(runtime.store.messages(session)?, until.as_deref()), model), history_budget);
     if !transcript
         .last()
         .is_some_and(|m| m["role"] == "user" && m["content"] == text)
@@ -862,7 +877,7 @@ pub(crate) async fn continue_generate(
     }
     // Keep room for a useful amount of output, then give the continuation whatever is left.
     let wanted_output = settings.num_predict.min(512);
-    let mut transcript = bounded_history(prior, capacity.saturating_sub(carried + wanted_output));
+    let mut transcript = bounded_history(words_for_images(prior, model), capacity.saturating_sub(carried + wanted_output));
     if !transcript.last().is_some_and(|m| m["role"] == "user") {
         return Err("Không đủ context để tiếp tục câu trả lời này. Tăng Context window (ví dụ 8K) rồi bấm Tiếp tục.".into());
     }
@@ -1064,6 +1079,18 @@ mod image_tests {
         assert!(history[1]["content"].as_str().unwrap().contains("mèo đốm"));
         assert!(history[0].get("image_message").is_none(), "{}", history[0]);
         assert!(history[0]["content"].as_str().unwrap().contains("ảnh"), "{}", history[0]);
+    }
+
+    #[test]
+    fn an_online_model_gets_the_words_read_from_an_image() {
+        let read = format!("Tổng?\n\n{}Tổng: 5", crate::image_text::MARK);
+        let history = |model| bounded_history(words_for_images(vec![user(&read, Some(4))], model), 200);
+        let online = history("gpt-oss:120b-cloud");
+        assert_eq!(online[0]["content"], read);
+        assert!(online[0].get("image_message").is_none());
+        // Without the words, the images still count and stay marked as not sent.
+        assert!(bounded_history(words_for_images(vec![user("Ảnh này?", Some(1))], "gpt-oss:120b-cloud"), 5000)[0].get("image_message").is_some());
+        assert!(bounded_history(words_for_images(vec![user(&read, Some(1))], "qwen3.5:4b"), 5000)[0].get("image_message").is_some());
     }
 
     #[test]
