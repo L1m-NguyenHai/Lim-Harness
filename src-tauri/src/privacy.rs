@@ -81,11 +81,7 @@ pub(crate) async fn post_chat(runtime: &Runtime, session: &str, mut request: Val
     let mut body: Value = if crate::providers::is_provider_model(&model) {
         tokio::time::timeout(wait, crate::providers::complete(&request)).await.map_err(|_| "model trả lời quá lâu")??
     } else {
-        let response = runtime.client.post(format!("{OLLAMA}/api/chat")).json(&request).timeout(wait).send().await.map_err(|_| "không kết nối được Ollama")?;
-        if !response.status().is_success() {
-            return Err(format!("Ollama trả HTTP {}", response.status()));
-        }
-        response.json().await.map_err(|_| "phản hồi không hợp lệ")?
+        runtime.ollama.chat(&request, wait).await?
     };
     if guarded {
         if let Some(text) = body["message"]["content"].as_str().map(str::to_owned) {

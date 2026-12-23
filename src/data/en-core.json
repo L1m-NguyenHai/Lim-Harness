@@ -408,7 +408,7 @@
  "{0} từ chối API key.": "{0} refused the API key.",
  "Chưa có model {0}. Tải model rồi thử lại.": "Model {0} is missing. Download it and try again.",
  "{0} trả lời không đúng định dạng.": "{0} answered in the wrong format.",
- "Ollama không chuẩn bị được model {0} (HTTP {1}).": "Ollama could not prepare model {0} (HTTP {1}).",
+ "Ollama không chuẩn bị được model {0}: {1}.": "Ollama could not prepare model {0}: {1}.",
  "Plugin này không có model quyết định hoặc đang tắt.": "This plugin has no decision model or is turned off.",
  "{0} không trả lời. Kiểm tra Ollama và model này.": "{0} did not answer. Check Ollama and this model.",
  "Câu thử cần từ 1 đến 2.000 byte.": "The test request must be 1 to 2,000 bytes long.",

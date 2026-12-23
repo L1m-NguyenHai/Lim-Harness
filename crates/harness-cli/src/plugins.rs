@@ -29,18 +29,16 @@ impl Services for CliServices {
             .map_err(|_| "CLI không khả dụng.")?
             .clone()
             .ok_or("Chọn model bằng --model NAME để plugin soạn nháp.")?;
-        let client = reqwest::blocking::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(120))
+        if crate::privacy::online(&model) {
+            return Err("Soạn bản nháp cho plugin chỉ chạy với model trên máy; model đang chọn chạy online.".into());
+        }
+        let request = json!({"model": model, "stream": false, "options": {"num_predict": 512},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]});
+        let reply = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
             .build()
-            .map_err(|_| "Không khởi tạo được Ollama.")?;
-        let reply: Value = client
-            .post(format!("{}/api/chat", harness_core::ollama::BASE))
-            .json(&json!({"model": model, "stream": false, "options": {"num_predict": 512},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}))
-            .send()
-            .and_then(|response| response.error_for_status())
-            .and_then(|response| response.json())
+            .map_err(|_| "Không khởi tạo được Ollama.")?
+            .block_on(async { harness_core::ollama::Ollama::new()?.chat(&request, Duration::from_secs(120)).await })
             .map_err(|_| "Ollama chưa trả được bản nháp.")?;
         match reply["message"]["content"].as_str().map(str::trim) {
             Some(text) if !text.is_empty() => Ok(text.to_string()),

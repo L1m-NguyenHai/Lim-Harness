@@ -8,6 +8,7 @@
 //! is online or fails. Nothing is sent to an online model.
 use crate::runtime::Runtime;
 use crate::storage::MemoryJob;
+use harness_core::ollama::Ollama;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -106,9 +107,9 @@ pub(crate) fn verdict(content: &str) -> Option<bool> {
 }
 
 /// Whether the job's latest user message is worth remembering: the first valid answer of
-/// `models`, asked at `url` (Ollama /api/chat). An error when no model answers; the job then
+/// `models`. An error when no model answers; the job then
 /// fails and can be retried, nothing is saved.
-pub(crate) async fn keep(runtime: &Runtime, job: &MemoryJob, url: &str) -> Result<bool, String> {
+pub(crate) async fn keep(runtime: &Runtime, job: &MemoryJob, ollama: &Ollama) -> Result<bool, String> {
     let decider = runtime.store.setting("decision_model").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::agent::DECISION_MODEL.to_string());
     let user = input(job);
     let mut last = "không có model local nào để hỏi".to_string();
@@ -119,11 +120,7 @@ pub(crate) async fn keep(runtime: &Runtime, job: &MemoryJob, url: &str) -> Resul
             "options": options
         });
         let reply = async {
-            let response = runtime.client.post(url).timeout(Duration::from_secs(90)).json(&body).send().await.map_err(|e| format!("{model}: {e}"))?;
-            if !response.status().is_success() {
-                return Err(format!("{model}: HTTP {}", response.status()));
-            }
-            let frame: Value = response.json().await.map_err(|e| format!("{model}: {e}"))?;
+            let frame = ollama.chat(&body, Duration::from_secs(90)).await.map_err(|e| format!("{model}: {e}"))?;
             // Ollama cuts a prompt longer than num_ctx and still answers; that answer read a
             // prompt missing its start (the instructions), so the next model is asked.
             let window = options["num_ctx"].as_u64().unwrap_or(0);
@@ -163,10 +160,10 @@ mod tests {
     }
 
     /// Fake Ollama /api/chat: answers one request per (status, body), in order; returns the requests.
-    fn mock_many(replies: Vec<(u16, Value)>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    fn mock_many(replies: Vec<(u16, Value)>) -> (Ollama, std::thread::JoinHandle<Vec<Value>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/api/chat", listener.local_addr().unwrap());
+        let url = Ollama::with_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let handle = std::thread::spawn(move || {
             let mut requests = Vec::new();
             for (status, body) in replies {

@@ -9,6 +9,8 @@ use tokio_util::io::StreamReader;
 pub const DERIVED: &str = "openharness-";
 pub const BASE: &str = "http://127.0.0.1:11434";
 const MAX_FRAME_BYTES: u64 = 1_000_000;
+/// Largest whole (non-streamed) answer read.
+const MAX_REPLY_BYTES: usize = 4_000_000;
 
 #[derive(Clone)]
 pub struct Ollama {
@@ -27,12 +29,17 @@ impl Ollama {
         Ok(Self { client, base: BASE.into() })
     }
 
-    /// Another Ollama on this machine (e.g. a test server on `http://127.0.0.1:PORT`).
+    /// The Ollama of this machine through a client the caller already has.
+    pub fn with_client(client: &Client) -> Self {
+        Self { client: client.clone(), base: BASE.into() }
+    }
+
     /// The Ollama address this client talks to.
     pub fn base(&self) -> &str {
         &self.base
     }
 
+    /// Another Ollama on this machine (e.g. a test server on `http://127.0.0.1:PORT`).
     pub fn with_base(base: &str) -> Result<Self, String> {
         if !base.starts_with("http://127.0.0.1:") {
             return Err("Ollama phải chạy trên máy này (http://127.0.0.1:PORT).".into());
@@ -96,6 +103,56 @@ impl Ollama {
             .json()
             .await
             .map_err(|_| "Thông tin model từ Ollama không hợp lệ.".into())
+    }
+
+    /// One whole `/api/chat` answer: `body` is the request with `"stream": false`. The caller
+    /// decides whether the model may see the text (the app's `privacy::post_chat`, `local_only`).
+    pub async fn chat(&self, body: &Value, wait: Duration) -> Result<Value, String> {
+        self.chat_within(body, wait, MAX_REPLY_BYTES).await
+    }
+
+    /// `chat` that refuses an answer over `limit` bytes.
+    pub async fn chat_within(&self, body: &Value, wait: Duration, limit: usize) -> Result<Value, String> {
+        self.post("/api/chat", body, wait, limit).await
+    }
+
+    /// Embeddings of `body["input"]`, one per text and in order (`/api/embed`).
+    pub async fn embed(&self, body: &Value, wait: Duration) -> Result<Vec<Vec<f32>>, String> {
+        let texts = body["input"].as_array().map_or(1, Vec::len);
+        let mut reply = self.post("/api/embed", body, wait, usize::MAX).await?;
+        let vectors: Vec<Vec<f32>> = serde_json::from_value(reply["embeddings"].take()).map_err(|_| "phản hồi không hợp lệ")?;
+        if vectors.len() != texts || vectors.iter().any(Vec::is_empty) {
+            return Err("phản hồi không hợp lệ".into());
+        }
+        Ok(vectors)
+    }
+
+    /// Derives a model from an installed one (`/api/create`), e.g. with a smaller window.
+    pub async fn create(&self, body: &Value, wait: Duration) -> Result<(), String> {
+        self.post("/api/create", body, wait, MAX_REPLY_BYTES).await.map(|_| ())
+    }
+
+    async fn post(&self, path: &str, body: &Value, wait: Duration, limit: usize) -> Result<Value, String> {
+        let response = self
+            .client
+            .post(format!("{}{path}", self.base))
+            .timeout(wait)
+            .json(body)
+            .send()
+            .await
+            .map_err(|_| "không kết nối được Ollama")?;
+        if !response.status().is_success() {
+            return Err(format!("Ollama trả HTTP {}", response.status()));
+        }
+        let mut chunks = response.bytes_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = chunks.try_next().await.map_err(|_| "phản hồi không hợp lệ")? {
+            if bytes.len() + chunk.len() > limit {
+                return Err("phản hồi quá lớn".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| "phản hồi không hợp lệ".into())
     }
 
     pub async fn stream(
@@ -236,6 +293,45 @@ mod tests {
                     .contains(reason));
             }
         });
+    }
+
+    /// One answer per connection on a free port of this machine.
+    async fn server(replies: Vec<(&'static str, String)>) -> Ollama {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ollama = Ollama::with_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            for (status, body) in replies {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 8192]).await;
+                let _ = socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        ollama
+    }
+
+    #[tokio::test]
+    async fn whole_answers_and_embeddings_are_checked() {
+        let wait = Duration::from_secs(5);
+        let chat = json!({"model": "m", "stream": false, "messages": []});
+        let two = json!({"model": "m", "input": ["a", "b"]});
+        let answer = r#"{"message":{"content":"xin chào"},"done":true}"#.to_string();
+        let ollama = server(vec![
+            ("200 OK", answer.clone()),
+            ("200 OK", answer),
+            ("404 Not Found", "{}".into()),
+            ("200 OK", "oops".into()),
+            ("200 OK", r#"{"embeddings":[[1.0,0.5],[0.0,2.0]]}"#.into()),
+            ("200 OK", r#"{"embeddings":[[1.0,0.5]]}"#.into()),
+            ("200 OK", r#"{"embeddings":[[1.0],[]]}"#.into()),
+        ]).await;
+        assert_eq!(ollama.chat(&chat, wait).await.unwrap()["message"]["content"], "xin chào");
+        assert_eq!(ollama.chat_within(&chat, wait, 10).await.unwrap_err(), "phản hồi quá lớn");
+        assert!(ollama.chat(&chat, wait).await.unwrap_err().contains("404"));
+        assert_eq!(ollama.chat(&chat, wait).await.unwrap_err(), "phản hồi không hợp lệ");
+        assert_eq!(ollama.embed(&two, wait).await.unwrap(), [[1.0, 0.5], [0.0, 2.0]]);
+        assert!(ollama.embed(&two, wait).await.is_err(), "one vector for two texts");
+        assert!(ollama.embed(&two, wait).await.is_err(), "an empty vector");
     }
 
     /// Ollama sends nothing while a model writes a tool call (a 1500-token write_file: one frame

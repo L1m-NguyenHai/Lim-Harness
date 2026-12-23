@@ -70,7 +70,7 @@ fn parse(reply: &Json) -> Option<Choice> {
 
 fn online(model: &DecisionModel) -> bool {
     // An Ollama on this machine passes its `:cloud` models on; another local server's names say nothing.
-    !is_loopback(&model.url) || harness_privacy::is_online(&model.model, OLLAMA)
+    !is_loopback(&model.url) || crate::privacy::online(&model.model)
 }
 
 fn on_ollama(model: &DecisionModel) -> bool {
@@ -91,8 +91,8 @@ async fn derive(runtime: &Runtime, model: &DecisionModel, long: bool) -> Result<
         parameters["num_gpu"] = json!(0);
     }
     let body = json!({"model": derived(model, long), "from": model.model, "parameters": parameters, "stream": false});
-    let reply = runtime.client.post(format!("{OLLAMA}/api/create")).timeout(Duration::from_secs(60)).json(&body).send().await.map_err(|_| "Không kết nối được Ollama.")?;
-    if reply.status().is_success() { Ok(()) } else { Err(format!("Ollama không chuẩn bị được model {} (HTTP {}).", model.model, reply.status())) }
+    runtime.ollama.create(&body, Duration::from_secs(60)).await
+        .map_err(|error| format!("Ollama không chuẩn bị được model {}: {error}.", model.model))
 }
 
 /// No redirects: a request goes to the address that was checked, or nowhere.

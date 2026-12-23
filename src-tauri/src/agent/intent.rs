@@ -455,7 +455,7 @@ async fn structured(runtime: &crate::runtime::Runtime, model: &str, thinks: bool
     if thinks {
         body["think"] = json!(false);
     }
-    let reply: Value = runtime.client.post(format!("{}/api/chat", harness_core::ollama::BASE)).timeout(Duration::from_secs(90)).json(&body).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+    let reply = runtime.ollama.chat(&body, Duration::from_secs(90)).await.ok()?;
     serde_json::from_str(reply["message"]["content"].as_str()?).ok()
 }
 
@@ -480,7 +480,7 @@ mod search_query_live {
         std::fs::create_dir_all(&dir).unwrap();
         let runtime = crate::runtime::Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
         let history = vec![(earlier.0.to_string(), earlier.1.to_string())];
-        let found = tauri::async_runtime::block_on(search_query(&runtime, "qwen3.5:4b", true, 8192, question, &history));
+        let found = tauri::async_runtime::block_on(search_query(&runtime, &std::env::var("LIM_QUERY_MODEL").unwrap_or_else(|_| "qwen3.5:4b".into()), true, 8192, question, &history));
         drop(runtime);
         let _ = std::fs::remove_dir_all(&dir);
         println!("{question:?} -> {found:?}");
@@ -490,13 +490,13 @@ mod search_query_live {
     const CAT: (&str, &str) = ("bức ảnh này chứa gì", "Bức ảnh này chứa một chú mèo có lông màu nâu đen sọc (gọi là tabby). Mèo đang nhìn thẳng về phía ống kính.");
 
     #[test]
-    #[ignore = "Requires local Ollama with qwen3.5:4b"]
+    #[ignore = "Requires local Ollama; LIM_QUERY_MODEL (default qwen3.5:4b)"]
     fn a_follow_up_gets_the_subject_of_the_earlier_turn() {
         assert!(query("tìm thông tin liên quan về chủ đề trong ảnh", CAT).contains("mèo"));
     }
 
     #[test]
-    #[ignore = "Requires local Ollama with qwen3.5:4b"]
+    #[ignore = "Requires local Ollama; LIM_QUERY_MODEL (default qwen3.5:4b)"]
     fn a_new_subject_keeps_the_users_words() {
         let found = query("giá vàng sjc hôm nay", CAT);
         assert!(found.contains("giá vàng") && !found.contains("mèo"), "{found}");

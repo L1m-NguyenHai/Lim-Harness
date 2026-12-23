@@ -10,8 +10,8 @@
 //!
 //! Every function returns None when the model is missing or Ollama fails; callers then keep their
 //! older behaviour.
-use harness_core::ollama::BASE as OLLAMA;
-use serde_json::{json, Value};
+use harness_core::ollama::Ollama;
+use serde_json::json;
 use std::{collections::HashMap, sync::Mutex, sync::OnceLock, time::Duration};
 
 pub const MODEL: &str = "bge-m3";
@@ -33,9 +33,7 @@ pub async fn embed(client: &reqwest::Client, texts: &[String]) -> Option<Vec<Vec
         return Some(Vec::new());
     }
     let body = json!({"model": model(), "input": texts, "keep_alive": "30m", "options": {"num_gpu": 0}});
-    let reply: Value = client.post(format!("{OLLAMA}/api/embed")).timeout(Duration::from_secs(60)).json(&body).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-    let vectors: Vec<Vec<f32>> = reply["embeddings"].as_array()?.iter().map(|v| v.as_array().map(|n| n.iter().filter_map(Value::as_f64).map(|x| x as f32).collect()).unwrap_or_default()).collect();
-    (vectors.len() == texts.len() && vectors.iter().all(|v| !v.is_empty())).then_some(vectors)
+    Ollama::with_client(client).embed(&body, Duration::from_secs(60)).await.ok()
 }
 
 /// Embeddings for fixed example texts, from the cache when already computed.

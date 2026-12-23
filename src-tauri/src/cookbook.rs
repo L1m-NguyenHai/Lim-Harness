@@ -8,7 +8,7 @@ use tauri::{ipc::Channel, State};
 use tokio::sync::{watch, OwnedRwLockWriteGuard};
 use uuid::Uuid;
 
-const OLLAMA: &str = "http://127.0.0.1:11434";
+use harness_core::ollama::BASE as OLLAMA;
 const CANCELLED: &str = "__cancelled__";
 struct Operation {
     id: String,
@@ -53,7 +53,7 @@ fn send(
         .send(event)
         .map_err(|_| "Kênh Cookbook đã đóng".into())
 }
-use harness_core::cookbook::{checked, same_model, valid_model};
+use harness_core::cookbook::{same_model, valid_model};
 async fn get_models(client: &reqwest::Client, path: &str) -> Result<Vec<Value>, String> {
     harness_core::cookbook::models(client, OLLAMA, path).await
 }
@@ -246,35 +246,8 @@ async fn prepare_model(
         sequence,
         json!({"type":"loading","status":"Đang nạp model vào bộ nhớ","contextSize":context_size}),
     )?;
-    let response=runtime.client.post(format!("{OLLAMA}/api/chat")).timeout(Duration::from_secs(180)).json(&json!({"model":model,"messages":[],"stream":false,"keep_alive":"5m","options":{"num_ctx":context_size}})).send().await.map_err(|_|"Không nạp được model trong 3 phút. Ollama có thể vẫn nạp; làm mới để kiểm tra.".to_string())?;
-    let value: Value = checked(response)
-        .await?
-        .json()
-        .await
-        .map_err(|_| "Phản hồi nạp model không hợp lệ")?;
-    if let Some(error) = value.get("error").and_then(Value::as_str) {
-        return Err(format!(
-            "Ollama: {}",
-            error.chars().take(300).collect::<String>()
-        ));
-    }
-    if value["done"].as_bool() != Some(true) {
-        return Err("Ollama chưa báo hoàn tất nạp model".into());
-    }
-    let running = get_models(&runtime.client, "/api/ps").await?;
-    let loaded = running
-        .iter()
-        .find(|m| same_model(m, model))
-        .ok_or("Model chưa xuất hiện trong danh sách đang chạy của Ollama")?;
-    if loaded["context_length"]
-        .as_u64()
-        .is_some_and(|actual| actual != context_size as u64)
-    {
-        return Err("Ollama đang nạp model với context khác yêu cầu. Làm mới và thử lại.".into());
-    }
-    runtime
-        .store
-        .set_model_config(loaded["name"].as_str().unwrap_or(model), context_size)
+    let loaded = harness_core::cookbook::load(&runtime.client, OLLAMA, model, context_size).await?;
+    runtime.store.set_model_config(&loaded, context_size)
 }
 async fn pull(
     client: &reqwest::Client,
@@ -302,43 +275,12 @@ pub async fn unload_model(
     {
         return Err("Cookbook đang chuẩn bị model".into());
     }
-    let running = get_models(&runtime.client, "/api/ps").await?;
-    if !running
-        .iter()
-        .any(|m| m["name"].as_str() == Some(model.as_str()))
-    {
-        return Ok(
-            json!({"unloaded":true,"model":model,"status":"Model không ở trong bộ nhớ; tệp đã cài vẫn được giữ"}),
-        );
-    }
-    let response = runtime
-        .client
-        .post(format!("{OLLAMA}/api/chat"))
-        .timeout(Duration::from_secs(60))
-        .json(&json!({"model":model,"messages":[],"stream":false,"keep_alive":0}))
-        .send()
-        .await
-        .map_err(|_| "Không giải phóng được model. Làm mới để kiểm tra trạng thái thực tế.")?;
-    let value: Value = checked(response)
-        .await?
-        .json()
-        .await
-        .map_err(|_| "Ollama trả phản hồi giải phóng không hợp lệ")?;
-    if value["done"].as_bool() != Some(true) {
-        return Err("Ollama chưa xác nhận giải phóng model".into());
-    }
-    let running = get_models(&runtime.client, "/api/ps").await?;
-    if running
-        .iter()
-        .any(|m| m["name"].as_str() == Some(model.as_str()))
-    {
-        return Err(
-            "Model vẫn còn trong bộ nhớ Ollama. Có thể ứng dụng khác đang dùng model.".into(),
-        );
-    }
-    Ok(
-        json!({"unloaded":true,"model":model,"status":"Đã giải phóng model khỏi bộ nhớ; tệp đã cài vẫn được giữ"}),
-    )
+    let status = if harness_core::cookbook::unload(&runtime.client, OLLAMA, &model).await? {
+        "Đã giải phóng model khỏi bộ nhớ; tệp đã cài vẫn được giữ"
+    } else {
+        "Model không ở trong bộ nhớ; tệp đã cài vẫn được giữ"
+    };
+    Ok(json!({"unloaded":true,"model":model,"status":status}))
 }
 
 #[tauri::command]

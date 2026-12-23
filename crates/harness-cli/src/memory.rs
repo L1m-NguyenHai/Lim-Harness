@@ -3,6 +3,7 @@
 //! CLI is pointed at another one with `memory use`. The CLI reads memories; it does not
 //! write new ones on its own yet.
 use crate::store::Store;
+use harness_core::ollama::Ollama;
 use harness_memory::{
     memory::{self, MemoryRecord},
     recall::{self, select_hits},
@@ -89,7 +90,7 @@ pub fn target(store: &Store) -> Result<Option<(String, &'static str)>, String> {
 pub async fn recall_for_turn(store: &Store, client: &reqwest::Client, query: &str) -> Option<(String, Vec<VaultHit>)> {
     let (target, _) = target(store).ok()??;
     let chosen = store.setting("memory_embedding_model").ok().flatten();
-    let list = recall::recall(client, harness_core::ollama::BASE, store, chosen.as_deref(), &target, query).await.ok()?;
+    let list = recall::recall(&Ollama::with_client(client), store, chosen.as_deref(), &target, query).await.ok()?;
     let (hits, _) = select_hits(&list, BUDGET);
     (!hits.is_empty()).then_some((target, hits))
 }
@@ -205,7 +206,7 @@ pub async fn command(args: &[&str], root: &Path, client: &reqwest::Client) -> Re
                     let shown = if memory::is_database(&target) { "DB của app desktop".to_string() } else { target.clone() };
                     println!("Kho: {shown} (theo {source})");
                     println!("Ghi nhớ đang dùng: {active}{}", if list.diagnostics.is_empty() { String::new() } else { format!(" · {} tệp lỗi", list.diagnostics.len()) });
-                    let embedding = recall::embedding_model(client, harness_core::ollama::BASE, store.setting("memory_embedding_model")?.as_deref()).await;
+                    let embedding = recall::embedding_model(&Ollama::with_client(client), store.setting("memory_embedding_model")?.as_deref()).await;
                     println!("Tìm theo nghĩa: {}", embedding.map_or("tắt (chưa có model embedding)".into(), |m| format!("bật · {m}")));
                 }
             }
@@ -226,7 +227,7 @@ pub async fn command(args: &[&str], root: &Path, client: &reqwest::Client) -> Re
             let target = need()?;
             let query = query.join(" ");
             let chosen = store.setting("memory_embedding_model")?;
-            let list = recall::recall(client, harness_core::ollama::BASE, &store, chosen.as_deref(), &target, &query).await?;
+            let list = recall::recall(&Ollama::with_client(client), &store, chosen.as_deref(), &target, &query).await?;
             let (hits, truncated) = select_hits(&list, BUDGET);
             if hits.is_empty() {
                 println!("Không có ghi nhớ liên quan.");
