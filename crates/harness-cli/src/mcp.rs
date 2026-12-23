@@ -9,7 +9,7 @@
 //!
 //! stdout carries protocol messages only; notes go to stderr.
 use crate::{memory, store::Store};
-use harness_core::cookbook as core;
+use harness_core::{cookbook as core, ollama::Ollama};
 use harness_memory::{memory as records, recall};
 use harness_privacy::{Report, Shield};
 use serde_json::{json, Value};
@@ -26,15 +26,14 @@ const BUDGET: usize = 8000;
 
 pub struct Server {
     store: Store,
-    client: reqwest::Client,
-    base: String,
+    ollama: Ollama,
     shield: Option<Shield>,
     allow_write: bool,
 }
 
 impl Server {
-    pub fn new(store: Store, client: reqwest::Client, base: &str, shield: Option<Shield>, allow_write: bool) -> Self {
-        Self { store, client, base: base.to_string(), shield, allow_write }
+    pub fn new(store: Store, ollama: Ollama, shield: Option<Shield>, allow_write: bool) -> Self {
+        Self { store, ollama, shield, allow_write }
     }
 
     fn tools(&self) -> Vec<Value> {
@@ -151,7 +150,7 @@ impl Server {
                 let limit = args["limit"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
                 let target = self.target()?;
                 let chosen = self.store.setting("memory_embedding_model")?;
-                let list = recall::recall(&self.client, &self.base, &self.store, chosen.as_deref(), &target, &query).await?;
+                let list = recall::recall(&self.ollama, &self.store, chosen.as_deref(), &target, &query).await?;
                 let (hits, _) = recall::select_hits(&list, BUDGET);
                 if hits.is_empty() {
                     return Ok("Không có ghi nhớ liên quan.".into());
@@ -200,15 +199,15 @@ impl Server {
             }
             "cookbook_status" => {
                 let (version, installed, running) = tokio::join!(
-                    core::version(&self.client, &self.base),
-                    core::models(&self.client, &self.base, "/api/tags"),
-                    core::models(&self.client, &self.base, "/api/ps"),
+                    core::version(self.ollama.client(), self.ollama.base()),
+                    core::models(self.ollama.client(), self.ollama.base(), "/api/tags"),
+                    core::models(self.ollama.client(), self.ollama.base(), "/api/ps"),
                 );
                 let names = |list: Result<Vec<Value>, String>| {
                     let names: Vec<String> = list.unwrap_or_default().iter().filter_map(|m| m["name"].as_str().map(str::to_string)).collect();
                     if names.is_empty() { "không có".to_string() } else { names.join(", ") }
                 };
-                Ok(format!("Ollama {} tại {}\nĐã cài: {}\nĐang nạp: {}", version?, self.base, names(installed), names(running)))
+                Ok(format!("Ollama {} tại {}\nĐã cài: {}\nĐang nạp: {}", version?, self.ollama.base(), names(installed), names(running)))
             }
             other => Err(format!("Không có tool {other}.")),
         }
@@ -231,7 +230,7 @@ pub async fn run(args: &[&str], root: &Path, client: reqwest::Client) -> Result<
     }
     let store = Store::open(root)?;
     let shield = private.then(crate::privacy::shield);
-    let mut server = Server::new(store, client, harness_core::ollama::BASE, shield, allow_write);
+    let mut server = Server::new(store, Ollama::with_client(&client), shield, allow_write);
     eprintln!(
         "open-harness mcp: sẵn sàng qua stdio · {} · {}",
         if allow_write { "cho phép đề xuất ghi nhớ" } else { "chỉ đọc" },
@@ -277,7 +276,7 @@ mod tests {
         let store = Store::at(&dir, &dir.join("data"), false).unwrap();
         store.set_setting("memory_target", Some(&vault)).unwrap();
         // Port 9 refuses: no embeddings, keyword recall only.
-        let server = Server::new(store, reqwest::Client::new(), "http://127.0.0.1:9", Some(Shield::new(None)), allow_write);
+        let server = Server::new(store, Ollama::with_base("http://127.0.0.1:9").unwrap(), Some(Shield::new(None)), allow_write);
         (server, dir, vault)
     }
 

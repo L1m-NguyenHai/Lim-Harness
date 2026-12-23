@@ -37,30 +37,7 @@ struct DesktopServices {
 
 impl Services for DesktopServices {
     fn draft(&self, system: &str, prompt: &str) -> Result<String, String> {
-        let model = self.runtime.store.setting("model")?;
-        if model.trim().is_empty() {
-            return Err("Chọn một model Ollama trong Cài đặt để soạn bản nháp.".into());
-        }
-        crate::privacy::local_only(&model, "Soạn bản nháp cho plugin")?;
-        let _model = self
-            .runtime
-            .model_gate
-            .try_read()
-            .map_err(|_| "Cookbook đang chuẩn bị model. Hãy thử lại.")?;
-        let client = reqwest::blocking::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|_| "Không khởi tạo được Ollama.")?;
-        let reply: Value = client
-            .post("http://127.0.0.1:11434/api/chat")
-            .json(&draft_request(&model, system, prompt))
-            .send()
-            .and_then(|response| response.error_for_status())
-            .and_then(|response| response.json())
-            .map_err(|_| "Ollama chưa trả được bản nháp. Kiểm tra model và thử lại.")?;
-        draft_text(&reply)
+        tauri::async_runtime::block_on(local_draft(&self.runtime, system, prompt))
     }
 
     fn open_url(&self, url: &str) -> Result<(), String> {
@@ -140,7 +117,7 @@ fn draft_text(reply: &Value) -> Result<String, String> {
     Ok(text.to_string())
 }
 
-/// Drafts with the selected local model; used by the Report module.
+/// Drafts with the selected local model, for plugins and the Report module.
 pub(crate) async fn local_draft(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, String> {
     let model = runtime.store.setting("model")?;
     if model.trim().is_empty() {
@@ -151,23 +128,8 @@ pub(crate) async fn local_draft(runtime: &Runtime, system: &str, prompt: &str) -
         .model_gate
         .try_read()
         .map_err(|_| "Cookbook đang chuẩn bị model. Hãy thử lại.")?;
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|_| "Không khởi tạo được Ollama.")?;
-    let failed = |_| "Ollama chưa trả được bản nháp. Kiểm tra model và thử lại.".to_string();
-    let reply: Value = client
-        .post("http://127.0.0.1:11434/api/chat")
-        .json(&draft_request(&model, system, prompt))
-        .send()
-        .await
-        .and_then(|response| response.error_for_status())
-        .map_err(failed)?
-        .json()
-        .await
-        .map_err(failed)?;
+    let reply = runtime.ollama.chat(&draft_request(&model, system, prompt), Duration::from_secs(120)).await
+        .map_err(|_| "Ollama chưa trả được bản nháp. Kiểm tra model và thử lại.")?;
     draft_text(&reply)
 }
 
@@ -404,4 +366,22 @@ pub async fn plugin_egress(window: Webview, id: String) -> Result<Value, String>
 pub async fn plugin_audit(window: Webview, id: String) -> Result<Value, String> {
     main_only(&window)?;
     blocking(move |host| Ok(json!(host.audit(&id)))).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "Requires local Ollama; LIM_DRAFT_MODEL (default granite4:3b)"]
+    fn drafts_with_a_local_model_live() {
+        let dir = std::env::temp_dir().join(format!("lim-draft-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = Arc::new(Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap());
+        runtime.store.set_setting("model", &std::env::var("LIM_DRAFT_MODEL").unwrap_or_else(|_| "granite4:3b".into())).unwrap();
+        let services = DesktopServices { runtime: runtime.clone() };
+        assert!(!services.draft("Answer with one short sentence.", "Say hello.").unwrap().is_empty());
+        runtime.store.set_setting("model", "gpt-oss:120b-cloud").unwrap();
+        assert!(services.draft("a", "b").unwrap_err().contains("online"), "an online model never drafts");
+    }
 }

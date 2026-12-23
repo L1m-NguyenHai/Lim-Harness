@@ -9,6 +9,7 @@ description = "Obsidian/SQLite memory store, ranking and recall shared by the de
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite = { version = "0.38", features = ["bundled-sqlcipher-vendored-openssl"] }
+harness-core = { path = "../harness-core" }
 harness-store = { path = "../harness-store" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

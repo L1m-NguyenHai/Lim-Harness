@@ -4,7 +4,8 @@ use crate::{
     memory::{self, MemoryList, MemoryRecord, Signals, Usage},
     vault::{memory_context, VaultHit},
 };
-use serde_json::{json, Value};
+use harness_core::ollama::Ollama;
+use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 
 /// Where usage counts and embedding vectors are kept (the app's or the CLI's own database),
@@ -19,22 +20,21 @@ pub trait Index {
 
 /// Ranked memories for `query`. Embeddings only add evidence: any failure leaves the keyword
 /// ranking as it was. `chosen` is the user's embedding model setting, if any.
-pub async fn recall<I: Index + ?Sized>(client: &reqwest::Client, base: &str, index: &I, chosen: Option<&str>, target: &str, query: &str) -> Result<MemoryList, String> {
+pub async fn recall<I: Index + ?Sized>(ollama: &Ollama, index: &I, chosen: Option<&str>, target: &str, query: &str) -> Result<MemoryList, String> {
     let list = memory::list(target)?;
     let mut signals = Signals { usage: index.usage(target), ..Default::default() };
-    if let Some(model) = embedding_model(client, base, chosen).await {
-        signals.similarity = similarities(client, base, index, &model, target, query, &list.records).await.unwrap_or_default();
+    if let Some(model) = embedding_model(ollama, chosen).await {
+        signals.similarity = similarities(ollama, index, &model, target, query, &list.records).await.unwrap_or_default();
     }
     Ok(memory::rank(list, query, &signals))
 }
 
 /// The setting, else an installed model, multilingual models first (most memories are Vietnamese).
-pub async fn embedding_model(client: &reqwest::Client, base: &str, chosen: Option<&str>) -> Option<String> {
+pub async fn embedding_model(ollama: &Ollama, chosen: Option<&str>) -> Option<String> {
     if let Some(chosen) = chosen.map(str::trim).filter(|c| !c.is_empty()) {
         return Some(chosen.to_string());
     }
-    let tags: Value = client.get(format!("{base}/api/tags")).timeout(Duration::from_secs(3)).send().await.ok()?.json().await.ok()?;
-    let names: Vec<String> = tags["models"].as_array()?.iter().filter_map(|m| m["name"].as_str().map(str::to_string)).collect();
+    let names = ollama.model_names().await.ok()?;
     pick_embedding_model(&names)
 }
 
@@ -55,8 +55,7 @@ pub fn embedding_text(record: &MemoryRecord) -> String {
 /// Cosine similarity of the question to every active memory. Missing or stale vectors are
 /// embedded in the same request (at most 32 per turn) and cached through `index`.
 pub async fn similarities<I: Index + ?Sized>(
-    client: &reqwest::Client,
-    base: &str,
+    ollama: &Ollama,
     index: &I,
     model: &str,
     target: &str,
@@ -72,22 +71,7 @@ pub async fn similarities<I: Index + ?Sized>(
         .collect();
     let mut input = vec![query.to_string()];
     input.extend(stale.iter().map(|r| embedding_text(r)));
-    let reply: Value = client
-        .post(format!("{base}/api/embed"))
-        .timeout(Duration::from_secs(20))
-        .json(&json!({"model": model, "input": input, "truncate": true}))
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let vectors: Vec<Vec<f32>> = serde_json::from_value(reply["embeddings"].clone()).ok()?;
-    if vectors.len() != input.len() {
-        return None;
-    }
+    let vectors = ollama.embed(&json!({"model": model, "input": input, "truncate": true}), Duration::from_secs(20)).await.ok()?;
     let (question, fresh) = vectors.split_first()?;
     for (record, vector) in stale.iter().zip(fresh) {
         let hash = memory::hash(embedding_text(record).as_bytes());

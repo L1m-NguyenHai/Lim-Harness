@@ -4,6 +4,7 @@ use crate::{
     runtime::Runtime,
     storage::{MemoryJob, Message},
 };
+use harness_core::ollama::Ollama;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -719,21 +720,20 @@ fn validate_extraction(
 /// What a job changes: nothing when the gate (memory_gate) finds the latest user message not
 /// worth remembering, else the extraction. A request to forget skips the gate: it is not a fact
 /// to keep, and the extraction checks it on its own (forget_request, validate_extraction).
-async fn plan(runtime: &Runtime, job: &MemoryJob, url: &str) -> Result<Extraction, String> {
+async fn plan(runtime: &Runtime, job: &MemoryJob, ollama: &Ollama) -> Result<Extraction, String> {
     let latest = job.messages.iter().rev().find(|m| m.role == "user").map_or("", |m| m.text.as_str());
-    if !forget_request(latest) && !crate::memory_gate::keep(runtime, job, url).await? {
+    if !forget_request(latest) && !crate::memory_gate::keep(runtime, job, ollama).await? {
         return Ok(Extraction { operations: Vec::new() });
     }
-    extract_from_url(runtime, job, url).await
+    extract_with(job, ollama).await
 }
 #[cfg(test)]
 async fn extract(runtime: &Runtime, job: &MemoryJob) -> Result<Extraction, String> {
-    extract_from_url(runtime, job, "http://127.0.0.1:11434/api/chat").await
+    extract_with(job, &runtime.ollama).await
 }
-async fn extract_from_url(
-    runtime: &Runtime,
+async fn extract_with(
     job: &MemoryJob,
-    url: &str,
+    ollama: &Ollama,
 ) -> Result<Extraction, String> {
     if crate::privacy::online(&job.model) {
         return Err("Không trích memory bằng model online: hội thoại gốc chưa che không rời máy.".into());
@@ -830,30 +830,9 @@ async fn extract_from_url(
         }
     };
     let request = json!({"model":job.model,"stream":false,"think":false,"format":output_schema,"messages":[{"role":"system","content":system},{"role":"user","content":payload.to_string()}],"options":{"temperature":0,"num_predict":1024,"num_ctx":job.context_size}});
-    let response = runtime
-        .client
-        .post(url)
-        .timeout(Duration::from_secs(90))
-        .json(&request)
-        .send()
-        .await
-        .map_err(|e| format!("Không trích xuất được memory: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("Ollama memory HTTP {}", response.status()));
-    }
-    // Bound the response rather than trusting Content-Length or model output.
-    use futures_util::StreamExt;
-    let mut stream = response.bytes_stream();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        if bytes.len() + chunk.len() > 128 * 1024 {
-            return Err("Phản hồi extractor quá lớn".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let frame: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Ollama memory trả JSON không hợp lệ")?;
+    // Bound the response rather than trusting the model's output.
+    let frame = ollama.chat_within(&request, Duration::from_secs(90), 128 * 1024).await
+        .map_err(|error| format!("Không trích xuất được memory: {error}"))?;
     if frame["done"].as_bool() != Some(true) || frame["done_reason"].as_str() == Some("length") {
         return Err("Extractor chưa hoàn tất hoặc hết output budget".into());
     }
@@ -1083,7 +1062,7 @@ pub fn start_worker(runtime: Arc<Runtime>) -> tauri::async_runtime::JoinHandle<(
             let _ = runtime.store.memory_job_status(&job.id, "running", None, 0);
             let result:Result<usize,String>=async {
                 let extraction=if let Some(plan)=&job.plan {serde_json::from_value(plan.clone()).map_err(|_|"Job plan không hợp lệ".to_string())?} else {
-                    let extraction=tokio::select!{_=cancel.changed()=>return Err("__cancelled__".into()),result=plan(&runtime,&job,"http://127.0.0.1:11434/api/chat")=>result?};
+                    let extraction=tokio::select!{_=cancel.changed()=>return Err("__cancelled__".into()),result=plan(&runtime,&job,&runtime.ollama)=>result?};
                     job.plan=Some(serde_json::to_value(&extraction).map_err(|e|e.to_string())?);
                     runtime.store.save_memory_plan(&job)?;
                     extraction
@@ -1136,11 +1115,11 @@ fn release_background(runtime: &Runtime, guard: OwnedRwLockWriteGuard<()>) {
 /// Memories for a chat turn: keyword match plus, when an embedding model is installed in
 /// Ollama, semantic similarity, reordered by past citations and recent use.
 pub async fn recall_for_turn(runtime: &Runtime, path: &str, query: &str) -> Result<memory::MemoryList, String> {
-    recall_with(runtime, harness_core::ollama::BASE, path, query).await
+    recall_with(runtime, &runtime.ollama, path, query).await
 }
-async fn recall_with(runtime: &Runtime, base: &str, path: &str, query: &str) -> Result<memory::MemoryList, String> {
+async fn recall_with(runtime: &Runtime, ollama: &Ollama, path: &str, query: &str) -> Result<memory::MemoryList, String> {
     let chosen = runtime.store.setting("memory_embedding_model").unwrap_or_default();
-    harness_memory::recall::recall(&runtime.client, base, &runtime.store, Some(&chosen), path, query).await
+    harness_memory::recall::recall(ollama, &runtime.store, Some(&chosen), path, query).await
 }
 /// After a completed answer: every memory given to the model counts as recalled, and the
 /// ones the answer cites as [vault:N] count as cited. Errors only lose a ranking signal.
@@ -1199,9 +1178,9 @@ mod tests {
     }
 
     /// Fake Ollama /api/embed: dimension 0 for drinks, 1 for code. Returns the request count.
-    fn embed_server(requests: usize) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    fn embed_server(requests: usize) -> (Ollama, std::thread::JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let base = Ollama::with_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let handle = std::thread::spawn(move || {
             let mut bodies = Vec::new();
             for _ in 0..requests {
@@ -1260,7 +1239,7 @@ mod tests {
         assert_eq!(bodies[0]["input"].as_array().unwrap().len(), 3);
         assert_eq!(bodies[1]["input"].as_array().unwrap().len(), 1);
         // No embedding server: keyword ranking still works.
-        assert_eq!(recall_with(&runtime, "http://127.0.0.1:9", &path, "trà xanh").await.unwrap().records.len(), 1);
+        assert_eq!(recall_with(&runtime, &Ollama::with_base("http://127.0.0.1:9").unwrap(), &path, "trà xanh").await.unwrap().records.len(), 1);
 
         let hit = record_hit(&tea);
         let other = vault::VaultHit { path: "Notes/a.md".into(), title: "a".into(), excerpt: "a".into(), memory_id: None, revision: None };
@@ -1455,13 +1434,13 @@ mod tests {
             revision: None,
         }
     }
-    fn mock(frame: Value) -> (String, std::thread::JoinHandle<Value>) {
+    fn mock(frame: Value) -> (Ollama, std::thread::JoinHandle<Value>) {
         let (url, many) = mock_many(vec![frame]);
         (url, std::thread::spawn(move || many.join().unwrap().remove(0)))
     }
-    fn mock_many(frames: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    fn mock_many(frames: Vec<Value>) -> (Ollama, std::thread::JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/api/chat", listener.local_addr().unwrap());
+        let url = Ollama::with_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let handle = std::thread::spawn(move || {
             let mut requests = Vec::new();
             for frame in frames {
@@ -1524,7 +1503,7 @@ mod tests {
         // A job left from before (or written by hand) is refused before any request.
         let mut job = enqueue(&runtime, "Tôi thích trà xanh", "ok");
         job.model = cloud.into();
-        let Err(error) = extract_from_url(&runtime, &job, "http://127.0.0.1:9/api/chat").await else { panic!("extraction ran with an online model") };
+        let Err(error) = extract_with(&job, &Ollama::with_base("http://127.0.0.1:9").unwrap()).await else { panic!("extraction ran with an online model") };
         assert!(error.contains("model online"), "{error}");
     }
 
@@ -1535,7 +1514,7 @@ mod tests {
         let job = enqueue(&runtime, "Tôi thích trà xanh", "Đã hiểu sở thích của bạn.");
         let (url, server) =
             mock(json!({"done":true,"message":{"content":wire(&operation(&job)).to_string()}}));
-        let extraction = extract_from_url(&runtime, &job, &url).await.unwrap();
+        let extraction = extract_with(&job, &url).await.unwrap();
         let request = server.join().unwrap();
         assert_eq!(request["model"], "test-model");
         assert_eq!(request["stream"], false);
@@ -1749,12 +1728,12 @@ mod tests {
         job.context_size = 4096;
         let (url, server) =
             mock(json!({"done":true,"message":{"content":"{\"operations\":\"bad\"}"}}));
-        assert!(extract_from_url(&runtime, &job, &url).await.is_err());
+        assert!(extract_with(&job, &url).await.is_err());
         server.join().unwrap();
         assert!(memory::list(&job.vault).unwrap().records.is_empty());
         let (url, server) =
             mock(json!({"done":true,"message":{"content":wire(&operation(&job)).to_string()}}));
-        assert!(extract_from_url(&runtime, &job, &url).await.is_ok());
+        assert!(extract_with(&job, &url).await.is_ok());
         let request = server.join().unwrap();
         assert!(request["messages"][1]["content"]
             .as_str()
@@ -1763,7 +1742,7 @@ mod tests {
         let mut bad = wire(&operation(&job));
         bad["operations"][0].as_object_mut().unwrap().remove("id");
         let (url, server) = mock(json!({"done":true,"message":{"content":bad.to_string()}}));
-        assert!(extract_from_url(&runtime, &job, &url).await.is_err());
+        assert!(extract_with(&job, &url).await.is_err());
         server.join().unwrap();
     }
     #[test]
