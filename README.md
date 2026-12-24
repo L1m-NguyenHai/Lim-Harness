@@ -32,7 +32,7 @@ It comes as a **desktop app** and a **command line tool** that share the same ch
 ## Highlights
 
 - **Local by default.** Chats with a local model never leave your PC, and they are stored encrypted.
-- **Masked when online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen and Ollama cloud all go through one privacy filter, and you can see exactly what was sent.
+- **Masked when online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen, Ollama cloud and any OpenAI-compatible server on another machine all go through one privacy filter, and you can see exactly what was sent.
 - **Agents that ask first.** Agent works with files and web pages, Code edits a project and runs commands. Writing, clicking and running commands need your approval.
 - **Memory you own.** Useful facts are kept in the app or as plain Markdown in your Obsidian vault.
 - **Models that fit your PC.** Cookbook reads your RAM and VRAM and suggests models that will run well.

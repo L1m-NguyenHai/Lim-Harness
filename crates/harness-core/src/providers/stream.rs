@@ -309,7 +309,7 @@ fn http_error(status: u16, body: &str) -> String {
     }
 }
 
-/// Posts `body` to `url` with a bearer token and streams Ollama-shaped frames.
+/// Posts `body` to `url` with a bearer token (none when empty) and streams Ollama-shaped frames.
 pub async fn stream(
     client: &reqwest::Client,
     url: &str,
@@ -318,10 +318,18 @@ pub async fn stream(
     api: Api,
     idle: Duration,
 ) -> Result<impl Stream<Item = Result<Value, String>> + Send, String> {
-    let response = tokio::time::timeout(idle, client.post(url).bearer_auth(token).header("accept", "text/event-stream").json(body).send())
+    let mut request = client.post(url).header("accept", "text/event-stream").json(body);
+    if !token.is_empty() {
+        request = request.bearer_auth(token);
+    }
+    let response = tokio::time::timeout(idle, request.send())
         .await
         .map_err(|_| "Nhà cung cấp không phản hồi; lượt đã dừng.".to_string())?
-        .map_err(|_| "Không kết nối được nhà cung cấp. Kiểm tra mạng.".to_string())?;
+        .map_err(|_| if harness_privacy::is_loopback(url) {
+            "Không kết nối được máy chủ model trên máy này. Kiểm tra máy chủ đã bật.".to_string()
+        } else {
+            "Không kết nối được nhà cung cấp. Kiểm tra mạng.".to_string()
+        })?;
     let status = response.status().as_u16();
     if !response.status().is_success() {
         let body = response.text().await.unwrap_or_default();

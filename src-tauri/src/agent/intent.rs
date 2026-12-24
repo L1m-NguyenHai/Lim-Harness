@@ -344,12 +344,12 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, session: &str, mod
     }
     let decider_thinks = crate::runtime::model_show(runtime, &chosen).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
     let mut candidates = Vec::new();
-    if !crate::privacy::online(&chosen) {
+    if crate::privacy::on_ollama(&chosen) {
         candidates.push((chosen, decider_thinks, json!({"temperature": 0, "num_ctx": 2048, "num_predict": 300, "num_gpu": 0})));
     }
     // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.
     // An online chat model is not asked: the decision call is not masked.
-    if !crate::privacy::online(model) {
+    if crate::privacy::on_ollama(model) {
         candidates.push((model.to_string(), thinks, json!({"temperature": 0, "num_ctx": context_size, "num_predict": 300})));
     }
     // With the slot in use the chat model writes, and the 3B one stays out: Ollama keeps three
@@ -396,7 +396,7 @@ pub(crate) fn own_decision_model(runtime: &crate::runtime::Runtime) -> String {
 /// One message read by the app's own decision model, as a turn would (for the test room).
 pub(crate) async fn own_reading(runtime: &crate::runtime::Runtime, question: &str) -> Result<crate::decision::Choice, String> {
     let model = own_decision_model(runtime);
-    if crate::privacy::online(&model) {
+    if !crate::privacy::on_ollama(&model) {
         return Err("Model quyết định của app phải chạy trên máy.".into());
     }
     let thinks = crate::runtime::model_show(runtime, &model).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
@@ -436,7 +436,7 @@ pub fn follow_up_query(question: &str, reply: Option<&Value>) -> String {
 /// The query of a Chat turn's first search. Without earlier turns, or for an online model (the
 /// call is not masked), it is the user's words.
 pub(crate) async fn search_query(runtime: &crate::runtime::Runtime, model: &str, thinks: bool, context_size: usize, question: &str, history: &[(String, String)]) -> String {
-    if history.is_empty() || crate::privacy::online(model) {
+    if history.is_empty() || !crate::privacy::on_ollama(model) {
         return plain_query(question);
     }
     // Same context size as the turn: a different num_ctx would make Ollama reload the chat model.

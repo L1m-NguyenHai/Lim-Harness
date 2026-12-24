@@ -9,8 +9,10 @@ Mọi nội dung gửi tới một model **không chạy trên máy** đều đi
 | Model ChatGPT trong app | `chatgpt:gpt-5` |
 | Model Ollama cloud: tag kết thúc bằng `-cloud` hoặc là `cloud` | `gpt-oss:120b-cloud`, `kimi-k2:cloud` |
 | Model gọi qua một địa chỉ không phải máy này | `https://ollama.example.com` |
+| Model của nhà cung cấp dùng API key | `openrouter:…`, `opencode:…`, `openai:…` |
+| Máy chủ kiểu OpenAI ở máy khác | `remote-server:Qwen/Qwen3-8B` |
 
-Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyên văn như trước.
+Model Ollama chạy trên máy (`127.0.0.1`, `localhost`, `[::1]`) nhận nguyên văn như trước. Máy chủ `local-server:` (vLLM, LM Studio, llama.cpp trên máy này) cũng vậy: tên đó chỉ nhận địa chỉ của máy này, được kiểm tra lại ở mỗi lượt, không đi qua proxy và không theo chuyển hướng. App không biết được nếu chính máy chủ đó chuyển tiếp ra ngoài; khi đó hãy nhập nó ở `remote-server`.
 
 ## Bộ lọc làm gì
 
@@ -70,7 +72,7 @@ Một công tắc chung cho app và CLI (`%LOCALAPPDATA%\OpenHarness\network.jso
 
 | Loại | Ở đâu |
 |---|---|
-| Model online | Ollama `-cloud`/`:cloud` và endpoint không phải máy này, ChatGPT, OpenCode Zen/OpenAI/OpenRouter (app và CLI) |
+| Model online | Ollama `-cloud`/`:cloud` và endpoint không phải máy này, ChatGPT, OpenCode Zen/OpenAI/OpenRouter, máy chủ `remote-server` (app và CLI) |
 | Tìm web, trang web | Tool `web_search`, `fetch_url`, `browser_*`; khung trình duyệt (cả link bấm trong trang). Bật chế độ thì các tab đang mở được đóng |
 | Danh mục, tải về | Cookbook đọc ollama.com/Hugging Face, `ollama pull`, AirLLM, cài Ollama, SearXNG, NER Python |
 | Đăng nhập | ChatGPT, OAuth của plugin |
@@ -83,7 +85,7 @@ Mọi kết nối được làm hoặc bị chặn đều ghi vào `%LOCALAPPDAT
 - **Desktop:** Cài đặt → **Kết nối ra ngoài**: công tắc và 50 kết nối gần nhất.
 - **CLI:** `open-harness privacy local-only [on|off]`, `open-harness privacy outbound [N]`. Thanh trạng thái TUI hiện `● chỉ trên máy`.
 
-Không tính là ra ngoài: Ollama và SearXNG chạy trên máy (`127.0.0.1`), mở link bằng trình duyệt hệ thống (người dùng bấm), MCP server của CLI (nói chuyện qua stdio với agent trên cùng máy; kết quả vẫn qua bộ lọc).
+Không tính là ra ngoài: Ollama, SearXNG và máy chủ `local-server` chạy trên máy (`127.0.0.1`), mở link bằng trình duyệt hệ thống (người dùng bấm), MCP server của CLI (nói chuyện qua stdio với agent trên cùng máy; kết quả vẫn qua bộ lọc).
 
 ## Dữ liệu lưu trên máy
 

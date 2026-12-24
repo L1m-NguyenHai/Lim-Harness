@@ -180,7 +180,7 @@ pub enum Update {
     /// `/connect` rows: (provider id, label, connected).
     Providers(Vec<(String, String, bool)>),
     /// Ask for a provider's API key in the hidden prompt.
-    AskKey { provider: String, title: String },
+    AskKey { provider: String, title: String, server: bool },
     /// Cookbook menu rows: (model id, formatted label).
     Cookbook(Vec<(String, String)>),
     /// A non-chat job (download, load) is running; the text replaces "model is answering".
@@ -274,6 +274,8 @@ struct Secret {
     provider: String,
     title: String,
     value: String,
+    /// What is typed is an address, then the key if the server wants one.
+    server: bool,
 }
 
 struct Approval {
@@ -583,10 +585,14 @@ impl UiState {
                 self.notice.clear();
                 self.menu = Some(Menu::filtered(MenuKind::Providers, items));
             }
-            Update::AskKey { provider, title } => {
+            Update::AskKey { provider, title, server } => {
                 self.menu = None;
-                self.notice = "Dán hoặc gõ API key rồi Enter · Esc huỷ · key không hiện trên màn hình".into();
-                self.secret = Some(Secret { provider, title: safe(&title), value: String::new() });
+                self.notice = if server {
+                    "Gõ địa chỉ, ví dụ http://127.0.0.1:8000/v1 · thêm dấu cách và API key nếu máy chủ cần · Enter · Esc huỷ".into()
+                } else {
+                    "Dán hoặc gõ API key rồi Enter · Esc huỷ · key không hiện trên màn hình".into()
+                };
+                self.secret = Some(Secret { provider, title: safe(&title), value: String::new(), server });
             }
             Update::Cookbook(rows) => {
                 let items: Vec<Choice> = rows.into_iter().map(|(id, label)| Choice { id, label: safe(&label) }).collect();
@@ -1082,11 +1088,11 @@ impl UiState {
             match key.code {
                 KeyCode::Esc => {
                     self.secret = None;
-                    self.notice = "Đã huỷ nhập API key.".into();
+                    self.notice = "Đã huỷ kết nối.".into();
                 }
                 KeyCode::Enter => {
                     if let Some(secret) = self.secret.take() {
-                        self.notice = "Đang kiểm tra API key…".into();
+                        self.notice = "Đang kiểm tra kết nối…".into();
                         self.dispatch(commands, Command::ConnectKey { provider: secret.provider, key: secret.value });
                     }
                 }
@@ -1687,8 +1693,12 @@ impl UiState {
         let (wrapped, x, y) = wrap_at(&self.prompt, width, self.cursor);
         let top = y.saturating_sub(rows - 1);
         if let Some(secret) = &self.secret {
-            let dots = "•".repeat(secret.value.chars().count().min(48));
-            lines.push(Line::from(vec![Span::styled(format!("API key {}: ", secret.title), muted), Span::raw(dots)]));
+            // A server's address is shown; what follows it is the key.
+            let (shown, hidden) = if secret.server { secret.value.split_at(secret.value.find(char::is_whitespace).unwrap_or(secret.value.len())) } else { ("", secret.value.as_str()) };
+            let dots = "•".repeat(hidden.trim_start().chars().count().min(48));
+            let label = if secret.server { format!("Địa chỉ · {}: ", secret.title) } else { format!("API key {}: ", secret.title) };
+            let gap = if hidden.starts_with(char::is_whitespace) { " " } else { "" };
+            lines.push(Line::from(vec![Span::styled(label, muted), Span::raw(format!("{}{gap}{dots}", safe(shown)))]));
         } else if self.prompt.is_empty() {
             lines.push(Line::styled("Hỏi về mã, gõ @ để đính kèm tệp hoặc / để xem lệnh", muted));
         } else {
@@ -2546,7 +2556,7 @@ mod tests {
         ui.key(key(KeyCode::Down), &commands);
         ui.key(key(KeyCode::Enter), &commands);
         assert!(matches!(rx.try_recv(), Ok(Command::Connect(id)) if id == "opencode"));
-        ui.update(Update::AskKey { provider: "opencode".into(), title: "OpenCode Zen".into() });
+        ui.update(Update::AskKey { provider: "opencode".into(), title: "OpenCode Zen".into(), server: false });
         for c in "sk-secret-9".chars() {
             ui.key(key(KeyCode::Char(c)), &commands);
         }
@@ -2559,6 +2569,17 @@ mod tests {
         ui.key(key(KeyCode::Enter), &commands);
         assert!(matches!(rx.try_recv(), Ok(Command::ConnectKey { provider, key }) if provider == "opencode" && key == "sk-secret-9"));
         assert!(ui.secret.is_none());
+
+        // A server's address is visible, the key after it is not.
+        ui.update(Update::AskKey { provider: "local-server".into(), title: "Máy chủ".into(), server: true });
+        for c in "127.0.0.1:8000 sk-hid".chars() {
+            ui.key(key(KeyCode::Char(c)), &commands);
+        }
+        ui.tick(&mut terminal).unwrap();
+        let screen = render(&terminal);
+        assert!(screen.contains("127.0.0.1:8000 ••••••") && !screen.contains("sk-hid"));
+        ui.key(key(KeyCode::Enter), &commands);
+        assert!(matches!(rx.try_recv(), Ok(Command::ConnectKey { key, .. }) if key == "127.0.0.1:8000 sk-hid"));
 
         // A connected provider opens its actions instead of connecting again.
         ui.update(Update::Providers(vec![("chatgpt".into(), "✓ ChatGPT".into(), true)]));

@@ -9,15 +9,16 @@
 
 ## Lưu tiến độ vào Notion
 
-- Trang tiến độ chính: [Lim Harness — Theo dõi tiến độ](https://app.notion.com/p/3f7cf6346c8581e0be15fda0adceca12).
-- Page ID: `3f7cf634-6c85-81e0-be15-fda0adceca12`.
-- Tài liệu tổng thể: [Đồ án tốt nghiệp](https://app.notion.com/p/3f3cf6346c85814d9564f15fc0f766a4).
+- Trang chính: [Open Harness — Project board](https://app.notion.com/p/3f3cf6346c85814d9564f15fc0f766a4). Page ID: `3f3cf634-6c85-814d-9564-f15fc0f766a4`.
+- Mục "Làm gì tiếp" ở đầu trang là nơi agent gợi ý việc nên làm, xếp theo thứ tự, tối đa 5 việc. Sửa lại mục này sau mỗi mốc và khi người dùng hỏi nên làm gì tiếp.
+- Mỗi việc là một thẻ trong "Bảng việc"; quyết định kiến trúc ghi vào bảng "Quyết định"; số đo cho báo cáo ghi vào trang con [Số đo cho báo cáo](https://app.notion.com/p/437cf6346c858155b74bf0f5c9e4ec0e). Không lập trang nhật ký; lịch sử nằm ở commit và PR.
+- Gói Notion miễn phí đã hết khối: sửa chữ và thuộc tính có sẵn thì được, thêm khối hoặc thẻ mới bị từ chối. Cần thẻ mới thì dùng lại một thẻ "Xong" cũ đã có PR.
 - Người dùng đã cho phép cập nhật tiến độ dự án trên trang này; không hỏi lại cho các cập nhật tiến độ thông thường.
 - Mặc định giao việc đọc và ghi Notion cho sub-agent thư ký dùng Luna (`gpt-6-luna`) theo yêu cầu người dùng; tái sử dụng agent thư ký đang có nếu phù hợp.
 - Trước khi tiếp tục một công việc đáng kể, đọc trang tiến độ để nắm trạng thái và việc tiếp theo. Đối chiếu với mã nguồn hiện tại khi có khác biệt.
-- Sau mỗi mốc đáng kể và trước khi kết thúc lượt thực hiện có thay đổi dự án, cập nhật Notion: checklist liên quan, trạng thái hiện tại, việc tiếp theo và nhật ký. Các lượt chỉ hỏi đáp không cần tạo nhật ký.
-- Đọc lại trang trước khi ghi; sửa đúng mục cần cập nhật và giữ nội dung khác. Gộp thông tin cùng một đợt làm việc để tránh nhật ký trùng lặp.
-- Mỗi bản cập nhật ghi ngắn gọn: ngày, công việc/kết quả, bằng chứng hoặc tệp/commit/PR liên quan, kiểm tra đã thực hiện, quyết định mới, vướng mắc và bước tiếp theo. Bỏ các trường không áp dụng.
+- Sau mỗi mốc đáng kể và trước khi kết thúc lượt thực hiện có thay đổi dự án, cập nhật Notion: thẻ liên quan và mục "Làm gì tiếp". Các lượt chỉ hỏi đáp không cần cập nhật.
+- Đọc lại trang trước khi ghi; sửa đúng mục cần cập nhật và giữ nội dung khác.
+- Ghi ngắn gọn, chỉ những gì commit và PR không nói: trạng thái, nhánh/PR, vướng mắc, phần còn thiếu.
 - Dùng ngày giờ theo `Asia/Bangkok`; trên Notion dùng date mention khi công cụ hỗ trợ.
 - Chỉ đánh dấu hoàn thành khi có kết quả thực tế. Phân biệt đã triển khai, đã kiểm tra và đề xuất; không tự đặt phần trăm tiến độ, deadline hoặc kết quả kiểm thử.
 - Không đưa token, mật khẩu, nội dung `.env` hoặc dữ liệu riêng không cần thiết lên Notion.

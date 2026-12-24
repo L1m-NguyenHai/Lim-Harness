@@ -272,8 +272,9 @@ pub async fn generate(
     let mut thinking_budget = 3000;
     for round in 0..MAX_ROUNDS {
         let active = offered && round + 1 < MAX_ROUNDS;
-        // Local models get Ollama's window and a short answer; remote ones a longer answer limit.
-        let mut request = if backend.is_local() {
+        // Local models, and a server started with a window we may not know, get a short answer;
+        // hosted ones a longer answer limit.
+        let mut request = if backend.is_local() || harness_core::providers::server::own(turn.model) {
             json!({"model":turn.model,"messages":messages,"stream":true,"options":{"num_ctx":8192,"num_predict":1536}})
         } else {
             json!({"model":turn.model,"messages":messages,"stream":true,"options":{"num_predict":8192}})
@@ -289,7 +290,17 @@ pub async fn generate(
             restore = Some(shield.restorer(session));
             let _ = events.send(Event::Masked(report, shield.sent(session, &request))).await;
         }
-        let stream = backend.stream(&request).await?;
+        let stream = match backend.stream(&request).await {
+            Ok(stream) => stream,
+            // A server started without tool support (vLLM's default) refuses any request that
+            // has them. A question can be answered without; Build cannot do its work.
+            Err(error) if active && !turn.build && harness_core::providers::server::own(turn.model) && error.to_ascii_lowercase().contains("tool") => {
+                offered = false;
+                let _ = events.send(Event::Activity("Máy chủ không nhận tool · trả lời không dùng tool".into())).await;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         futures_util::pin_mut!(stream);
         let mut calls = Vec::new();
         let mut answer = String::new();

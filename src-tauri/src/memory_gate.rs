@@ -82,11 +82,11 @@ pub(crate) fn input(job: &MemoryJob) -> String {
 /// model on the CPU. Online models are left out; a model is asked once.
 pub(crate) fn models(job: &MemoryJob, decider: &str) -> Vec<(String, Value)> {
     let mut models = Vec::new();
-    if !crate::privacy::online(&job.model) {
+    if crate::privacy::on_ollama(&job.model) {
         // The turn's context size: another num_ctx would make Ollama reload the chat model.
         models.push((job.model.clone(), json!({"temperature": 0, "num_ctx": job.context_size, "num_predict": 60})));
     }
-    if !crate::privacy::online(decider) && decider != job.model {
+    if crate::privacy::on_ollama(decider) && decider != job.model {
         models.push((decider.to_string(), json!({"temperature": 0, "num_ctx": 4096, "num_predict": 60, "num_gpu": 0})));
     }
     models

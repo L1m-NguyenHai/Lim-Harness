@@ -393,7 +393,7 @@ pub fn finish_turn(
     let job = if status == "completed"
         && config.enabled
         && config.auto_memory
-        && !crate::privacy::online(model)
+        && crate::privacy::on_ollama(model)
         && target.as_ref() == Some(&(path.clone(), generation.clone()))
     {
         let mut messages = runtime.store.messages(session)?;
@@ -738,6 +738,7 @@ async fn extract_with(
     if crate::privacy::online(&job.model) {
         return Err("Không trích memory bằng model online: hội thoại gốc chưa che không rời máy.".into());
     }
+    crate::privacy::local_only(&job.model, "Ghi nhớ tự động")?;
     let list = memory::list(&job.vault)?;
     if list.truncated || !list.diagnostics.is_empty() {
         return Err("Kho memory có tệp lỗi hoặc vượt giới hạn; sửa trước khi tự ghi.".into());

@@ -32,6 +32,9 @@ impl Services for CliServices {
         if crate::privacy::online(&model) {
             return Err("Soạn bản nháp cho plugin chỉ chạy với model trên máy; model đang chọn chạy online.".into());
         }
+        if harness_core::providers::server::own(&model) {
+            return Err("Soạn bản nháp cho plugin chỉ chạy với model Ollama trên máy; model đang chọn thuộc một máy chủ tự nhập.".into());
+        }
         let request = json!({"model": model, "stream": false, "options": {"num_predict": 512},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]});
         let reply = tokio::runtime::Builder::new_current_thread()
@@ -120,7 +123,7 @@ pub(crate) async fn answer_with(
     shield: Option<&harness_privacy::Shield>,
 ) -> Result<String, String> {
     use futures_util::StreamExt;
-    let mut request = if backend.is_local() {
+    let mut request = if backend.is_local() || harness_core::providers::server::own(model) {
         json!({"model": model, "messages": messages, "stream": true, "options": {"num_ctx": 8192, "num_predict": 1536}})
     } else {
         json!({"model": model, "messages": messages, "stream": true, "options": {"num_predict": 4096}})

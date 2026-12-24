@@ -40,7 +40,7 @@ pub async fn start_turn(
     let model_guard = if cloud.is_none() { Some(state.foreground_read().await?) } else { None };
     let (context_size, settings) = state.store.session_config(&session_id)?;
     // Memory writing reads the turn again with a model; that stays on this machine.
-    let memory_target = if !crate::privacy::online(&model) { crate::memory_runtime::capture_target(&state)? } else { None };
+    let memory_target = if crate::privacy::on_ollama(&model) { crate::memory_runtime::capture_target(&state)? } else { None };
     // Message size in bytes: what the window can hold (~3 bytes/token), capped at 8.000.
 
     let maximum = if cloud.is_some() { 8000 } else { message_limit_bytes(context_size, &settings) };

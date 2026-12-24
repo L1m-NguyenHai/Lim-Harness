@@ -15,7 +15,7 @@ import Cookbook from "./Cookbook";
 import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
-import { CONTEXT_SIZES, core, native, defaultInference, browser, builtinAgents } from "./core";
+import { CONTEXT_SIZES, core, leavesMachine, native, defaultInference, browser, builtinAgents } from "./core";
 import SentCompare from "./SentCompare";
 import type { AgentOption, ChatGptModel, InferenceSettings, ProviderModel, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
@@ -296,7 +296,7 @@ export default function App() {
   const review = cloudReview?.session === session.id && cloudReview.model === cloudModel
     && cloudReview.effort === cloudEffort && cloudReview.raw === payload && !attachment ? cloudReview : null;
   // An online model (Ollama cloud or a provider) gets text read on this machine instead of images.
-  const imagesAsText = !cloudModel && images.length > 0 && !!(activeProviderModel || ollamaCloud(selectedModel));
+  const imagesAsText = !cloudModel && images.length > 0 && (activeProviderModel ? leavesMachine(activeProviderModel) : ollamaCloud(selectedModel));
   const imageReview = imagesAsText && imageReading?.session === session.id && imageReading.model === selectedModel
     && imageReading.images === images && imageReading.question === (payload || t("Mô tả ảnh này.")) ? imageReading : null;
   const payloadBytes = utf8Bytes(payload);
@@ -355,7 +355,7 @@ export default function App() {
   const composerNote = cloudModel ? t("Gói ChatGPT · chỉ gửi tin đã duyệt")
     : inferenceDirty ? t("Chưa áp dụng tham số · gửi dùng cấu hình đã lưu")
     : needsModel ? ""
-    : activeProviderModel || ollamaCloud(selectedModel) ? t("Model online · che dữ liệu nhạy cảm trước khi gửi")
+    : (activeProviderModel ? leavesMachine(activeProviderModel) : ollamaCloud(selectedModel)) ? t("Model online · che dữ liệu nhạy cảm trước khi gửi")
     : t("Model chạy trên máy này");
   function setupChat() {
     if (cloudModel && !activeCloudModel) openCookbook("subscriptions");
@@ -1821,5 +1821,5 @@ function PageHeading({
 
 /** Display name of a model provider (`harness_core::providers::PROVIDERS`). */
 function providerName(id: string) {
-  return ({ opencode: "OpenCode Zen", openai: "OpenAI API", openrouter: "OpenRouter" } as Record<string, string>)[id] ?? id;
+  return ({ opencode: "OpenCode Zen", openai: "OpenAI API", openrouter: "OpenRouter", "local-server": t("Máy chủ trên máy này"), "remote-server": t("Máy chủ khác") } as Record<string, string>)[id] ?? id;
 }

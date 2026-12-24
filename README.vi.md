@@ -32,7 +32,7 @@ Có **app desktop** và **công cụ dòng lệnh**, dùng chung hội thoại, 
 ## Điểm nổi bật
 
 - **Mặc định chạy trên máy.** Hội thoại với model trên máy không rời khỏi máy, và được lưu dưới dạng mã hoá.
-- **Che khi dùng online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen và Ollama cloud đều đi qua một bộ lọc, và bạn xem lại được đúng những gì đã gửi.
+- **Che khi dùng online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen, Ollama cloud và máy chủ kiểu OpenAI ở máy khác đều đi qua một bộ lọc, và bạn xem lại được đúng những gì đã gửi.
 - **Agent luôn hỏi trước.** Agent làm việc với tệp và trang web, Code sửa dự án và chạy lệnh. Ghi tệp, bấm nút và chạy lệnh đều cần bạn duyệt.
 - **Bộ nhớ của bạn.** Điều đáng nhớ được giữ trong app hoặc thành Markdown trong vault Obsidian.
 - **Model vừa với máy.** Cookbook đọc RAM, VRAM và gợi ý model chạy tốt.

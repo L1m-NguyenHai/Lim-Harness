@@ -45,8 +45,10 @@ export const defaultInference: InferenceSettings = {
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
 export type ChatGptModel = { slug: string; display_name: string; reasoning_efforts: string[] };
-/** A model of OpenCode Zen, OpenAI API or OpenRouter: `id` is `<provider>:<model>`. */
+/** A model of OpenCode Zen, OpenAI API, OpenRouter or the user's own server: `id` is `<provider>:<model>`. */
 export type ProviderModel = { id: string; name: string; provider: string; free: boolean; tools: boolean };
+/** Whether what is sent to `model` leaves this machine and is masked first (`harness_privacy::is_online`). */
+export const leavesMachine = (model: ProviderModel) => model.provider !== "local-server" || /[:-]cloud$/i.test(model.id);
 export type CloudSend = { cloudApprovalId: string; reasoningEffort?: string };
 export type RunEvent = {
   type: "started" | "text_delta" | "text_reset" | "thinking_delta" | "metrics" | "memory_sources" | "usage" | "compacting" | "compacted" | "notice" | "agent_step" | "completed" | "truncated" | "cancelled" | "failed";

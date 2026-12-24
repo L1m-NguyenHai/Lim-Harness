@@ -575,8 +575,8 @@ impl Interactive {
             }
             Command::Connect(id) => {
                 let Some(provider) = harness_core::providers::provider(&id) else { return Ok(true) };
-                if provider.login == harness_core::providers::Login::ApiKey {
-                    let _ = ui.send(Update::AskKey { provider: id, title: provider.name.into() }).await;
+                if provider.login != harness_core::providers::Login::ChatGpt {
+                    let _ = ui.send(Update::AskKey { provider: id, title: provider.name.into(), server: provider.login == harness_core::providers::Login::Server }).await;
                     return Ok(true);
                 }
                 let _ = ui.send(Update::Working("Đang chờ đăng nhập ChatGPT trong trình duyệt · Ctrl+C huỷ".into())).await;
@@ -611,13 +611,13 @@ impl Interactive {
             }
             Command::ConnectKey { provider, key } => {
                 let Some(provider) = harness_core::providers::provider(&provider) else { return Ok(true) };
-                let _ = ui.send(Update::Working(format!("Kiểm tra API key {}", provider.name))).await;
+                let _ = ui.send(Update::Working(format!("Kiểm tra {}", provider.name))).await;
                 let result = self.accounts.connect_key(provider, &key).await;
                 drop(key);
                 let _ = ui.send(Update::Done).await;
                 match result {
                     Ok(()) => {
-                        let _ = ui.send(Update::Notice(format!("Đã kết nối {} (key lưu trong Credential Manager). Chọn model:", provider.name))).await;
+                        let _ = ui.send(Update::Notice(format!("Đã kết nối {} (lưu trong Credential Manager). Chọn model:", provider.name))).await;
                         self.provider_models(provider, ui).await;
                     }
                     Err(error) => { let _ = ui.send(Update::Notice(safe_terminal(&error))).await; }

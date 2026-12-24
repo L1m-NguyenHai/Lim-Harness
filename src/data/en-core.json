@@ -427,5 +427,22 @@
  "Nội dung ảnh (đọc trên máy)": "Image text (read on this machine)",
  "Cần một model đọc được ảnh chạy trên máy để đọc ảnh trước khi gửi. Hãy cài một model có vision trong Cookbook, ví dụ qwen3.5:4b.": "A vision model on this machine is needed to read images before sending. Install one in the Cookbook, for example qwen3.5:4b.",
  "Chưa đọc được ảnh: {0}.": "Could not read the images: {0}.",
- "Model {0} không đọc được ảnh {1}. Hãy thử lại hoặc bỏ ảnh đó.": "Model {0} could not read image {1}. Try again or remove that image."
+ "Model {0} không đọc được ảnh {1}. Hãy thử lại hoặc bỏ ảnh đó.": "Model {0} could not read image {1}. Try again or remove that image.",
+ "Máy chủ trên máy này": "Server on this machine",
+ "Máy chủ khác": "Other server",
+ "vLLM, LM Studio, llama.cpp… chạy trên máy này. Nội dung không bị che vì không rời máy.": "vLLM, LM Studio, llama.cpp… running on this machine. Text is not masked because it does not leave the machine.",
+ "Máy chủ kiểu OpenAI ở máy khác, kể cả trong mạng nội bộ. Nội dung luôn được che trước khi gửi.": "An OpenAI-compatible server on another machine, including one on your local network. Text is always masked before it is sent.",
+ "Địa chỉ máy chủ không hợp lệ. Ví dụ: http://127.0.0.1:8000/v1": "The server address is not valid. Example: http://127.0.0.1:8000/v1",
+ "Địa chỉ máy chủ không được kèm tài khoản, tham số hay dấu #. API key nhập ở ô riêng.": "The server address cannot include a user name, parameters or a #. Enter the API key in its own field.",
+ "Địa chỉ này không ở trên máy này. Nhập nó ở mục \"Máy chủ khác\": nội dung sẽ được che trước khi gửi.": "This address is not on this machine. Enter it under \"Other server\": text will be masked before it is sent.",
+ "Máy chủ ngoài mạng nội bộ cần địa chỉ https://.": "A server outside your local network needs an https:// address.",
+ "Không khởi tạo được kết nối tới máy chủ.": "Could not set up the connection to the server.",
+ "Không kết nối được {0}. Kiểm tra máy chủ đã bật và địa chỉ đúng.": "Could not connect to {0}. Check that the server is running and the address is right.",
+ "{0} từ chối: cần API key đúng.": "{0} refused: it needs a valid API key.",
+ "{0} trả HTTP {1} khi hỏi danh sách model. Địa chỉ thường kết thúc bằng /v1.": "{0} returned HTTP {1} when asked for its models. The address usually ends with /v1.",
+ "{0} không trả danh sách model kiểu OpenAI.": "{0} did not return an OpenAI-style model list.",
+ "Máy chủ chưa có model chat nào.": "The server has no chat model yet.",
+ "Không kết nối được máy chủ model trên máy này. Kiểm tra máy chủ đã bật.": "Could not connect to the model server on this machine. Check that it is running.",
+ "Chưa kết nối {0}. Mở Cookbook → Gói AI để nhập địa chỉ.": "{0} is not connected. Open Cookbook → AI plans to enter the address.",
+ "{0} chỉ chạy với model Ollama trên máy; model đang chọn thuộc một máy chủ tự nhập.": "{0} only works with an Ollama model on this machine; the selected model is on a server you entered."
 }
