@@ -104,7 +104,7 @@ The workflow itself checks that the installer installs, that the CLI starts, tha
 The bundled plugins, the browser extension, the model catalogue and the helper scripts are compiled into the program, so the installer carries no other files. Not included, as before: Ollama and its models, the name recognition (NER) model with `onnxruntime.dll`, and Python for AirLLM. People add those from the app.
 
 > [!WARNING]
-> Installing the local web search (SearXNG) does not work in an installed app yet. `src-tauri/src/searxng.rs` looks for `scripts/setup-searxng.ps1` and `.local/` in the source folder of the PC that built the app. Until that changes, use a SearXNG that is already running on `127.0.0.1:8888`, or set `LIM_SEARXNG_URL`.
+> Local web search (SearXNG) installs into `%LOCALAPPDATA%\OpenHarness\search`. It needs Git and Python 3.10+ from python.org on that PC. Uninstalling the app leaves this folder; delete it by hand.
 
 **Linux server.** Built on Ubuntu 22.04, so it needs glibc 2.35 or later (Ubuntu 22.04, Debian 12, RHEL 10).
 
