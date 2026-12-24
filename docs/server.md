@@ -20,7 +20,7 @@ Crate `crates/harness-server`, binary `open-harness-server`.
 
 ```
 open-harness-server serve [--data DIR] [--listen 127.0.0.1:8740] [--upstream URL] [--web DIR]
-                          [--parallel N] [--context N] [--model NAME]
+                          [--parallel N] [--context N] [--model NAME] [--think]
                           [--cert FILE --key FILE | --behind-proxy]
 open-harness-server check [--upstream URL] [--model NAME]
 open-harness-server user add NAME | list | disable NAME | enable NAME | reset NAME
@@ -36,6 +36,7 @@ open-harness-server activity [N]
 - The upstream does not have to be up when the server starts. It is recognised as Ollama or as another server at the first request that needs it.
 - `check` asks the model server what a chat will ask of it and prints, in Vietnamese: whether it answers and what it is, its models with their window, tools and pictures, and a short test answer with its time; each problem comes with one line on how to fix it. It exits with 1 when chat does not work. It takes the upstream key from the same variable as `serve` and never prints it.
 - `--context` (default 8192 tokens) is the window of phone chats: `num_ctx` for Ollama, less when a vLLM says it was started with less. `--model` is the model offered first.
+- Phone answers come without thinking first, because everyone shares one queue: on the test machine (RTX 5070, qwen3.5:9b) the same three-sentence answer took 81 tokens and 0.9 s without it, 1,429 tokens and 14.4 s with it. `--think` allows it for Ollama; for vLLM see below. `/v1` requests are never changed.
 - `--web` files are read once at start; restart after replacing them. It defaults to a `web` folder beside the binary. The upstream key, when needed, is read from `OPEN_HARNESS_UPSTREAM_KEY`, never from the command line.
 
 ## Data

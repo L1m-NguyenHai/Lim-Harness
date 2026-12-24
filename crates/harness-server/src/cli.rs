@@ -17,6 +17,7 @@ Open Harness Server
     --parallel N               Số câu trả lời chạy cùng lúc (Ollama: 1, máy chủ khác: 8)
     --context N                Cửa sổ ngữ cảnh của chat trên điện thoại, mặc định 8192 token
     --model TÊN                Model chọn sẵn cho người dùng
+    --think                    Cho model suy nghĩ trước khi trả lời chat trên điện thoại (chậm hơn nhiều; chỉ với Ollama)
     --cert FILE --key FILE     Chứng chỉ HTTPS (PEM)
     --behind-proxy             Đứng sau proxy HTTPS (proxy phải ghi X-Forwarded-For)
   open-harness-server check [--upstream URL] [--model TÊN]
@@ -61,6 +62,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         }
         if arg == "--behind-proxy" {
             config.behind_proxy = true;
+            continue;
+        }
+        if arg == "--think" {
+            config.think = true;
             continue;
         }
         if !["--data", "--listen", "--upstream", "--web", "--parallel", "--context", "--model", "--cert", "--key"].contains(&arg.as_str()) {

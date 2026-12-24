@@ -49,6 +49,9 @@ pub struct Config {
     pub behind_proxy: bool,
     /// Tokens a chat may use (`num_ctx`).
     pub context: u64,
+    /// Lets models of an Ollama think before a phone answer. Off: the queue is shared, and thinking
+    /// makes a short answer take many times as long.
+    pub think: bool,
     /// The model offered first.
     pub model: Option<String>,
     /// Silence allowed from the upstream in a chat, and through `/v1`, where a client may let the
@@ -73,6 +76,7 @@ impl Config {
             tls: None,
             behind_proxy: false,
             context: 8192,
+            think: false,
             model: None,
             idle: Duration::from_secs(120),
             v1_idle: Duration::from_secs(300),

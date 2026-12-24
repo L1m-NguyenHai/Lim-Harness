@@ -30,6 +30,8 @@ pub struct Model {
     /// None, here and for `tools`: the server does not say; asked when it is needed.
     pub vision: Option<bool>,
     pub tools: Option<bool>,
+    /// Thinks before it answers unless told not to. Only Ollama says so.
+    pub thinks: bool,
     /// The window the server was started with, when it says.
     pub context: Option<u64>,
 }
@@ -147,7 +149,7 @@ impl Upstream {
             if can.is_array() && !has("completion") {
                 continue;
             }
-            out.push(Model { id: name.into(), name: name.trim_end_matches(":latest").into(), vision: Some(has("vision")), tools: Some(has("tools")), context: None });
+            out.push(Model { id: name.into(), name: name.trim_end_matches(":latest").into(), vision: Some(has("vision")), tools: Some(has("tools")), thinks: has("thinking"), context: None });
         }
         Ok(out)
     }
@@ -178,7 +180,7 @@ impl Upstream {
         }
         Ok(server::listed(self.provider(), &self.v1, &list).into_iter().map(|m| {
             let id = m.id.split_once(':').map_or(m.id.as_str(), |(_, id)| id).to_string();
-            Model { id, name: m.name, vision: None, tools: None, context: m.context }
+            Model { id, name: m.name, vision: None, tools: None, thinks: false, context: m.context }
         }).collect())
     }
 

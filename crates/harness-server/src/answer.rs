@@ -196,6 +196,9 @@ async fn produce(app: &App, run: &Run, chats: &Chats, ask: &Ask, draft: &mut Dra
             "model": model, "messages": messages, "stream": true,
             "options": {"num_ctx": window, "num_predict": left.max(MIN_ANSWER / 2)},
         });
+        if ask.model.thinks && !app.config.think {
+            request["think"] = json!(false);
+        }
         if !app.upstream.is_ollama() {
             // The token counts for the activity log.
             request["stream_options"] = json!({"include_usage": true});

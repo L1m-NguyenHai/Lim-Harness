@@ -216,6 +216,13 @@ async fn reasoning_is_announced_but_not_shown() {
     assert_eq!(kinds(&events), ["started", "thinking", "delta", "done"]);
     assert!(!format!("{events:?}").contains("SECRET"), "{events:?}");
     assert_eq!(text(&events), "The answer.");
+    assert_eq!(server.fake.last()["think"], false, "a shared queue: no thinking unless asked for");
+
+    let server = Server::with(|config| config.think = true).await;
+    let lan = server.person("Lan").await;
+    let run = lan.ask(&lan.chat().await, "think").await;
+    lan.events(&run, 0).await.all().await;
+    assert!(server.fake.last().get("think").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

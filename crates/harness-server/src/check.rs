@@ -142,6 +142,9 @@ async fn answer(upstream: &Upstream, kind: &Kind, model: &Model, say: &mut (dyn 
         "model": name, "stream": true, "options": {"num_ctx": window, "num_predict": ANSWER_TOKENS.min(window / 2)},
         "messages": [{"role": "system", "content": "Answer briefly."}, {"role": "user", "content": "Reply with exactly: OK"}],
     });
+    if model.thinks {
+        request["think"] = json!(false);
+    }
     if *kind != Kind::Ollama {
         request["stream_options"] = json!({"include_usage": true});
     }
