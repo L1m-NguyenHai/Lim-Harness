@@ -105,7 +105,8 @@ pub fn client(provider: &Provider) -> Result<Client, String> {
         .map_err(|_| "Không khởi tạo được kết nối tới máy chủ.".into())
 }
 
-fn listed(provider: &Provider, base: &str, reply: &Value) -> Vec<RemoteModel> {
+/// The chat models in a `/v1/models` reply.
+pub fn listed(provider: &Provider, base: &str, reply: &Value) -> Vec<RemoteModel> {
     reply["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 180 && !id.chars().any(char::is_control))?;
         if id.to_ascii_lowercase().contains("embed") {
@@ -177,6 +178,40 @@ pub async fn supports_tools(client: &Client, route: &Route, key: Option<&str>) -
         return Some(true);
     }
     response.text().await.ok()?.to_ascii_lowercase().contains("tool").then_some(false)
+}
+
+/// A plain 64x64 PNG: smaller ones are below the patch size of some models.
+const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItjRCMaywi+hcEKLNP1WgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgsA5oFL7wUmagAAAABJRU5ErkJggg==";
+
+/// Whether the model reads pictures: one is sent and one token asked for. A server could also
+/// drop the picture silently, so it only counts as read when the prompt is longer than the same
+/// one without it. None when the answers do not say.
+pub async fn supports_images(client: &Client, route: &Route, key: Option<&str>) -> Option<bool> {
+    let ask = |content: Value| {
+        let body = json!({"model": route.model, "max_tokens": 1, "stream": false, "messages": [{"role": "user", "content": content}]});
+        let request = client.post(format!("{}/chat/completions", route.base)).json(&body).timeout(Duration::from_secs(30));
+        match key {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }.send()
+    };
+    let text = json!({"type": "text", "text": "ping"});
+    let seen = ask(json!([{"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{PICTURE}")}}, text])).await.ok()?;
+    match seen.status().as_u16() {
+        200..=299 => {}
+        // vLLM: "… is not a multimodal model" or "At most 0 image(s) may be provided".
+        400 | 415 | 422 => return Some(false),
+        // llama.cpp and others say it with a 5xx.
+        500..=599 => {
+            let reason = seen.text().await.ok()?.to_ascii_lowercase();
+            return ["image", "multimodal", "vision"].iter().any(|word| reason.contains(word)).then_some(false);
+        }
+        _ => return None,
+    }
+    let prompt = |reply: Value| reply["usage"]["prompt_tokens"].as_u64();
+    let with = prompt(seen.json().await.ok()?)?;
+    let without = prompt(ask(json!([text])).await.ok()?.error_for_status().ok()?.json().await.ok()?)?;
+    Some(with > without)
 }
 
 #[cfg(test)]

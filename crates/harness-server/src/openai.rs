@@ -15,7 +15,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{stream, StreamExt};
-use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 use std::{io, time::Duration};
 use tokio::{sync::mpsc, time::Instant};
 
@@ -61,12 +62,64 @@ pub async fn models(State(app): State<App>, KeyHolder(_): KeyHolder) -> Result<R
     Ok(json_response(StatusCode::OK, &app.upstream.v1_models().await?))
 }
 
-/// The two fields this server reads. The body goes on as it came, so it must mean the same to
+/// What this server reads of a request. The body goes on as it came, so it must mean the same to
 /// the upstream: Ollama's JSON reader ignores case and lets a second "Model" win.
 #[derive(Default)]
 struct Head {
     model: Option<String>,
     stream: bool,
+    /// A picture, sound or video is given by an address to fetch.
+    remote_media: bool,
+}
+
+/// Messages, content parts, a part, its `image_url`, the `url` in it: nothing is fetched deeper.
+const MEDIA_DEPTH: u8 = 8;
+
+/// Whether a piece of `messages` names media that is not in the request itself. vLLM and others
+/// fetch such addresses (also `file:`) from where they run, so a client could reach the company's
+/// inner network through them. `media`: the piece is the value of a field like `image_url`.
+fn remote_media(json: &str, media: bool, depth: u8) -> bool {
+    match json.as_bytes().first() {
+        // As written: an escaped "data:" is refused as well.
+        Some(b'"') => media && !json.get(1..6).is_some_and(|start| start.eq_ignore_ascii_case("data:")),
+        Some(b'{' | b'[') if depth < MEDIA_DEPTH => {
+            // What cannot be read is not let through.
+            serde_json::Deserializer::from_str(json).deserialize_any(MediaScan { media, depth: depth + 1 }).unwrap_or(true)
+        }
+        _ => false,
+    }
+}
+
+struct MediaScan {
+    media: bool,
+    depth: u8,
+}
+
+impl<'de> Visitor<'de> for MediaScan {
+    type Value = bool;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("messages")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<bool, A::Error> {
+        let mut found = false;
+        while let Some(item) = seq.next_element::<&RawValue>()? {
+            found = found || remote_media(item.get(), self.media, self.depth);
+        }
+        Ok(found)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+        let mut found = false;
+        while let Some(key) = map.next_key::<String>()? {
+            let value = map.next_value::<&RawValue>()?.get();
+            let key = key.to_lowercase();
+            // The arguments of a past tool call are nobody's media.
+            if key != "tool_calls" {
+                let media = key.ends_with("_url") || (self.media && key == "url");
+                found = found || remote_media(value, media, self.depth);
+            }
+        }
+        Ok(found)
+    }
 }
 
 impl<'de> serde::Deserialize<'de> for Head {
@@ -88,6 +141,7 @@ impl<'de> serde::Deserialize<'de> for Head {
                             streams += 1;
                             head.stream = map.next_value::<Option<bool>>()?.unwrap_or(false);
                         }
+                        "messages" => head.remote_media |= remote_media(map.next_value::<&RawValue>()?.get(), false, 0),
                         "model" | "stream" => return Err(A::Error::custom("repeated field")),
                         _ => {
                             map.next_value::<IgnoredAny>()?;
@@ -126,6 +180,9 @@ impl Drop for Logged {
 pub async fn completions(State(app): State<App>, KeyHolder(person): KeyHolder, body: Body) -> Result<Response, OpenAiError> {
     let bytes = read_body(body, MAX_BODY).await?;
     let head: Head = serde_json::from_slice(&bytes).map_err(|_| ApiError::bad("The body is not a chat completion request."))?;
+    if head.remote_media {
+        return Err(ApiError::bad("Pictures, audio and video must be sent inside the request as data: URLs. This server does not fetch addresses.").into());
+    }
     let model = app.upstream.find(head.model.as_deref().unwrap_or_default()).await?;
     app.upstream.check_network()?;
     let mut ticket = app.enter_queue(&person.id)?;
@@ -240,6 +297,39 @@ mod tests {
         for bad in [r#"{"model":"a","model":"b"}"#, r#"{"model":"a","Model":"b"}"#, r#"{"MODEL":"b"}"#, r#"{"model":"a","\u006dodel":"b"}"#, r#"{"model":1}"#, "[]", "{"] {
             assert!(head(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn media_by_address_is_noticed() {
+        let remote = |messages: &str| serde_json::from_str::<Head>(&format!(r#"{{"model":"a","messages":{messages}}}"#)).unwrap().remote_media;
+        let part = |part: &str| remote(&format!(r#"[{{"role":"user","content":[{{"type":"text","text":"x"}},{part}]}}]"#));
+        for refused in [
+            r#"{"type":"image_url","image_url":{"url":"http://169.254.169.254/"}}"#,
+            r#"{"type":"image_url","image_url":{"url":"file:///etc/passwd"}}"#,
+            r#"{"type":"image_url","image_url":{"url":" http://10.0.0.1"}}"#,
+            r#"{"image_url":"HTTPS://a.example/x.png"}"#,
+            r#"{"type":"input_image","image_url":"http://a"}"#,
+            r#"{"type":"audio_url","audio_url":{"url":"http://a"}}"#,
+            r#"{"type":"video_url","uuid":"1","video_url":{"url":"http://a"}}"#,
+            r#"{"type":"image_url","image_url":{"url":"data:image/png;base64,AA","url":"http://a"}}"#,
+            r#"{"type":"image_url","image\u005furl":{"\u0075rl":"http:\/\/a"}}"#,
+        ] {
+            assert!(part(refused), "{refused}");
+        }
+        for fine in [
+            r#"{"type":"image_url","image_url":{"url":"data:image/png;base64,AA","detail":"auto"}}"#,
+            r#"{"type":"image_url","image_url":{"url":"DATA:image/png;base64,AA"}}"#,
+            r#"{"type":"image_url","image_url":null,"uuid":"1"}"#,
+            r#"{"type":"input_audio","input_audio":{"data":"AA","format":"wav"}}"#,
+            r#"{"type":"text","text":"see http://a.example/x.png \ud83d"}"#,
+        ] {
+            assert!(!part(fine), "{fine}");
+        }
+        assert!(!remote(r#"[{"role":"assistant","content":null,"annotations":[{"type":"url_citation","url_citation":{"url":"https://a"}}],"tool_calls":[{"function":{"name":"f","arguments":{"image_url":"http://a"}}}]}]"#));
+        assert!(!remote(r#""http://a""#) && !remote("null"));
+        assert!(serde_json::from_str::<Head>(r#"{"model":"a","messages":[],"Messages":[{"content":[{"image_url":"http://a"}]}]}"#).unwrap().remote_media);
+        let deep = "[".repeat(200_000) + &"]".repeat(200_000);
+        let _ = serde_json::from_str::<Head>(&format!(r#"{{"model":"a","messages":{deep}}}"#));
     }
 
     #[test]

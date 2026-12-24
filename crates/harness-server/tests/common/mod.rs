@@ -237,6 +237,10 @@ impl Server {
         self.up().await;
     }
 
+    pub fn upstream(&self) -> String {
+        self.config.upstream.clone()
+    }
+
     pub fn user(&self, action: &str, name: &str) -> String {
         cli::user(&self.data, action, name).unwrap()
     }

@@ -27,6 +27,9 @@ const PAST_IMAGES: i64 = 4;
 /// Room always left for the answer, in tokens.
 const MIN_ANSWER: u64 = 1024;
 const IMAGE_TOKENS: u64 = 1000;
+/// The same for servers that refuse what does not fit instead of cutting it (vLLM). A phone's
+/// photo takes some models over 2000; counted too low, old pictures would fail every new question.
+const IMAGE_TOKENS_STRICT: u64 = 2500;
 
 pub struct Ask {
     pub person: String,
@@ -131,8 +134,9 @@ async fn answer(app: App, run: Arc<Run>, chats: Chats, mut ticket: Ticket, ask: 
 }
 
 /// Past messages in the model's shape, oldest first, the newest question last. Older ones are
-/// left out once `budget` tokens are used; the newest question always stays.
-fn conversation(past: Vec<Past>, budget: u64, vision: bool) -> Vec<Value> {
+/// left out once `budget` tokens are used, a picture counted as `image`; the newest question
+/// always stays.
+fn conversation(past: Vec<Past>, budget: u64, vision: bool, image: u64) -> Vec<Value> {
     let mut used = 0;
     let mut out = Vec::new();
     for message in past {
@@ -140,7 +144,7 @@ fn conversation(past: Vec<Past>, budget: u64, vision: bool) -> Vec<Value> {
         if message.image_count > 0 && (!vision || message.images.is_empty()) {
             text.push_str(&format!("\n[{} image(s) not shown]", message.image_count));
         }
-        used += tokens(&text) + if vision { message.images.len() as u64 * IMAGE_TOKENS } else { 0 };
+        used += tokens(&text) + if vision { message.images.len() as u64 * image } else { 0 };
         if used > budget && !out.is_empty() {
             break;
         }
@@ -167,14 +171,15 @@ fn size(messages: &[Value]) -> u64 {
 
 async fn produce(app: &App, run: &Run, chats: &Chats, ask: &Ask, draft: &mut Draft) -> ApiResult<()> {
     let window = window(app, &ask.model);
-    let (from, id, images) = (chats.clone(), ask.answer.clone(), if ask.model.vision { PAST_IMAGES } else { 0 });
+    let vision = ask.model.vision == Some(true);
+    let (from, id, images) = (chats.clone(), ask.answer.clone(), if vision { PAST_IMAGES } else { 0 });
     let past = app.blocking(move || from.history(&id, 60, images)).await?;
     let question = past.first().map(|m| m.text.clone()).unwrap_or_default();
     let mut web = tools::Web::new(app, run, &past);
     // The rest of the window is for the answer, and for what is found on the web.
     let budget = if ask.web { window * 3 / 8 } else { window * 5 / 8 };
     let mut messages = vec![json!({"role": "system", "content": system(ask.web)})];
-    messages.extend(conversation(past, budget, ask.model.vision));
+    messages.extend(conversation(past, budget, vision, if app.upstream.is_ollama() { IMAGE_TOKENS } else { IMAGE_TOKENS_STRICT }));
 
     let uses_tools = ask.web && app.upstream.takes_tools(&ask.model).await;
     if ask.web && !uses_tools {
@@ -191,6 +196,10 @@ async fn produce(app: &App, run: &Run, chats: &Chats, ask: &Ask, draft: &mut Dra
             "model": model, "messages": messages, "stream": true,
             "options": {"num_ctx": window, "num_predict": left.max(MIN_ANSWER / 2)},
         });
+        if !app.upstream.is_ollama() {
+            // The token counts for the activity log.
+            request["stream_options"] = json!({"include_usage": true});
+        }
         if offer {
             request["tools"] = tools::specs();
         }
@@ -269,6 +278,10 @@ async fn stream_round(app: &App, run: &Run, chats: &Chats, ask: &Ask, draft: &mu
 fn failed(model: &str, error: &str) -> ApiError {
     let status = error.split_once("HTTP ").map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect::<String>()).unwrap_or_default();
     eprintln!("model server: {model} failed{}", if status.is_empty() { String::new() } else { format!(" (HTTP {status})") });
+    // vLLM: "This model's maximum context length is … tokens. However, …"
+    if error.to_ascii_lowercase().contains("context length") {
+        return ApiError::too_large("This chat is too long for the model. Start a new one, or send fewer or smaller pictures.");
+    }
     ApiError::upstream("The model server could not finish this answer.")
 }
 
@@ -344,11 +357,12 @@ mod tests {
         let long = "x".repeat(300);
         let all = || vec![past("user", "now", 0), past("assistant", &long, 0), past("user", &long, 1), past("assistant", &long, 0), past("user", "first", 0)];
         let roles = |m: &[Value]| m.iter().map(|m| m["role"].as_str().unwrap().chars().next().unwrap()).collect::<String>();
-        assert_eq!(roles(&conversation(all(), 10_000, true)), "uauau");
-        assert_eq!(roles(&conversation(all(), 150, true)), "u", "an answer without its question is dropped");
-        let kept = conversation(all(), 260, false);
+        assert_eq!(roles(&conversation(all(), 10_000, true, IMAGE_TOKENS)), "uauau");
+        assert_eq!(roles(&conversation(all(), 150, true, IMAGE_TOKENS)), "u", "an answer without its question is dropped");
+        assert_eq!(roles(&conversation(all(), 2000, true, IMAGE_TOKENS_STRICT)), "u", "old pictures are left out where they may not fit");
+        let kept = conversation(all(), 260, false, IMAGE_TOKENS);
         assert_eq!(roles(&kept), "uau");
         assert!(kept[0].get("images").is_none() && kept[0]["content"].as_str().unwrap().contains("1 image(s) not shown"));
-        assert_eq!(conversation(vec![past("user", &"y".repeat(9000), 0)], 10, false).len(), 1, "the question always stays");
+        assert_eq!(conversation(vec![past("user", &"y".repeat(9000), 0)], 10, false, IMAGE_TOKENS).len(), 1, "the question always stays");
     }
 }

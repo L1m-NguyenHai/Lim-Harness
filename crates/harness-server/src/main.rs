@@ -8,6 +8,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Serve(config) => tokio::runtime::Runtime::new().map_err(|e| e.to_string())?.block_on(cli::serve(*config)),
+        Command::Check { upstream, model } => tokio::runtime::Runtime::new().map_err(|e| e.to_string())?.block_on(cli::check(&upstream, model.as_deref())),
         Command::User { data, action, name } => cli::user(&data, &action, &name).map(|text| println!("{text}")),
         Command::Activity { data, lines } => cli::activity(&data, lines).map(|text| println!("{text}")),
     });

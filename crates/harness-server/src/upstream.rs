@@ -16,13 +16,19 @@ use std::{
 pub const DEFAULT: &str = "http://127.0.0.1:11434";
 /// How long a model list is reused.
 const FRESH: Duration = Duration::from_secs(10);
+/// How long an answer about tools or pictures is kept: the server may be started again with
+/// other options. One that did not come is asked for again sooner.
+const KNOWN: Duration = Duration::from_secs(10 * 60);
+const UNSURE: Duration = Duration::from_secs(60);
+/// A list of models waits this long to hear which of them see.
+const LOOK: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub id: String,
     pub name: String,
-    pub vision: bool,
-    /// None: the server does not say; asked when a chat needs it.
+    /// None, here and for `tools`: the server does not say; asked when it is needed.
+    pub vision: Option<bool>,
     pub tools: Option<bool>,
     /// The window the server was started with, when it says.
     pub context: Option<u64>,
@@ -37,9 +43,10 @@ pub struct Upstream {
     pub client: Client,
     here: bool,
     models: tokio::sync::Mutex<Option<(Instant, Arc<Vec<Model>>)>>,
-    /// Answers asked once per model: capabilities (Ollama), tool support (others).
+    /// What Ollama said about each model.
     capabilities: Mutex<HashMap<String, Value>>,
-    tools: Mutex<HashMap<String, bool>>,
+    /// What other servers answered when asked about tools and pictures, by question and model.
+    asked: Mutex<HashMap<(&'static str, String), (Option<bool>, Instant)>>,
 }
 
 fn unreachable() -> ApiError {
@@ -79,7 +86,7 @@ impl Upstream {
             client,
             models: Default::default(),
             capabilities: Default::default(),
-            tools: Default::default(),
+            asked: Default::default(),
         })
     }
 
@@ -88,7 +95,7 @@ impl Upstream {
         self.is_ollama.get().copied().unwrap_or(true)
     }
 
-    async fn recognise(&self) -> ApiResult<bool> {
+    pub async fn recognise(&self) -> ApiResult<bool> {
         if let Some(known) = self.is_ollama.get() {
             return Ok(*known);
         }
@@ -140,7 +147,7 @@ impl Upstream {
             if can.is_array() && !has("completion") {
                 continue;
             }
-            out.push(Model { id: name.into(), name: name.trim_end_matches(":latest").into(), vision: has("vision"), tools: Some(has("tools")), context: None });
+            out.push(Model { id: name.into(), name: name.trim_end_matches(":latest").into(), vision: Some(has("vision")), tools: Some(has("tools")), context: None });
         }
         Ok(out)
     }
@@ -161,13 +168,25 @@ impl Upstream {
     }
 
     async fn openai_models(&self) -> ApiResult<Vec<Model>> {
-        let provider = self.provider();
-        let listed = server::list(&self.client, provider, &server::Server { base: self.v1.clone(), key: None }).await.map_err(|_| unreachable())?;
-        Ok(listed.into_iter().map(|m| {
+        let mut list = self.v1_list().await.map_err(|_| unreachable())?;
+        // vLLM gives the window of an adapter (LoRA) only with the model it belongs to.
+        let windows: HashMap<String, Value> = list["data"].as_array().into_iter().flatten().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["max_model_len"].clone()))).collect();
+        for model in list["data"].as_array_mut().into_iter().flatten().filter(|m| m["max_model_len"].is_null()) {
+            if let Some(window) = model["parent"].as_str().and_then(|parent| windows.get(parent)) {
+                model["max_model_len"] = window.clone();
+            }
+        }
+        Ok(server::listed(self.provider(), &self.v1, &list).into_iter().map(|m| {
             let id = m.id.split_once(':').map_or(m.id.as_str(), |(_, id)| id).to_string();
-            // The list does not say which models read images, so none is offered as such.
-            Model { id, name: m.name, vision: false, tools: None, context: m.context }
+            Model { id, name: m.name, vision: None, tools: None, context: m.context }
         }).collect())
+    }
+
+    /// The upstream's own `GET /v1/models`; else the HTTP status it gave, if any.
+    pub async fn v1_list(&self) -> Result<Value, Option<u16>> {
+        let response = self.client.get(format!("{}/models", self.v1)).timeout(Duration::from_secs(20)).send().await.map_err(|_| None)?;
+        let status = Some(response.status().as_u16());
+        response.error_for_status().map_err(|_| status)?.json::<Value>().await.ok().filter(|list| list["data"].is_array()).ok_or(status)
     }
 
     /// The model a client named. Ollama reads `qwen3` as `qwen3:latest` and ignores case.
@@ -194,26 +213,56 @@ impl Upstream {
         Route { base: self.v1.clone(), api: Api::ChatCompletions, model: model.into() }
     }
 
-    /// Whether the model takes tools; an OpenAI-compatible server is asked once per model.
-    pub async fn takes_tools(&self, model: &Model) -> bool {
-        if let Some(known) = model.tools.or_else(|| self.tools.lock().unwrap_or_else(|e| e.into_inner()).get(&model.id).copied()) {
-            return known;
+    /// The kept answer to a question about a model, or a new one. Not knowing counts as no, and
+    /// does not replace what was known.
+    async fn known(&self, about: &'static str, model: &Model, ask: impl std::future::Future<Output = Option<bool>>) -> bool {
+        let key = (about, model.id.clone());
+        let held = self.asked.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied();
+        if let Some((answer, _)) = held.filter(|(answer, at)| at.elapsed() < if answer.is_some() { KNOWN } else { UNSURE }) {
+            return answer.unwrap_or(false);
         }
-        let answer = server::supports_tools(&self.client, &self.route(&model.id), None).await;
-        if let Some(takes) = answer {
-            self.tools.lock().unwrap_or_else(|e| e.into_inner()).insert(model.id.clone(), takes);
-        }
+        let fresh = ask.await;
+        let answer = fresh.or(held.and_then(|(answer, _)| answer));
+        self.asked.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (answer, Instant::now()));
         answer.unwrap_or(false)
+    }
+
+    /// Asks an OpenAI-compatible server with a one-token request; None when it is not clear.
+    pub async fn ask_tools(&self, model: &Model) -> Option<bool> {
+        server::supports_tools(&self.client, &self.route(&model.id), None).await
+    }
+
+    pub async fn ask_vision(&self, model: &Model) -> Option<bool> {
+        server::supports_images(&self.client, &self.route(&model.id), None).await
+    }
+
+    /// Whether the model reads pictures.
+    pub async fn sees(&self, model: &Model) -> bool {
+        match model.vision {
+            Some(known) => known,
+            None => self.known("pictures", model, async { tokio::time::timeout(LOOK, self.ask_vision(model)).await.ok().flatten() }).await,
+        }
+    }
+
+    /// Whether the model takes tools.
+    pub async fn takes_tools(&self, model: &Model) -> bool {
+        match model.tools {
+            Some(known) => known,
+            None => self.known("tools", model, self.ask_tools(model)).await,
+        }
     }
 
     /// `GET /v1/models` of the upstream, without what this server does not offer.
     pub async fn v1_models(&self) -> ApiResult<Value> {
         let offered = self.models().await?;
-        let response = self.client.get(format!("{}/models", self.v1)).timeout(Duration::from_secs(20)).send().await.map_err(|_| unreachable())?;
-        let mut list: Value = response.error_for_status().map_err(|_| unreachable())?.json().await.map_err(|_| unreachable())?;
-        match list["data"].as_array_mut() {
-            Some(models) => models.retain(|m| offered.iter().any(|o| Some(o.id.as_str()) == m["id"].as_str())),
-            None => list = json!({"object": "list", "data": []}),
+        // Ollama without models says `"data": null`.
+        let mut list = match self.v1_list().await {
+            Ok(list) => list,
+            Err(Some(200)) => json!({"object": "list", "data": []}),
+            Err(_) => return Err(unreachable()),
+        };
+        if let Some(models) = list["data"].as_array_mut() {
+            models.retain(|m| offered.iter().any(|o| Some(o.id.as_str()) == m["id"].as_str()));
         }
         Ok(list)
     }
