@@ -273,8 +273,19 @@ pub async fn generate(
     }
     let mut messages = context(&turn)?;
     let mut tools = specs(turn.build, turn.tasks);
-    if !crate::project::skills(turn.root, turn.agent).is_empty() {
+    let skills = crate::project::skills(turn.root, turn.agent);
+    if !skills.is_empty() {
         tools.push(harness_plugins::project::skill_spec());
+    }
+    // A model on this machine gets the skill the request plainly asks for; it often did not call it.
+    if let Some(skill) = harness_plugins::project::matching(&skills, turn.prompt).filter(|_| backend.is_local()) {
+        let args = json!({"name": skill.name});
+        if crate::project::check(&turn, harness_plugins::project::SKILL_TOOL, &args, &events).await.is_ok() {
+            let read = harness_plugins::project::read_skill(turn.root, &args, 3_900)?;
+            let _ = events.send(Event::Activity(format!("Đọc skill {}", skill.name))).await;
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":harness_plugins::project::SKILL_TOOL,"arguments":args}}]}));
+            messages.push(json!({"role":"tool","tool_name":harness_plugins::project::SKILL_TOOL,"content":read}));
+        }
     }
     let mut rounds = MAX_ROUNDS;
     if let Some(agent) = turn.agent {

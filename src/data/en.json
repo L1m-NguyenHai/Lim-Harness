@@ -28,7 +28,7 @@
  "Mở Ollama nếu đã cài, rồi bấm Kiểm tra lại. ": "Open Ollama if it is installed, then select Check again. ",
  "Bộ cài chính thức": "Official installer",
  "Model ra quyết định": "Decision model",
- " · khoảng 2 GB · giúp Agent hiểu yêu cầu · chạy trên CPU": " · about 2 GB · helps Agent understand requests · runs on CPU",
+ " · khoảng 2 GB · giúp Agent hiểu yêu cầu · chỉ cần khi model chat dưới 7B hoặc chạy online": " \u00b7 about 2 GB \u00b7 helps Agent understand requests \u00b7 only needed when the chat model is under 7B or online",
  "model quyết định": "decision model",
  "Đang tải…": "Downloading…",
  "Cài": "Install",

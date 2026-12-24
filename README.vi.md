@@ -62,7 +62,7 @@ Sau đó, trong app:
 2. Chọn model ở thanh trên cùng rồi gửi tin nhắn đầu tiên.
 3. Mở **Plugin → Cài bộ cơ bản** để thêm các plugin cơ bản.
 
-Agent cần thêm một model nhỏ để hiểu yêu cầu, `granite4:3b` (khoảng 2 GB); cài trong **Cài đặt → Thiết lập**. [Hướng dẫn cài đặt](docs/getting-started.md) nói thêm về tìm web, cách build và lỗi thường gặp.
+Agent chạy tốt nhất với model gọi được công cụ từ 7B trở lên; `qwen3.5:9b` (6,6 GB) vừa card 12 GB. Nếu model chat nhỏ hơn hoặc chạy online, Agent cần thêm `granite4:3b` (khoảng 2 GB) để hiểu yêu cầu; cài trong **Cài đặt → Thiết lập**. [Hướng dẫn cài đặt](docs/getting-started.md) nói thêm về tìm web, cách build và lỗi thường gặp.
 
 ![Cookbook gợi ý model theo cấu hình máy](docs/images/cookbook.vi.png)
 
@@ -116,12 +116,14 @@ open-harness plugins pack .\ghichu
 
 ### Chọn model quyết định
 
-Agent dùng một model nhỏ để hiểu bạn đang yêu cầu gì. Bạn đổi được model này, và đo thử trong **Cookbook → Phòng thử**:
+Trước khi làm, Agent xác định bạn đang yêu cầu gì. Model chat chạy trên máy từ 7B trở lên tự làm việc này, còn lại thì một model nhỏ làm. Bạn đổi được model nhỏ đó, và đo thử trong **Cookbook → Phòng thử**:
 
-| Model | Chọn đúng việc, trên 84 câu | Thời gian mỗi câu trên CPU |
+| Model | Chọn đúng việc, trên 84 câu | Thời gian mỗi câu |
 | --- | --- | --- |
-| `granite4:3b` (mặc định) | 66 | 4–5 s |
-| Kev 4B (plugin) | 82 | 1,7 s |
+| `qwen3.5:9b` làm model chat | 82 | 0,8 s, GPU |
+| Qwen3-VL 8B làm model chat | 77 | 0,6 s, GPU |
+| `granite4:3b` | 66 | 4–5 s, CPU |
+| Kev 4B (plugin) | 82 | 1,7 s, CPU |
 
 Bộ câu do nhóm tự viết, phần lớn bằng tiếng Việt, nên đây là so sánh trong app chứ không phải benchmark chung. [Chi tiết](docs/agent-web.md)
 

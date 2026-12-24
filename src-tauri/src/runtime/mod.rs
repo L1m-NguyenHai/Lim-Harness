@@ -81,7 +81,7 @@ pub(crate) fn skills_limit(context_size: usize, settings: &InferenceSettings) ->
 /// The project's skills this session's agent may read, once the person has allowed them
 /// (harness_plugins::project). Chat has no working folder; an agent with its own tool list needs
 /// `skill` in it.
-fn project_skills(settings: &InferenceSettings) -> Vec<harness_plugins::project::Skill> {
+pub(crate) fn project_skills(settings: &InferenceSettings) -> Vec<harness_plugins::project::Skill> {
     let agent = crate::agent::agents::select(settings);
     let reads = agent.keep.as_ref().is_none_or(|keep| keep.iter().any(|name| name == harness_plugins::project::SKILL_TOOL));
     if settings.agent_workspace.is_empty() || agent.base == "chat" || !reads {

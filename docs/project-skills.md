@@ -2,7 +2,7 @@
 
 Một thư mục dự án có thể mang theo hai thứ, dùng được ở cả app và CLI:
 
-- **Skill:** `.agents/skills/<tên>/SKILL.md`, theo định dạng mở Agent Skills. Model chỉ thấy tên và mô tả, và đọc toàn văn một skill bằng công cụ `skill` khi cần.
+- **Skill:** `.agents/skills/<tên>/SKILL.md`, theo định dạng mở Agent Skills. Model chỉ thấy tên và mô tả, và đọc toàn văn một skill bằng công cụ `skill` khi cần. Model chạy trên máy hay bỏ qua bước này, nên khi yêu cầu nêu tên skill hoặc trùng cụm từ với mô tả của đúng một skill, app và CLI tự đọc skill đó trước khi hỏi model.
 - **Agent:** `.openharness/agents/*.json`, cùng định dạng với agent của app và của plugin ([plugins.md](plugins.md#agent-agents)). Chúng hiện trong ô chọn chế độ với nhãn **· dự án**, chỉ khi thư mục đó đang được chọn.
 
 ## Dùng thế nào

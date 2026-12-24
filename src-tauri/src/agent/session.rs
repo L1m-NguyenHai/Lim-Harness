@@ -114,7 +114,7 @@ async fn person_allows(runtime: &Runtime, run: &str, entry: &mut Value, mut show
 }
 
 /// What the model is told about a step that was not allowed.
-fn denied(entry: &Value) -> &'static str {
+fn refusal(entry: &Value) -> &'static str {
     if entry["expired"] == true { EXPIRED } else { DENIED }
 }
 
@@ -230,7 +230,7 @@ async fn tab_steps(runtime: &Runtime, client: &reqwest::Client, agent: &AgentInf
     let (status, result) = if let Some(error) = blocked {
         ("error", format!("Lỗi: {error}"))
     } else if effect == Effect::Ask && !person_allows(runtime, run, &mut step, &mut show).await? {
-        ("denied", denied(&step).to_string())
+        ("denied", refusal(&step).to_string())
     } else {
         step["status"] = json!("running");
         show(&step);
@@ -283,7 +283,7 @@ pub(crate) async fn run_turn(
     model: &str,
     mut messages: Vec<Value>,
     options: Value,
-    tools: Value,
+    mut tools: Value,
     question: &str,
     context_size: usize,
     settings: &InferenceSettings,
@@ -344,6 +344,17 @@ pub(crate) async fn run_turn(
         && crate::agent::intent::names_paper(&question) && !crate::agent::intent::says_open(&question) {
         intent.action = "chat".into();
     }
+    // A plugin or MCP server is named: its tools do the work. "Tra kho xem còn bao nhiêu tai nghe"
+    // was marked as an open request, and granite4:3b tried made-up addresses instead of the tool.
+    if agent.base == "agent" && !crate::agent::intent::says_open(&question) && crate::agent::supplied_url(&question).is_none()
+        && crate::plugins::named(&question, &tools) {
+        if intent.looks_up() {
+            intent.action = "chat".into();
+        }
+        if let Some(list) = tools.as_array_mut() {
+            list.retain(|tool| !tool["function"]["name"].as_str().is_some_and(|name| name.starts_with("browser_")));
+        }
+    }
     if setup {
         // A new request is handled on its own, so the last song/page does not leak into it.
         messages = crate::agent::focus_messages(messages, intent.refers_to_previous);
@@ -381,6 +392,20 @@ pub(crate) async fn run_turn(
             steps.push(step);
             messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"project_tree","arguments":{}}}]}));
             messages.push(json!({"role":"tool","tool_name":"project_tree","content":tree}));
+        }
+    }
+    // A model on this machine gets the skill the request plainly asks for; it often did not call it.
+    if let Some(root) = workspace.as_ref().filter(|_| !crate::privacy::online(model)) {
+        let skills = crate::runtime::project_skills(settings);
+        let skill = harness_plugins::project::matching(&skills, &question);
+        if let Some(skill) = skill.filter(|s| agent.effect("skill", &s.name) == Effect::Allow) {
+            let args = json!({"name": skill.name});
+            let read = harness_plugins::project::read_skill(root, &args, cap)?;
+            let step = json!({"id":Uuid::new_v4().to_string(),"tool":"skill","title":crate::agent::title("skill", &args),"args":args,"status":"done","output":crate::agent::truncate(&read, 4_000)});
+            let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step}));
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"skill","arguments":step["args"]}}]}));
+            messages.push(json!({"role":"tool","tool_name":"skill","content":read}));
+            steps.push(step);
         }
     }
     let mut page_text = String::new();
@@ -608,6 +633,10 @@ pub(crate) async fn run_turn(
                 turn.content.push_str(&note);
                 turn.emit(json!({"type":"text_delta","delta":note}));
             }
+            if let Some(note) = agent.unwritten_note(&turn.content[before..]) {
+                turn.content.push_str(note);
+                turn.emit(json!({"type":"text_delta","delta":note}));
+            }
             if let Some(m) = metrics.as_mut() {
                 m.output_tokens = Some(total_output);
             }
@@ -745,7 +774,7 @@ pub(crate) async fn run_turn(
                     crate::plugins::record_denied(&tool, &args, session);
                 }
                 turn.force_answer = true;
-                ("denied", denied(&entry).to_string())
+                ("denied", refusal(&entry).to_string())
             } else {
                 entry["status"] = json!("running");
                 turn.emit(json!({"type":"agent_step","step":entry}));

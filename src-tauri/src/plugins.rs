@@ -180,6 +180,23 @@ pub fn is_plugin_tool(name: &str) -> bool {
     host().is_some_and(|host| host.tool(name).is_some())
 }
 
+/// Whether the message names a plugin or MCP server among the offered `tools`, or one of their
+/// tools ("tra kho" for `mcpkho_tra_kho`). With or without accents, whole words only.
+pub fn named(question: &str, tools: &Value) -> bool {
+    let Some(host) = host() else { return false };
+    tools.as_array().into_iter().flatten()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .any(|name| host.tool(name).is_some_and(|(plugin, _)| says(question, &plugin.name, name)))
+}
+
+fn says(question: &str, plugin: &str, tool: &str) -> bool {
+    let plain = |text: &str| format!(" {} ", harness_memory::memory::normalize(text).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let asked = plain(question);
+    let action = tool.split_once('_').map_or("", |(_, action)| action);
+    // One word of a tool name ("read", "list") is too common to mean the tool.
+    plugin.chars().any(char::is_alphanumeric) && asked.contains(&plain(plugin)) || action.contains('_') && asked.contains(&plain(action))
+}
+
 pub fn needs_approval(name: &str) -> bool {
     host().and_then(|host| host.needs_approval(name)).unwrap_or(false)
 }
@@ -429,5 +446,23 @@ mod tests {
         assert!(!services.draft("Answer with one short sentence.", "Say hello.").unwrap().is_empty());
         runtime.store.set_setting("model", "gpt-oss:120b-cloud").unwrap();
         assert!(services.draft("a", "b").unwrap_err().contains("online"), "an online model never drafts");
+    }
+}
+
+#[cfg(test)]
+mod naming_tests {
+    #[test]
+    fn a_message_names_a_plugin_or_its_tool() {
+        for (question, plugin, tool, expected) in [
+            ("tra kho xem còn bao nhiêu tai nghe", "Kho thử", "mcpkho_tra_kho", true),
+            ("chạy tool hỏng trong kho thử", "Kho thử", "mcpkho_hong", true),
+            ("ghi vào notion giúp tớ", "Notion", "notion_append", true),
+            ("read this", "Files", "mcpfiles_read", false),
+            ("thời tiết hôm nay", "Kho thử", "mcpkho_tra_kho", false),
+            ("notional", "Notion", "notion_append", false),
+            ("gì vậy", "???", "mcp_x", false),
+        ] {
+            assert_eq!(super::says(question, plugin, tool), expected, "{question}");
+        }
     }
 }

@@ -214,14 +214,38 @@ impl AgentInfo {
             _ if web && !self.notes.is_empty() => Some(WEB_HINT.to_string()),
             _ => None,
         };
-        if self.notes.trim().is_empty() {
+        if self.notes.trim().is_empty() && self.missing().is_empty() {
             return base;
         }
-        let own = format!("Hướng dẫn riêng của agent {}: {}", self.name, self.notes.trim());
+        let missing = self.missing();
+        let missing = if missing.is_empty() { String::new() } else {
+            format!("Agent này không có công cụ {}. Đừng hứa hay thử dùng chúng; nếu yêu cầu cần đến, hãy nói rõ là agent này không làm được và nêu điều nên làm.\n\n", missing.join(", "))
+        };
+        let own = format!("{missing}Hướng dẫn riêng của agent {}: {}", self.name, self.notes.trim());
         Some(match base {
             Some(base) => format!("{base}\n\n{own}"),
             None => own,
         })
+    }
+
+    /// The tools for changing things that the base's instructions speak of and this agent lacks.
+    fn missing(&self) -> Vec<&'static str> {
+        let Some(keep) = self.keep.as_ref().filter(|_| self.base == "code") else { return Vec::new() };
+        ["edit", "write_file", "run_command"].into_iter().filter(|name| !keep.iter().any(|k| k == name)).collect()
+    }
+
+    /// Whether it can write files at all.
+    pub fn writes(&self) -> bool {
+        self.keep.as_ref().is_none_or(|keep| keep.iter().any(|k| k == "edit" || k == "write_file"))
+    }
+
+    /// A note for an answer of a read-only agent that claims a file was changed: qwen3-vl:8b
+    /// wrote "Đã sửa tệp calc.py" without any tool to do it, and after being told so.
+    pub fn unwritten_note(&self, answer: &str) -> Option<&'static str> {
+        const CLAIMS: [&str; 12] = ["đã sửa", "đã tạo", "đã được sửa", "đã được tạo", "đã ghi", "đã cập nhật", "đã thêm", "đã xoá", "đã xóa", "i have updated", "i've updated", "has been updated"];
+        let answer = answer.to_lowercase();
+        (self.base == "code" && !self.writes() && CLAIMS.iter().any(|claim| answer.contains(claim)))
+            .then_some("\n\n> ⚠️ Agent này chỉ đọc: chưa có tệp nào được sửa hay tạo.")
     }
 
     /// How long Ollama may send nothing. It sends nothing while a model writes a tool call, so a

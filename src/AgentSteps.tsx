@@ -61,7 +61,7 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
       const approvalId = step.approvalId!;
       const detail = step.tool === "run_command" ? step.args?.command : step.tool === "write_file" ? step.args?.content : step.tool === "browser_type" ? step.args?.text : step.review?.args;
       return <div key={step.id} className="agent-approval" role="group" aria-label={t("Xin phép thao tác")}>
-        <p><ShieldAlert size={14} aria-hidden="true" /><strong>{t("Chờ cho phép")}</strong> · {tr(step.title)}{step.tool === "run_command" && step.args?.cwd ? t(" (thư mục {0})", step.args.cwd) : ""}</p>
+        <p><ShieldAlert size={14} aria-hidden="true" /><strong>{t("Chờ cho phép")}</strong> · {tr(step.title)}{step.tool === "run_command" && step.args?.cwd ? t(" (thư mục {0})", String(step.args.cwd).replace(/^\\\\\?\\/, "")) : ""}</p>
         {step.args?.page && <small className="approval-page">{String(step.args.page)}</small>}
         {(step.tool === "run_command" || step.tool === "browser_type") && step.args?.warning && <small className="approval-warning"><TriangleAlert size={13} aria-hidden="true" />{step.args.warning}</small>}
         {step.review?.warning && <small className="approval-warning"><TriangleAlert size={13} aria-hidden="true" />{tr(step.review.warning)}</small>}

@@ -13,7 +13,7 @@ Agent cần xác nhận trước mỗi lần ghi hoặc xoá tệp, bấm link t
 
 ## Model ra quyết định
 
-Mọi quyết định về yêu cầu (nối tiếp hay mới, mở trang / tra cứu / thao tác máy / trò chuyện, cần gì, trang web nào, loại nội dung, câu tìm kiếm, có cần thông tin hiện tại không) do một model nhỏ riêng đưa ra trong một lời gọi có ép dạng JSON (Ollama `format`); trong code không còn quy tắc hay danh sách từ để đoán ý. Mặc định là `granite4:3b` (IBM, Apache 2.0, ~2 GB), chạy trên CPU để luôn nằm cạnh model chat (trên GPU 6 GB, để cả hai trên GPU làm Ollama đổi model mỗi lượt, chậm thêm ~7 s); mỗi lượt tốn thêm ~3–4 s. Cài bằng nút **Cài** trong **Cài đặt → Thiết lập** (tải qua Ollama như Cookbook, có tiến độ), hoặc thủ công:
+Mọi quyết định về yêu cầu (nối tiếp hay mới, mở trang / tra cứu / thao tác máy / trò chuyện, cần gì, trang web nào, loại nội dung, câu tìm kiếm, có cần thông tin hiện tại không) do một model nhỏ riêng đưa ra trong một lời gọi có ép dạng JSON (Ollama `format`); trong code không còn quy tắc hay danh sách từ để đoán ý. Model chat chạy trên máy và từ 7B trở lên thì tự quyết định: nó đọc yêu cầu đúng hơn và đã nằm sẵn trên GPU (bảng số đo ở dưới). Model chat nhỏ hơn hoặc chạy online thì dùng `granite4:3b` (IBM, Apache 2.0, ~2 GB), chạy trên CPU để luôn nằm cạnh model chat (trên GPU 6 GB, để cả hai trên GPU làm Ollama đổi model mỗi lượt, chậm thêm ~7 s); mỗi lượt tốn thêm ~3–4 s. Cài bằng nút **Cài** trong **Cài đặt → Thiết lập** (tải qua Ollama như Cookbook, có tiến độ), hoặc thủ công:
 
 ```powershell
 ollama pull granite4:3b
@@ -51,7 +51,9 @@ Số đo ngày 23/12/2026 (RTX 5070, 84 câu trong `cases.json`, đa số tiến
 
 | Model | Chọn đúng việc | Mỗi câu trên GPU | Mỗi câu trên CPU |
 | --- | --- | --- | --- |
-| `granite4:3b` (mặc định) | 66/84 | 0,34 s | 4–5 s |
+| `granite4:3b` (khi model chat dưới 7B hoặc online) | 66/84 | 0,34 s | 4–5 s |
+| Qwen3-VL 8B, model chat (24/12) | 77/84 | 0,57 s | chưa đo |
+| `qwen3.5:9b`, model chat (24/12) | 82/84 | 0,81 s | chưa đo |
 | `kev:4b-q4_K_M` | 82/84 | 0,08 s | 1,7 s |
 
 Trên 52 câu đầu, `kev:0.8b-q8_0` đúng 41 và `laya:322m-multilingual` đúng 24–29, nên không dùng làm mặc định của plugin. Cách đặt câu hỏi cho Kev (tiếng Anh, đúng 52/52; tiếng Việt 49/52) được chọn trên 52 câu này; 32 câu còn lại viết sau để kiểm tra, Kev đúng 30 và granite đúng 23. Bộ câu do nhóm tự viết, nên đây là so sánh giữa các model trong app, không phải điểm chuẩn chung. Jev chưa được đo vì cần API key.

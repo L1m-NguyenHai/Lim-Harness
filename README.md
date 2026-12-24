@@ -63,7 +63,7 @@ Then, in the app:
 3. Choose it in the top bar and say hello.
 4. Open **Plugins → Install base plugins** to add the basics.
 
-Agent also needs a small model that reads your requests, `granite4:3b` (about 2 GB); install it in **Settings → Setup**. The [setup guide](docs/getting-started.md) covers web search, build options and common problems.
+Agent works best with a tool-calling model of 7B or more; `qwen3.5:9b` (6.6 GB) fits a 12 GB graphics card. With a smaller or online chat model, Agent also needs `granite4:3b` (about 2 GB) to read your requests; install it in **Settings → Setup**. The [setup guide](docs/getting-started.md) covers web search, build options and common problems.
 
 ![Cookbook suggesting models for this machine](docs/images/cookbook.png)
 
@@ -117,12 +117,14 @@ open-harness plugins pack .\notes
 
 ### Choosing the decision model
 
-Agent uses a small model to work out what you are asking for. You can swap it, and measure the choice in **Cookbook → Test room**:
+Before acting, Agent works out what you are asking for. A local chat model of 7B or more does this itself; otherwise a small model does. You can swap that one, and measure the choice in **Cookbook → Test room**:
 
-| Model | Right action, of 84 requests | Time per request on the CPU |
+| Model | Right action, of 84 requests | Time per request |
 | --- | --- | --- |
-| `granite4:3b` (default) | 66 | 4–5 s |
-| Kev 4B (plugin) | 82 | 1.7 s |
+| `qwen3.5:9b` as the chat model | 82 | 0.8 s, GPU |
+| Qwen3-VL 8B as the chat model | 77 | 0.6 s, GPU |
+| `granite4:3b` | 66 | 4–5 s, CPU |
+| Kev 4B (plugin) | 82 | 1.7 s, CPU |
 
 We wrote the requests ourselves, mostly in Vietnamese, so read this as a comparison inside the app rather than a general benchmark. [More details](docs/agent-web.md)
 

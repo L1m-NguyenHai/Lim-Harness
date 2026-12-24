@@ -142,8 +142,11 @@ pub(crate) fn all(agent: &AgentInfo) -> Vec<Box<dyn Guard>> {
     }
     if agent.base == "code" {
         guards.push(Box::new(read_first::ReadFirst));
-        guards.push(Box::new(code_in_files::CodeInFiles::default()));
-        guards.push(Box::new(act_first::ActFirst));
+        // These two tell the model to write files, which a read-only agent cannot.
+        if agent.writes() {
+            guards.push(Box::new(code_in_files::CodeInFiles::default()));
+            guards.push(Box::new(act_first::ActFirst));
+        }
     }
     guards
 }

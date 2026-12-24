@@ -69,6 +69,9 @@ fn agents_and_skills_take_effect_only_while_allowed() {
     assert!(crate::agent::agents::check_project(&picked).is_ok());
     let agent = crate::agent::agents::select(&picked);
     assert!(agent.project && agent.plugin.is_none() && agent.base == "code");
+    assert!(!agent.writes() && agent.instructions(false, &path).unwrap().contains("không có công cụ edit, write_file."));
+    assert!(agent.unwritten_note("Đã sửa tệp calc.py").is_some() && agent.unwritten_note("Hàm cộng đang trừ.").is_none());
+    assert!(crate::agent::agents::by_id("code").unwritten_note("Đã sửa tệp calc.py").is_none());
     assert_eq!(listed(&path).len(), 2);
     assert!(listed("").is_empty(), "only while the folder is selected");
     assert_eq!(crate::agent::agents::select(&InferenceSettings { agent_workspace: String::new(), ..picked.clone() }).id, "code");

@@ -128,6 +128,7 @@ pub(crate) async fn stream_from(
         Box::pin(runtime.ollama.stream_idle(path, if online { &masked } else { request }, counts.silence).await?)
     };
     pin_mut!(frames);
+    let start = content.len();
     while let Some(frame) = frames.next().await {
         let mut frame = frame?;
         if std::mem::take(&mut unanswered) {
@@ -157,8 +158,30 @@ pub(crate) async fn stream_from(
             Step::Continue => {}
             step => return Ok(step),
         }
+        // Leaving here closes the stream, which stops the model.
+        if let Some(end) = content.get(start..).and_then(looping) {
+            content.truncate(start + end);
+            content.push_str("\n\n> ⚠️ Đã dừng vì model lặp lại một đoạn nhiều lần.");
+            let _ = emit(channel, run, session, sequence, json!({"type":"text_reset","text":content.clone()}));
+            return Ok(Step::Done);
+        }
     }
     Err("Ollama đóng stream trước tín hiệu hoàn tất.".into())
+}
+
+/// Where to cut an answer that has become one passage over and over (its first copy is kept).
+/// qwen3-vl:8b, in an agent without `write_file`, wrote "Tôi sẽ sử dụng công cụ write_file…" until
+/// the context was full. Short units (table rules, spaces) and fewer copies are left alone.
+fn looping(text: &str) -> Option<usize> {
+    const COPIES: usize = 25;
+    let bytes = text.as_bytes();
+    let end = &bytes[bytes.len().checked_sub(16)?..];
+    let from = bytes.len().saturating_sub(600);
+    let unit = (1..=bytes.len() - 16 - from).find(|back| &bytes[bytes.len() - 16 - back..bytes.len() - back] == end)?;
+    let whole = unit * COPIES;
+    let repeats = unit >= 8 && bytes.len() >= whole && (bytes.len() - whole + unit..bytes.len()).all(|i| bytes[i] == bytes[i - unit]);
+    // The cut is a whole number of units before the end, so it falls between characters too.
+    repeats.then(|| bytes.len() - whole + unit)
 }
 
 pub(crate) fn raw_frame(frame: &mut Value, split: &mut ThinkSplit) {
@@ -356,5 +379,26 @@ mod split_tests {
         // Answer already started: output is answer only.
         let (t, a) = ThinkSplit::new(false).push(" tiếp", false);
         assert_eq!((t, a), (String::new(), " tiếp".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::looping;
+
+    #[test]
+    fn an_endless_answer_is_cut_and_ordinary_ones_are_not() {
+        let line = "Tôi sẽ sử dụng công cụ write_file để ghi tệp mới.\n\n";
+        let text = format!("Đã đọc tệp.\n\n{}", line.repeat(25));
+        let end = looping(&text).expect("cut");
+        assert_eq!(&text[..end], format!("Đã đọc tệp.\n\n{line}"));
+        // Cut in the middle of a copy: still whole characters.
+        let mut partial = text.clone();
+        partial.push_str("Tôi sẽ sử dụng");
+        assert!(looping(&partial).is_some_and(|end| partial.is_char_boundary(end)));
+        assert!(looping(&line.repeat(20)).is_none());
+        assert!(looping(&"-".repeat(3000)).is_none() && looping(&" ".repeat(3000)).is_none() && looping("ngắn").is_none());
+        let rows: String = (0..200).map(|i| format!("| dòng {i} | giá trị |\n")).collect();
+        assert!(looping(&rows).is_none());
     }
 }

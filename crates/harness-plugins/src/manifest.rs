@@ -365,7 +365,7 @@ impl Manifest {
         // A server's tools always ask: what they do is only known from the server itself.
         if let Some(mcp) = &manifest.mcp {
             manifest.tools = mcp.tools.iter().filter(|tool| tool.on)
-                .map(|tool| Tool { name: tool.name.clone(), description: tool.description.clone(), parameters: tool.parameters.clone(), approval: true, title: String::new() })
+                .map(|tool| Tool { name: tool.name.clone(), description: tool.description.clone(), parameters: tool.parameters.clone(), approval: true, title: format!("{}: {}", manifest.name, tool.remote) })
                 .collect();
             if manifest.tools.len() > MAX_TOOLS {
                 return Err(format!("Bật tối đa {MAX_TOOLS} tool cho mỗi MCP server."));

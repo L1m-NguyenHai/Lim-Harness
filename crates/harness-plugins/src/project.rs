@@ -245,6 +245,45 @@ pub fn skills_prompt(skills: &[Skill], max: usize) -> (String, usize) {
     if listed == 0 { (String::new(), 0) } else { (out + TAIL, listed) }
 }
 
+/// Words that say nothing about which skill is meant, and pairs found in almost any description.
+const PLAIN: &[&str] = &["the", "and", "for", "with", "this", "that", "when", "use", "khi", "cho", "của", "và", "để", "này", "một", "các", "hãy", "giúp", "dùng", "cần", "là", "có", "trong"];
+const PLAIN_PAIRS: &[&str] = &["dự án", "sử dụng", "người dùng", "thư mục", "this project", "the project", "the user"];
+
+/// Pairs of neighbouring words: single Vietnamese syllables ("ghi", "chú") mean too little.
+fn pairs(text: &str) -> Vec<String> {
+    let words: Vec<String> = text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    words.windows(2)
+        .filter(|pair| !pair.iter().any(|word| PLAIN.contains(&word.as_str())))
+        .map(|pair| pair.join(" "))
+        .filter(|pair| !PLAIN_PAIRS.contains(&pair.as_str()))
+        .collect()
+}
+
+/// The skill a request plainly asks for: it gives the skill's name, or shares the most word pairs
+/// with one description. Small models on this machine did the work without reading a skill that
+/// matched, so the app and the CLI read this one for them. None when unclear.
+pub fn matching<'a>(skills: &'a [Skill], request: &str) -> Option<&'a Skill> {
+    let plain = |text: &str| format!(" {} ", text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let asked = plain(request);
+    // A one-word name ("test") is too common to mean the skill by itself.
+    let mut named = skills.iter().filter(|s| s.name.contains('-') && asked.contains(&plain(&s.name)));
+    if let Some(skill) = named.next() {
+        return named.next().is_none().then_some(skill);
+    }
+    let wanted = pairs(request);
+    let score = |skill: &Skill| {
+        let known = pairs(&skill.description);
+        wanted.iter().filter(|pair| known.contains(pair)).count()
+    };
+    let mut scored: Vec<(usize, &Skill)> = skills.iter().map(|s| (score(s), s)).filter(|(n, _)| *n > 0).collect();
+    scored.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    match scored[..] {
+        [(best, _), (next, _), ..] if best == next => None,
+        [(_, skill), ..] => Some(skill),
+        [] => None,
+    }
+}
+
 /// The `skill` tool, offered only when there are skills to read.
 pub fn skill_spec() -> Value {
     json!({"type":"function","function":{"name":SKILL_TOOL,
@@ -381,6 +420,33 @@ mod tests {
         assert!(found.agents[0].text.contains("Đọc mã."));
         assert_eq!((found.skills[0].description.as_str(), found.skills[0].body.as_str()), ("Một </project_skills> hai", "Làm A."));
         assert_eq!(skills_prompt(&found.skills, 2000).0.matches("</project_skills>").count(), 1);
+    }
+
+    #[test]
+    fn a_request_finds_the_skill_it_plainly_asks_for() {
+        let skill = |name: &str, description: &str| Skill { name: name.into(), description: description.into(), text: String::new(), body: "x".into() };
+        let skills = [
+            skill("ghi-chu-phat-hanh", "Dùng khi viết ghi chú phát hành (release notes) cho dự án."),
+            skill("db-migration", "Use when changing the database schema of this project."),
+            skill("test", "Dùng khi viết unit test cho dự án."),
+        ];
+        let found = |request: &str| matching(&skills, request).map(|s| s.name.as_str());
+        for (request, expected) in [
+            ("viết ghi chú phát hành cho bản này giúp tớ", Some("ghi-chu-phat-hanh")),
+            ("Soạn RELEASE NOTES, ngắn thôi", Some("ghi-chu-phat-hanh")),
+            ("dùng skill db-migration đi", Some("db-migration")),
+            ("add a column to the database schema", Some("db-migration")),
+            ("thêm unit test cho calc.py", Some("test")),
+            ("test lại xem", None),
+            ("ghi lại chú thích cho hàm này", None),
+            ("dự án này làm gì", None),
+            ("what does the project do", None),
+            ("", None),
+        ] {
+            assert_eq!(found(request), expected, "{request}");
+        }
+        let twins = [skill("a-a", "Viết báo cáo tuần."), skill("b-b", "Gửi báo cáo tháng.")];
+        assert!(matching(&twins, "làm báo cáo").is_none(), "unclear");
     }
 
     #[test]

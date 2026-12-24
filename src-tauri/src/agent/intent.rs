@@ -355,7 +355,12 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, session: &str, mod
     // With the slot in use the chat model writes, and the 3B one stays out: Ollama keeps three
     // models, and the chat, the slot's and the embedding one are three. A fourth pushed the chat
     // model out in the middle of a turn (measured 2026-12-23: over a minute to load it back).
-    if crate::decision::in_use(runtime) {
+    // A chat model of 7B or more reads requests better than granite4:3b and is on the GPU already
+    // (84 requests, 2026-12-24: granite4:3b 67, qwen3-vl:8b 77, qwen3.5:9b 82), so it goes first,
+    // unless the person picked a decision model.
+    let picked = runtime.store.setting("decision_model").is_ok_and(|m| !m.trim().is_empty());
+    let capable = !picked && crate::privacy::on_ollama(model) && crate::runtime::model_show(runtime, model).await.is_some_and(|i| billions(&i) >= 7.0);
+    if capable || crate::decision::in_use(runtime) {
         candidates.reverse();
     }
     for (decider, decider_thinks, options) in candidates {
@@ -386,6 +391,13 @@ pub(crate) async fn decide(runtime: &crate::runtime::Runtime, session: &str, mod
     }
     // Read by the slot, but no local model to write the query: the person's own words are searched.
     slot.map(|intent| Intent { refers_to_previous: !history.is_empty(), earlier: shown, ..intent })
+}
+
+/// A model's size in billions of parameters, from Ollama's "9.0B" or "675.24M"; 0 when unknown.
+fn billions(info: &Value) -> f64 {
+    let size = info["details"]["parameter_size"].as_str().unwrap_or_default().trim();
+    let number = |unit: char| size.strip_suffix(unit).and_then(|n| n.trim().parse::<f64>().ok());
+    number('B').or_else(|| number('M').map(|n| n / 1000.0)).unwrap_or(0.0)
 }
 
 /// The model that decides when no plugin does.
@@ -500,5 +512,33 @@ mod search_query_live {
     fn a_new_subject_keeps_the_users_words() {
         let found = query("giá vàng sjc hôm nay", CAT);
         assert!(found.contains("giá vàng") && !found.contains("mèo"), "{found}");
+    }
+
+    /// The 84 requests of the test room, read by each model in LIM_DECIDERS (comma separated) on
+    /// the GPU, as the chat model reads them when it decides itself.
+    #[test]
+    #[ignore = "Requires local Ollama; LIM_DECIDERS"]
+    fn cases_live() {
+        let dir = std::env::temp_dir().join(format!("lim-cases-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = crate::runtime::Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
+        let cases: Vec<Value> = serde_json::from_str(include_str!("../decision/cases.json")).unwrap();
+        for model in std::env::var("LIM_DECIDERS").unwrap().split(',') {
+            tauri::async_runtime::block_on(async {
+                let thinks = crate::runtime::model_show(&runtime, model).await.is_some_and(|i| i["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v == "thinking")));
+                let options = json!({"temperature": 0, "num_ctx": 8192, "num_predict": 300});
+                let (mut right, mut wrong, mut times) = (0, Vec::new(), Vec::new());
+                for case in &cases {
+                    let text = case["text"].as_str().unwrap();
+                    let started = std::time::Instant::now();
+                    let reply = structured(&runtime, model, thinks, options.clone(), decision_system(), decision_schema(), &decision_user(text, &[])).await;
+                    times.push(started.elapsed().as_millis());
+                    let action = reply.and_then(|r| parse_decision(&r.to_string())).map(|i| i.action).unwrap_or_default();
+                    if case["action"] == action.as_str() { right += 1 } else { wrong.push(format!("{text} -> {action}")) }
+                }
+                times.sort_unstable();
+                println!("## {model}: {right}/{}, median {} ms\n{}", cases.len(), times[times.len() / 2], wrong.join("\n"));
+            });
+        }
     }
 }
