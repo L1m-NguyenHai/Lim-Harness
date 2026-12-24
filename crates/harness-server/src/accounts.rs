@@ -128,6 +128,7 @@ pub struct Accounts {
 
 /// Opens a database for use next to other processes (`serve` and a `user` command). The last
 /// process closing the file holds it for a moment, and `open` cannot tell that from a wrong key.
+/// SQLCipher otherwise prints a line for each page of memory Windows does not let it lock.
 pub fn open_shared(path: &Path) -> Result<Connection, String> {
     let mut tries = 0;
     let connection = loop {
@@ -140,7 +141,7 @@ pub fn open_shared(path: &Path) -> Result<Connection, String> {
     };
     connection.busy_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
     connection
-        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")
+        .execute_batch("PRAGMA cipher_log_level=ERROR; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")
         .map_err(|e| e.to_string())?;
     Ok(connection)
 }
