@@ -444,5 +444,10 @@
  "Máy chủ chưa có model chat nào.": "The server has no chat model yet.",
  "Không kết nối được máy chủ model trên máy này. Kiểm tra máy chủ đã bật.": "Could not connect to the model server on this machine. Check that it is running.",
  "Chưa kết nối {0}. Mở Cookbook → Gói AI để nhập địa chỉ.": "{0} is not connected. Open Cookbook → AI plans to enter the address.",
- "{0} chỉ chạy với model Ollama trên máy; model đang chọn thuộc một máy chủ tự nhập.": "{0} only works with an Ollama model on this machine; the selected model is on a server you entered."
+ "{0} chỉ chạy với model Ollama trên máy; model đang chọn thuộc một máy chủ tự nhập.": "{0} only works with an Ollama model on this machine; the selected model is on a server you entered.",
+ "Xem các tab trong trình duyệt của bạn": "Look at the tabs in your browser",
+ "Đọc tab: {0}": "Read tab: {0}",
+ "Mở trong trình duyệt của bạn: {0}": "Open in your browser: {0}",
+ "Trang ngân hàng, thanh toán, đăng nhập và quản lý mật khẩu luôn bị chặn. Người dùng tự mở và đọc trang này.": "Bank, payment, sign-in and password sites are always blocked. Open and read this page yourself.",
+ "Không lưu được danh sách trang: {0}": "Could not save the list of sites: {0}"
 }

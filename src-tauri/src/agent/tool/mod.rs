@@ -10,6 +10,7 @@ pub(crate) mod code;
 mod edit;
 mod shared_page;
 mod shell;
+mod tabs;
 pub(crate) mod files;
 pub(crate) mod web;
 
@@ -83,6 +84,9 @@ impl Registry {
                 Box::new(code::Code("grep")),
                 Box::new(shell::Shell),
                 Box::new(shared_page::SharedPage),
+                Box::new(tabs::Tabs("tab_list")),
+                Box::new(tabs::Tabs("tab_read")),
+                Box::new(tabs::Tabs("tab_open")),
             ],
         })
     }
@@ -117,7 +121,7 @@ mod tests {
     #[test]
     fn registry_keeps_tool_order() {
         let names: Vec<&str> = Registry::builtin().tools.iter().map(|t| t.name()).collect();
-        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command", "shared_page"]);
+        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command", "shared_page", "tab_list", "tab_read", "tab_open"]);
     }
 
     #[test]

@@ -121,7 +121,7 @@ pub(crate) fn outbound(tool: &str, args: &Value, known: impl Fn(&str) -> Vec<har
             found.extend(known(query));
             ("Câu tìm", found)
         }
-        "fetch_url" | "browser_open" => {
+        "fetch_url" | "browser_open" | "tab_open" => {
             let Some(url) = args["url"].as_str().filter(|u| !u.is_empty()) else { return Ok(()) };
             let mut found = egress::url_kinds(url);
             found.extend(known(&egress::url_text(url)));

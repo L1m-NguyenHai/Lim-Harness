@@ -37,7 +37,7 @@ It comes as a **desktop app** and a **command line tool** that share the same ch
 - **Memory you own.** Useful facts are kept in the app or as plain Markdown in your Obsidian vault.
 - **Models that fit your PC.** Cookbook reads your RAM and VRAM and suggests models that will run well.
 - **Built from plugins.** Eleven come with the app, from diagrams and scientific papers to a 3D avatar. Write your own in JavaScript.
-- **Ask about the page you are on.** An extension for Chrome and Edge shares only the tab you click.
+- **Ask about the page you are on.** An extension for Chrome, Edge and Brave shares only the tab you click, or lets the model ask before it reads or opens one.
 
 ## Quick start
 

@@ -30,6 +30,8 @@ pub struct State {
     /// The folder to load in the browser.
     folder: String,
     shared: Option<Shared>,
+    /// Sites the model may read without asking.
+    sites: Vec<String>,
 }
 
 fn folder(data: &Path) -> PathBuf {
@@ -77,7 +79,7 @@ fn data(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn state(data: &Path) -> State {
-    State { installed: registered(data), folder: folder(data).display().to_string(), shared: super::shared() }
+    State { installed: registered(data), folder: folder(data).display().to_string(), shared: super::shared(), sites: super::tabs::sites() }
 }
 
 #[tauri::command]
@@ -168,8 +170,10 @@ mod tests {
         let hash = <sha2::Sha256 as sha2::Digest>::digest(&key);
         let id: String = hash.iter().take(16).flat_map(|b| [(b'a' + (b >> 4)) as char, (b'a' + (b & 15)) as char]).collect();
         assert_eq!(ORIGIN, format!("chrome-extension://{id}/"));
-        assert_eq!(m["permissions"], json!(["activeTab", "scripting", "nativeMessaging"]), "a new permission needs a new decision");
-        for key in ["host_permissions", "optional_host_permissions", "content_scripts", "externally_connectable", "web_accessible_resources"] {
+        // "alarms" shows no warning; it only joins the app again. Every site is optional, never at install.
+        assert_eq!(m["permissions"], json!(["activeTab", "scripting", "nativeMessaging", "alarms"]), "a new permission needs a new decision");
+        assert_eq!(m["optional_host_permissions"], json!(["http://*/*", "https://*/*"]));
+        for key in ["host_permissions", "optional_permissions", "content_scripts", "externally_connectable", "web_accessible_resources"] {
             assert!(m[key].is_null(), "{key}");
         }
     }

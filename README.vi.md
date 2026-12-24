@@ -37,7 +37,7 @@ Có **app desktop** và **công cụ dòng lệnh**, dùng chung hội thoại, 
 - **Bộ nhớ của bạn.** Điều đáng nhớ được giữ trong app hoặc thành Markdown trong vault Obsidian.
 - **Model vừa với máy.** Cookbook đọc RAM, VRAM và gợi ý model chạy tốt.
 - **Mở rộng bằng plugin.** Mười một plugin đi kèm, từ sơ đồ, tài liệu khoa học đến avatar 3D. Tự viết thêm bằng JavaScript.
-- **Hỏi về trang đang mở.** Tiện ích cho Chrome và Edge chỉ chia sẻ tab bạn bấm.
+- **Hỏi về trang đang mở.** Tiện ích cho Chrome, Edge và Brave chỉ chia sẻ tab bạn bấm, hoặc để model xin phép trước khi đọc hay mở một tab.
 
 ## Bắt đầu nhanh
 

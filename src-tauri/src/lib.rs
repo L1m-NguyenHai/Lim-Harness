@@ -211,7 +211,9 @@ pub fn run() {
             webext::setup::webext_state,
             webext::setup::webext_install,
             webext::setup::webext_remove,
-            webext::setup::webext_unshare
+            webext::setup::webext_unshare,
+            webext::tabs::webext_always,
+            webext::tabs::webext_forget
         ]))
         .build(tauri::generate_context!())
         .expect("failed to build Lim Harness")

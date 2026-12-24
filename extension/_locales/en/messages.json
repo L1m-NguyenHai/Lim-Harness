@@ -42,5 +42,17 @@
   },
   "error_unreadable": {
     "message": "The browser does not let extensions read this page. Settings pages, extension stores and PDF files cannot be read."
+  },
+  "access_on": {
+    "message": "Let the model ask to read tabs"
+  },
+  "access_off": {
+    "message": "Turn off: the model can no longer ask"
+  },
+  "access_is_off": {
+    "message": "Off. When on, ask in the app and it finds the tab, then asks you before reading or opening one. The browser will ask for access to every site."
+  },
+  "access_is_on": {
+    "message": "On. The app asks you before it reads or opens a tab. Private windows, bank sites and password managers are never read."
   }
 }

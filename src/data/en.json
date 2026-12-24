@@ -901,8 +901,6 @@
  " · model này không đọc được trang": " · this model cannot read the page",
  "Dừng chia sẻ trang": "Stop sharing the page",
  "Không sao chép được. Chọn và sao chép đường dẫn bên trên.": "Could not copy. Select and copy the path above.",
- " Đọc trang từ Chrome, Edge": " Read pages from Chrome, Edge",
- "Tiện ích cho Chat và Agent đọc trang cậu chọn trong trình duyệt đang dùng. Mỗi trang chỉ đọc được sau khi cậu bấm biểu tượng Open Harness trên trang đó. App không đọc mật khẩu hay chữ trong ô nhập; khung soạn thảo như nháp Gmail, trang Notion là nội dung trang nên có đọc.": "The extension lets Chat and Agent read a page you choose in the browser you already use. A page can be read only after you click the Open Harness icon on it. The app does not read passwords or text in form fields; editors such as a Gmail draft or a Notion page are part of the page and are read.",
  "Mở ": "Open ",
  " hoặc ": " or ",
  ", bật Chế độ dành cho nhà phát triển (Developer mode).": " and turn on Developer mode.",
@@ -1037,5 +1035,14 @@
  "Địa chỉ {0}": "Address of {0}",
  "API key (nếu cần)": "API key (if needed)",
  "Máy chủ kiểu OpenAI": "OpenAI-compatible servers",
- "Nhập địa chỉ của vLLM, LM Studio, llama.cpp hoặc máy chủ tương tự. Máy chủ trên máy này nhận nguyên văn nội dung; nếu chính nó chuyển tiếp ra ngoài (ví dụ LiteLLM, đường hầm SSH), hãy nhập ở \"Máy chủ khác\" để nội dung được che.": "Enter the address of vLLM, LM Studio, llama.cpp or a similar server. A server on this machine gets the text as it is; if it forwards requests elsewhere (LiteLLM, an SSH tunnel), enter it under \"Other server\" so the text is masked."
+ "Nhập địa chỉ của vLLM, LM Studio, llama.cpp hoặc máy chủ tương tự. Máy chủ trên máy này nhận nguyên văn nội dung; nếu chính nó chuyển tiếp ra ngoài (ví dụ LiteLLM, đường hầm SSH), hãy nhập ở \"Máy chủ khác\" để nội dung được che.": "Enter the address of vLLM, LM Studio, llama.cpp or a similar server. A server on this machine gets the text as it is; if it forwards requests elsewhere (LiteLLM, an SSH tunnel), enter it under \"Other server\" so the text is masked.",
+ "Model sẽ đọc chữ trên trang này. Mật khẩu và chữ trong ô nhập không được đọc.": "The model will read the text of this page. Passwords and text in input fields are not read.",
+ "Cho đọc một lần": "Read once",
+ "Luôn cho {0}": "Always allow {0}",
+ " Đọc trang từ Chrome, Edge, Brave": " Read pages from Chrome, Edge, Brave",
+ "Tiện ích cho Chat và Agent đọc trang cậu chọn trong trình duyệt đang dùng. Mỗi trang chỉ đọc được sau khi cậu đồng ý. App không đọc mật khẩu hay chữ trong ô nhập; khung soạn thảo như nháp Gmail, trang Notion là nội dung trang nên có đọc.": "The extension lets Chat and Agent read pages you choose in the browser you already use. A page is read only after you agree. Passwords and text in input fields are not read; editors such as Gmail drafts and Notion pages are page content, so they are.",
+ "Muốn hỏi là model tự tìm tab: trong tiện ích, bật Cho model xin đọc tab. App vẫn hỏi cậu trước khi đọc hoặc mở một tab; trang ngân hàng, đăng nhập và mật khẩu luôn bị chặn.": "To have the model find tabs by itself, turn on Let the model ask to read tabs in the extension. The app still asks before it reads or opens a tab; bank, sign-in and password sites are always blocked.",
+ "Trang luôn cho đọc": "Sites always allowed",
+ "Luôn cho đọc:": "Always allowed:",
+ "Bỏ {0} khỏi danh sách luôn cho đọc": "Remove {0} from the sites always allowed"
 }

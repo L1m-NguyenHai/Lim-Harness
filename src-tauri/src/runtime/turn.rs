@@ -675,7 +675,7 @@ async fn generate_with(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some());
+        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some(), crate::webext::tabs::wish(question_without_attachment(text)).is_some());
         if let Some(note) = continuation {
             history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
             history.push(json!({"role":"user","content":note}));

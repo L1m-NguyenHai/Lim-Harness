@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, Trash2, ShieldAlert, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import type { AgentStep } from "./state";
 import { ThinkingSteps } from "./ThinkingSteps";
 import type { ThinkingStep } from "./thinking-steps";
 import { locale, t, tr } from "./i18n";
 
-const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, shared_page: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
+const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, shared_page: Globe, tab_list: Globe, tab_read: Globe, tab_open: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
 const statusLabels: Record<AgentStep["status"], string> = { waiting: t("Chờ cho phép"), running: t("Đang chạy"), done: t("Xong"), denied: t("Đã từ chối"), error: t("Lỗi") };
 
 /** A turn's activity is collapsible; approvals stay visible independently. */
@@ -14,10 +15,17 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
   onResolve?: (approvalId: string, allow: boolean) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
-  async function resolve(approvalId: string, allow: boolean) {
+  const [notSaved, setNotSaved] = useState("");
+  /** `always`: a site the model may read from now on. Not saved, nothing is allowed. */
+  async function resolve(approvalId: string, allow: boolean, always?: string) {
     if (!onResolve || busy) return;
     setBusy(approvalId);
-    try { await onResolve(approvalId, allow); } finally { setBusy(""); }
+    setNotSaved("");
+    try {
+      if (always) await invoke("webext_always", { site: always });
+      await onResolve(approvalId, allow);
+    } catch (reason) { setNotSaved(tr(String(reason))); }
+    finally { setBusy(""); }
   }
   const pending = steps.filter((step) => step.status === "waiting" && step.approvalId);
   const history = steps.filter((step) => step.status !== "waiting" || !step.approvalId);
@@ -60,8 +68,11 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
           <span key={index} className={line.startsWith("+ ") ? "diff-add" : line.startsWith("- ") ? "diff-del" : "diff-at"}>{line}</span>)}</pre>}
         {/* A command is shown whole: what runs is what the user reads (the box scrolls). */}
         {detail && <pre>{step.tool === "run_command" ? String(detail) : clip(String(detail), 20000)}</pre>}
+        {step.tool === "tab_read" && <small className="approval-page">{t("Model sẽ đọc chữ trên trang này. Mật khẩu và chữ trong ô nhập không được đọc.")}</small>}
+        {notSaved && <small className="approval-warning" role="alert"><TriangleAlert size={13} aria-hidden="true" />{notSaved}</small>}
         <div className="agent-approval-actions">
-          <button className="primary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, true)}><Check size={13} aria-hidden="true" />{t("Cho phép")}</button>
+          <button className="primary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, true)}><Check size={13} aria-hidden="true" />{step.tool === "tab_read" ? t("Cho đọc một lần") : t("Cho phép")}</button>
+          {step.tool === "tab_read" && step.args?.site && <button className="secondary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, true, String(step.args!.site))}>{t("Luôn cho {0}", String(step.args.site))}</button>}
           <button className="secondary-button" disabled={Boolean(busy) || !onResolve} onClick={() => void resolve(approvalId, false)}><X size={13} aria-hidden="true" />{t("Từ chối")}</button>
         </div>
       </div>;

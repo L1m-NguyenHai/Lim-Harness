@@ -95,6 +95,23 @@ impl Drop for PendingApproval<'_> {
     }
 }
 
+/// Shows `entry` as an approval card and waits for the person's answer; no answer is a no.
+async fn person_allows(runtime: &Runtime, run: &str, entry: &mut Value, mut show: impl FnMut(&Value)) -> Result<bool, String> {
+    let id = entry["id"].as_str().unwrap_or_default().to_string();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    runtime.approvals.lock().map_err(|_| "Runtime không khả dụng")?.insert(id.clone(), sender);
+    entry["status"] = json!("waiting");
+    entry["approvalId"] = json!(id);
+    show(entry);
+    let pending = PendingApproval::new(runtime, &id, run);
+    let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
+    drop(pending);
+    entry.as_object_mut().map(|o| o.remove("approvalId"));
+    Ok(matches!(answer, Ok(Ok(true))))
+}
+
+const DENIED: &str = "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.";
+
 /// Ok(true): stopped at the output limit (the answer can be continued); Ok(false): finished.
 pub(crate) fn outcome(step: Step, content: &str) -> Result<bool, String> {
     match step {
@@ -152,6 +169,99 @@ fn finish(turn: &mut Turn<'_>, assistant: &mut Message, counts: &Counts, metrics
     Ok(false)
 }
 
+/// What the app does before the model is asked about the person's own browser: lists the tabs and
+/// asks to read the one the message means, or asks to open the address it gives. Small models
+/// answered from nothing instead of calling a tool, and picked a wrong number. Each step's whole
+/// result is in `full`.
+#[allow(clippy::too_many_arguments)]
+async fn tab_steps(runtime: &Runtime, client: &reqwest::Client, agent: &AgentInfo, wish: &crate::webext::tabs::Wish, question: &str, room: usize, cap: usize, channel: &Channel<Value>, run: &str, session: &str, sequence: &mut u64) -> Result<Vec<Value>, String> {
+    use crate::webext::{tabs, Want};
+    let mut done = Vec::new();
+    let (tool, mut args) = match wish {
+        tabs::Wish::Open(Some(url)) => ("tab_open", json!({"url": url})),
+        tabs::Wish::Look => {
+            let mut step = app_runs(client, cap, "tab_list", json!({}), channel, run, session, sequence).await;
+            step["full"] = step["output"].clone();
+            let ok = step["status"] == "done";
+            done.push(step);
+            match tabs::pick(question, &tabs::listed()).filter(|_| ok) {
+                Some(index) => ("tab_read", json!({"tab": index + 1})),
+                None => {
+                    // Small models took the names for the pages and wrote about them.
+                    if let Some(step) = done.last_mut().filter(|_| ok) {
+                        let note = "\nChưa đọc nội dung tab nào. Nếu người dùng muốn nội dung của một tab mà không rõ là tab nào, hãy hỏi lại.";
+                        step["full"] = json!(format!("{}{note}", step["full"].as_str().unwrap_or_default()));
+                    }
+                    return Ok(done);
+                }
+            }
+        }
+        _ => return Ok(done),
+    };
+    let found = crate::agent::tool::Registry::builtin().get(tool).ok_or("Công cụ không khả dụng")?;
+    let known = |text: &str| runtime.privacy.shield.known(session, text);
+    let blocked = match crate::privacy::outbound(tool, &args, known).and_then(|()| found.prepare(&args, None)) {
+        Ok(Value::Object(extra)) => {
+            for (key, value) in extra {
+                args[key] = value;
+            }
+            None
+        }
+        Ok(_) => None,
+        Err(error) => Some(error),
+    };
+    let resource = found.resource(&args);
+    let mut effect = agent.effect(found.permission(&args), &resource);
+    if effect == Effect::Ask && tabs::allowed(tool, &args, question) {
+        effect = agent.tighten(Effect::Allow, found.permission(&args), &resource);
+    }
+    let mut step = json!({"id":Uuid::new_v4().to_string(),"tool":tool,"title":crate::agent::title(tool, &args),"args":args,"status":"running","output":""});
+    let mut show = |step: &Value| { let _ = emit(channel, run, session, sequence, json!({"type":"agent_step","step":step})); };
+    let blocked = blocked.or_else(|| (effect == Effect::Deny).then(|| "Thao tác này bị chặn theo luật quyền.".to_string()));
+    let (status, result) = if let Some(error) = blocked {
+        ("error", format!("Lỗi: {error}"))
+    } else if effect == Effect::Ask && !person_allows(runtime, run, &mut step, &mut show).await? {
+        ("denied", DENIED.to_string())
+    } else {
+        step["status"] = json!("running");
+        show(&step);
+        let ran = if tool == "tab_read" { tabs::read(&step["args"], room, Want::About(question.into())).await } else { tabs::open(step["args"]["url"].as_str().unwrap_or_default()).await };
+        match ran {
+            Ok(text) => ("done", text),
+            Err(error) => ("error", format!("Lỗi: {error}")),
+        }
+    };
+    step["status"] = json!(status);
+    step["output"] = json!(crate::agent::truncate(&result, 4_000));
+    show(&step);
+    step["full"] = json!(result);
+    done.push(step);
+    Ok(done)
+}
+
+/// Whether a request to open a page also asks something about it.
+fn asks_more(question: &str) -> bool {
+    let text = question.to_lowercase();
+    crate::agent::asks_for_info(question) || question.contains('?')
+        || [" rồi ", " và ", ", ", " xem có", " and ", " then "].iter().any(|word| text.contains(word))
+}
+
+/// The answer when the last step about the person's browser leaves nothing for the model: they said
+/// no, the app's own first step failed (`first`; later the model may try another tab), or a page was
+/// opened and nothing was asked about it (`turn_asks`).
+fn tab_answer(step: &Value, first: bool, turn_asks: bool) -> Option<String> {
+    let tool = step["tool"].as_str().filter(|t| t.starts_with("tab_"))?;
+    let what = step["title"].as_str().unwrap_or_default();
+    match step["status"].as_str()? {
+        "denied" if tool == "tab_open" => Some(format!("Bạn không cho phép nên tôi chưa mở trang này ({what}).")),
+        "denied" => Some(format!("Bạn không cho phép nên tôi chưa đọc tab này ({what}) và chưa thể trả lời từ nội dung của nó.")),
+        // Opening was all that was asked; granite4:3b answered with the list of steps left.
+        "done" if first && tool == "tab_open" && !turn_asks => Some("Đã mở trang trong trình duyệt của bạn.".into()),
+        "error" if first => Some(step["output"].as_str().unwrap_or_default().trim_start_matches("Lỗi: ").to_string()),
+        _ => None,
+    }
+}
+
 /// Agent mode: Ollama tool calling in a loop. Each round streams the model; tool calls are
 /// executed (risky ones after the user's approval) and their results appended as `tool`
 /// messages, until the model answers without tools or MAX_STEPS is reached.
@@ -193,8 +303,12 @@ pub(crate) async fn run_turn(
     // models answered "tóm tắt trang này" from nothing instead of calling the tool.
     let shared_page = steps.is_empty() && agent.base != "code"
         && crate::agent::tool_enabled(&tools, "shared_page") && crate::webext::wanted(&question);
+    // A message about the person's own browser: its tabs are listed, and the one meant is asked for.
+    let wish = if steps.is_empty() && !shared_page && crate::agent::tool_enabled(&tools, "tab_read") { crate::webext::tabs::wish(&question) } else { None };
+    let no_browser = (steps.is_empty() && !shared_page && agent.base != "code").then(|| crate::webext::tabs::missing(&question)).flatten();
+    let in_browser = shared_page || no_browser.is_some() || matches!(wish, Some(crate::webext::tabs::Wish::Look | crate::webext::tabs::Wish::Open(_)));
     // What is asked is then known already: deciding it took about 15 s with the 3B model.
-    let setup = !shared_page && needs_setup(&steps, agent);
+    let setup = !in_browser && needs_setup(&steps, agent);
     // Every decision about the request comes from the decision model (see agent/intent.rs).
     let history = recent_turns(&messages, 2);
     let mut intent = if setup {
@@ -279,7 +393,25 @@ pub(crate) async fn run_turn(
             page_text = result;
         }
     }
-    let lookup = if shared_page || !settings.web_search || question.is_empty() || !agent.searches_first() {
+    let mut denied = false;
+    if let (Some(wish), true) = (&wish, in_browser) {
+        let done = tab_steps(runtime, &client, agent, wish, &question, page_room(budget_bytes, cap), cap, channel, run, session, sequence).await?;
+        for step in done {
+            let (tool, status) = (step["tool"].as_str().unwrap_or_default(), step["status"].as_str().unwrap_or_default());
+            let args = match tool { "tab_read" => json!({"tab": step["args"]["tab"]}), "tab_open" => json!({"url": step["args"]["url"]}), _ => json!({}) };
+            messages.push(json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":tool,"arguments":args}}]}));
+            messages.push(json!({"role":"tool","tool_name":tool,"content":step["full"]}));
+            denied |= status == "denied";
+            if status == "done" {
+                page_text.push('\n');
+                page_text.push_str(step["full"].as_str().unwrap_or_default());
+            }
+            let mut step = step;
+            step.as_object_mut().map(|o| o.remove("full"));
+            steps.push(step);
+        }
+    }
+    let lookup = if in_browser || !settings.web_search || question.is_empty() || !agent.searches_first() {
         None
     } else if agent.guards {
         intent.pre_search(&question, thinks).map(|query| ("web_search", json!({"query": query})))
@@ -310,7 +442,11 @@ pub(crate) async fn run_turn(
     }
     let site = intent.site_label(&question);
     // A question is answered from web_search (SearXNG) and fetch_url; the browser is for opening.
-    let tools = crate::agent::tools_for(&intent, &tools);
+    let mut tools = crate::agent::tools_for(&intent, &tools);
+    // The person means their own browser, so the app's is not offered beside it.
+    if let Some(list) = tools.as_array_mut().filter(|_| in_browser && !shared_page) {
+        list.retain(|t| !t["function"]["name"].as_str().unwrap_or_default().starts_with("browser_"));
+    }
     let user_url = crate::agent::supplied_url(&question);
     let open_before: Vec<String> = crate::browser::tab_lines()
         .lines()
@@ -342,7 +478,7 @@ pub(crate) async fn run_turn(
         channel, run, session, sequence, content, client, cap, question,
         web_search: settings.web_search, thinks, messages, steps, seen, intent, site, user_url, open_before, wants_info,
         // After a denial the next round gets no tools, so the model answers instead of retrying.
-        force_answer: false,
+        force_answer: denied,
         nudged: false,
         refused: 0,
         workspace: workspace.clone(),
@@ -350,6 +486,13 @@ pub(crate) async fn run_turn(
     let mut guards = guards::all(agent);
     let mut format_retries = 0;
     'rounds: for round in 0..=agent.max_rounds {
+        if let Some(text) = no_browser {
+            return finish(&mut turn, assistant, &counts, metrics, total_output, text.into(), true);
+        }
+        // Nothing of the tab was read: the app says so. granite4:3b made up ticket prices after a no.
+        if let Some(text) = turn.steps.last().and_then(|step| tab_answer(step, round == 0, asks_more(&turn.question))) {
+            return finish(&mut turn, assistant, &counts, metrics, total_output, text, true);
+        }
         for guard in guards.iter_mut() {
             if let Flow::Finish { text, reset } = guard.before_round(&mut turn, round).await {
                 return finish(&mut turn, assistant, &counts, metrics, total_output, text, reset);
@@ -545,6 +688,15 @@ pub(crate) async fn run_turn(
             } else {
                 found.map_or(Effect::Ask, |t| agent.effect(action, &t.resource(&args)))
             };
+            // A tab of the person's browser: allowed for good, or already read in this turn (the
+            // next part of a long page). A plugin agent's stricter rule still holds.
+            let effect = if action == "tab" && effect == Effect::Ask && blocked.is_none()
+                && (crate::webext::tabs::allowed(&tool, &args, &turn.question)
+                    || tool == "tab_read" && turn.steps.iter().any(|s| s["tool"] == "tab_read" && s["status"] == "done" && s["args"]["target"] == args["target"] && s["args"]["page"] == args["page"])) {
+                agent.tighten(Effect::Allow, action, args["page"].as_str().unwrap_or("*"))
+            } else {
+                effect
+            };
             if effect == Effect::Deny && blocked.is_none() {
                 blocked = Some("Thao tác này bị chặn theo luật quyền.".into());
             }
@@ -563,15 +715,11 @@ pub(crate) async fn run_turn(
             let index = turn.steps.len() - 1;
             // Once the user denied something this round, further risky calls are denied too.
             let allowed = if approval {
-                let (sender, receiver) = tokio::sync::oneshot::channel();
-                runtime.approvals.lock().map_err(|_| "Runtime không khả dụng")?.insert(id.clone(), sender);
-                entry["approvalId"] = json!(id);
-                turn.steps[index] = entry.clone();
-                turn.emit(json!({"type":"agent_step","step":entry}));
-                let pending = PendingApproval::new(runtime, &id, run);
-                let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
-                drop(pending);
-                matches!(answer, Ok(Ok(true)))
+                person_allows(runtime, run, &mut entry, |step| {
+                    turn.steps[index] = step.clone();
+                    turn.emit(json!({"type":"agent_step","step":step}));
+                })
+                .await?
             } else {
                 turn.emit(json!({"type":"agent_step","step":entry}));
                 true
@@ -584,7 +732,7 @@ pub(crate) async fn run_turn(
                     crate::plugins::record_denied(&tool, &args, session);
                 }
                 turn.force_answer = true;
-                ("denied", "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.".to_string())
+                ("denied", DENIED.to_string())
             } else {
                 entry["status"] = json!("running");
                 turn.emit(json!({"type":"agent_step","step":entry}));
@@ -605,14 +753,13 @@ pub(crate) async fn run_turn(
             entry["status"] = json!(status);
             let result = match &workspace { Some(root) if agent.base == "code" => crate::agent::relative_header(root, &result), _ => result };
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
-            entry.as_object_mut().map(|o| o.remove("approvalId"));
             turn.steps[index] = entry.clone();
             assistant.steps = Some(turn.steps.clone());
             turn.emit(json!({"type":"agent_step","step":entry}));
             // Only real results count: an error (e.g. the refusal of a made-up URL) quotes that
             // URL, and must not make it "seen" for the model's next try.
             // A plugin tool's own result (e.g. discord_send's message link) is a real result too.
-            if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs" | "shared_page")) {
+            if status == "done" && (plugin || matches!(tool.as_str(), "web_search" | "fetch_url" | "browser_open" | "browser_read" | "browser_search" | "browser_click" | "browser_back" | "browser_tabs" | "shared_page" | "tab_list" | "tab_read")) {
                 turn.see(&result);
             }
             // A plugin answered: the page the decision model asked for is not what was wanted, unless
