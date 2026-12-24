@@ -23,7 +23,11 @@
     "test:sent": "node scripts/check-sent.mjs",
     "build:site": "node scripts/build-site.mjs",
     "test:site": "node scripts/check-site.mjs",
-    "test:panel": "node scripts/check-panel-bridge.mjs"
+    "test:panel": "node scripts/check-panel-bridge.mjs",
+    "test:panel": "node scripts/check-panel-bridge.mjs",
+    "dev:mobile": "vite --config mobile/vite.config.ts",
+    "build:mobile": "tsc -p mobile && vite build --config mobile/vite.config.ts",
+    "test:mobile": "node scripts/check-mobile.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

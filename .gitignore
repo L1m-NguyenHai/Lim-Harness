@@ -28,3 +28,7 @@ docs/notion-pending.md
 
 # Local tools installed by scripts/setup-searxng.ps1 (SearXNG source, venv, settings with secret)
 .local/
+
+# Built phone client (npm run build:mobile) and its vite cache
+dist-mobile/
+mobile/.vite/
