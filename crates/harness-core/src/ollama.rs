@@ -34,6 +34,11 @@ impl Ollama {
         Self { client: client.clone(), base: BASE.into() }
     }
 
+    /// An Ollama at any address, for the server whose upstream is on the same network.
+    pub fn at(client: &Client, base: &str) -> Self {
+        Self { client: client.clone(), base: base.trim_end_matches('/').into() }
+    }
+
     /// The Ollama address this client talks to.
     pub fn base(&self) -> &str {
         &self.base

@@ -42,6 +42,7 @@ jobs:
           - crates/harness-memory
           - crates/harness-plugins
           - crates/harness-cli
+          - crates/harness-server
           - src-tauri
     env:
       OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
@@ -55,6 +56,27 @@ jobs:
       - name: Frontend build (Tauri embeds dist/)
         if: matrix.crate == 'src-tauri'
         run: npm ci && npm run build
+      - name: Test
+        working-directory: ${{ matrix.crate }}
+        run: cargo test --locked
+
+  # The server also runs on Linux, where the database key is a file instead of a credential.
+  server-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - crates/harness-store
+          - crates/harness-server
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.crate }}
       - name: Test
         working-directory: ${{ matrix.crate }}
         run: cargo test --locked

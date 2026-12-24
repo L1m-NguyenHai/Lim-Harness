@@ -41,29 +41,7 @@ pub fn truncate(text: &str, cap: usize) -> String {
     format!("{}\n…[đã cắt bớt {} byte]", &text[..end], text.len() - end)
 }
 
-pub(crate) fn decode_entities(text: &str) -> String {
-    text.replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-}
-
-pub(crate) fn strip_tags(html: &str) -> String {
-    decode_entities(&Regex::new(r"<[^>]+>").unwrap().replace_all(html, "")).trim().to_string()
-}
-
-/// Readable text from an HTML page: drops scripts/styles, keeps block breaks.
-pub fn html_to_text(html: &str) -> String {
-    let without = Regex::new(r"(?is)<(script|style|noscript|svg|head)\b.*?</(script|style|noscript|svg|head)>").unwrap().replace_all(html, " ");
-    let breaks = Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article)[^>]*>").unwrap().replace_all(&without, "\n");
-    let text = decode_entities(&Regex::new(r"<[^>]+>").unwrap().replace_all(&breaks, " "));
-    let spaces = Regex::new(r"[ \t\r\f\v]+").unwrap();
-    let mut lines = Vec::new();
-    for line in text.lines() {
-        let line = spaces.replace_all(line, " ").trim().to_string();
-        if !line.is_empty() && lines.last() != Some(&line) {
-            lines.push(line);
-        }
-    }
-    lines.join("\n")
-}
+pub(crate) use harness_core::web::html_to_text;
 
 /// `text` with paths inside `root` shown relative to it, with `/` (code steps; the resolved
 /// `\?\C:\…` paths were long and the model copied them back).

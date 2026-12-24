@@ -20,28 +20,45 @@ Crate `crates/harness-server`, binary `open-harness-server`.
 
 ```
 open-harness-server serve [--data DIR] [--listen 127.0.0.1:8740] [--upstream URL] [--web DIR]
-                          [--parallel N] [--cert FILE --key FILE | --behind-proxy]
+                          [--parallel N] [--context N] [--model NAME]
+                          [--cert FILE --key FILE | --behind-proxy]
 open-harness-server user add NAME | list | disable NAME | enable NAME | reset NAME
+open-harness-server activity [N]
 ```
+
+`user` and `activity` take `--data DIR` too. Without it the data is in `%LOCALAPPDATA%\OpenHarness\server`, or `~/.local/share/OpenHarness/server` (`$XDG_DATA_HOME`) on Linux.
 
 - `--listen` on anything but loopback needs `--cert/--key` or `--behind-proxy`; otherwise it refuses to start.
 - `user add` and `user reset` print a one-time join code (valid 24 hours). The person picks their own password; the administrator never knows it.
-- `disable` ends that person's sessions, access keys and running answers at once.
-- `--web` defaults to a `web` folder beside the binary. The upstream key, when needed, is read from `OPEN_HARNESS_UPSTREAM_KEY`, never from the command line.
+- `disable` ends that person's sessions, access keys and running answers at once, also while `serve` runs as another process (it looks four times a second). `reset` does the same and removes the password.
+- `--behind-proxy`: the proxy ends HTTPS and must write the client's address as the last entry of `X-Forwarded-For`; rate limits count that. The server itself must then only be reachable through the proxy, or the header can be forged.
+- The upstream does not have to be up when the server starts. It is recognised as Ollama or as another server at the first request that needs it.
+- `--context` (default 8192 tokens) is the window of phone chats: `num_ctx` for Ollama, less when a vLLM says it was started with less. `--model` is the model offered first.
+- `--web` files are read once at start; restart after replacing them. It defaults to a `web` folder beside the binary. The upstream key, when needed, is read from `OPEN_HARNESS_UPSTREAM_KEY`, never from the command line.
 
 ## Data
 
 - `DATA/server.sqlite3`: people, sessions, access keys, join codes, activity log.
 - `DATA/people/<uuid>.sqlite3`: one database per person with their chats. A request only ever opens the database of the person it is signed in as.
-- All are opened with `harness_store::open` (encrypted).
+- All are opened with `harness_store::open` (encrypted). One key per system user, shared with the desktop app and the CLI of that user: see "Backup" below.
+- Pictures are kept with their message; only their number is returned.
 - Passwords: Argon2id. Session tokens, access keys and join codes: 256 random bits (join codes 80 bits, typed by hand), stored as SHA-256 only.
-- The activity log keeps who, when, which model, token counts and outcome. Never prompts, answers, titles or search words.
+- The activity log keeps who, when, which model, token counts and outcome, for 90 days. Never prompts, answers, titles or search words.
+- `DATA/server.lock` keeps a second server off the same folder.
+
+### Backup
+
+The data cannot be opened without its key, and the key is not in the data folder. Back up both, apart from each other:
+
+- **Linux**: the key is `~/.local/share/OpenHarness/database.key` (`$XDG_DATA_HOME/OpenHarness/database.key`) of the user the server runs as, mode 0600. A service or container needs `HOME` or `XDG_DATA_HOME` on storage that lasts. When there is encrypted data but no key, the server says so and does not start; it never makes a new key then. Versions before this kept the key in `/tmp/OpenHarness`; move that file.
+- **Windows**: the key is the credential `OpenHarness/DatabaseKey` of the user the server runs as, protected by that user's sign-in. The data folder alone cannot be opened by another user or on another machine.
+- Copy `DATA` while the server is stopped (the `-wal` files belong to it).
 
 ## Web API
 
 JSON, UTF-8. Errors: `{"error":{"code":"...","message":"..."}}` with a matching HTTP status. `code` is one of `bad_request`, `signed_out` (401), `wrong_login` (401), `forbidden` (403), `not_found` (404; also for someone else's data), `busy` (409; this chat is already answering), `too_large` (413), `too_many` (429, with `Retry-After`), `upstream` (502), `internal` (500). Messages are English; clients translate by `code`.
 
-Sign-in uses a cookie `oh_session` (`HttpOnly; SameSite=Strict; Path=/`, `Secure` unless on loopback). Every request other than GET must carry the header `X-Open-Harness: 1`, otherwise 403. No CORS headers are sent.
+Sign-in uses a cookie `oh_session` (`HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000`, `Secure` unless on plain loopback). A session ends after 30 days without use and after 90 days in any case. Every `/api` request other than GET must carry the header `X-Open-Harness: 1`, otherwise 403. No CORS headers are sent.
 
 | Request | Body | Answer |
 | --- | --- | --- |
@@ -67,7 +84,13 @@ Sign-in uses a cookie `oh_session` (`HttpOnly; SameSite=Strict; Path=/`, `Secure
 
 `Message`: `{"id","role":"user"|"assistant","text","model"?,"status":"done"|"stopped"|"failed"|"running","error"?:{code,message},"sources"?:[{"title","url"}],"images"?:number,"created":unix ms}`.
 
-Limits: text 32 KB, 4 images of 5 MB (JPEG, PNG or WebP), password 10 to 128 characters. Times are unix milliseconds.
+Limits: text 32 KB (less when the model's window is smaller: `too_large`), 4 images of 5 MB (JPEG, PNG or WebP), password 10 to 128 characters, 20 access keys. Times are unix milliseconds.
+
+- A wrong, used or expired join code gives `wrong_login`, and so does a wrong password in `/api/password` and `/api/me/data`.
+- `too_many` at sign-in: 10 failures per name, 30 per address, in 15 minutes.
+- `model` may be left out (the default is used). `default` is `""` when there is no model.
+- The text of a `running` message is `""`: read its events from 0. A `stopped` or `failed` message keeps what was written.
+- Images go to models with `vision`; others give `bad_request`. Only Ollama says which models see, so with other servers `vision` is false. Clients should scale photos down (about 1600 px): a large one may not fit the model's window.
 
 ### Events of one answer
 
@@ -76,20 +99,31 @@ An answer belongs to the server, not to the connection: a phone that locks its s
 | `type` | Fields |
 | --- | --- |
 | `queued` | `position` (1 = next); sent again when it changes |
-| `started` | |
+| `started` | it is this answer's turn; the first event when nothing was running |
 | `step` | `kind`: `search` or `read`, `text` (the search words or the page address) |
-| `thinking` | (no text; the model is reasoning) |
+| `thinking` | (no text; the model is reasoning; sent once each time it starts) |
 | `delta` | `text` |
-| `sources` | `items`: `[{"title","url"}]` |
+| `sources` | `items`: `[{"title","url"}]`; may come again, each time the whole list |
 | `done` | `message`: the final Message |
 | `failed` | `error` |
 
-`done` (also for a stopped answer, status `stopped`) and `failed` are last; the stream then closes. A comment line is sent every 15 seconds.
+Numbers start at 0. `done` (also for a stopped answer, status `stopped`) and `failed` are last; the stream then closes. A comment line is sent every 15 seconds. `Last-Event-ID` works like `from`, one higher. Events can be read for 10 minutes after the end, and not after a server restart: then the run is `not_found` and the chat has the message.
+
+### Web search
+
+With `web` true the model may search and read pages for up to four rounds. Search words and addresses with private values (phone numbers, email addresses, keys...) are refused, as in the desktop app. Only addresses from search results or the person's own messages are opened, only public ones, and every redirect is checked. Results come from SearXNG at `LIM_SEARXNG_URL` (default `http://127.0.0.1:8888`), else DuckDuckGo, else Bing. The machine's "local only" setting turns it off.
 
 ## OpenAI-compatible API
 
 `GET /v1/models` and `POST /v1/chat/completions` (streamed or not), with `Authorization: Bearer oh_...`. Requests go to the upstream unchanged except for the upstream's own key, and wait in the same queue. Errors use OpenAI's shape. Nothing of the content is kept.
 
+- Only access keys work here, never the cookie; and keys do not work in `/api`.
+- Models Ollama passes on to its cloud are not listed and are refused. A body that names `model` or `stream` twice is refused.
+- A waiting request gets no bytes until its turn, so clients need a generous timeout. When the client disconnects, its turn ends.
+- Ollama's `/v1` cuts requests to its default window, whatever the client sends. Agents need more than that: start Ollama with `OLLAMA_CONTEXT_LENGTH` (for example 32768) on the server. `--context` does not apply here.
+
 ## Queue
 
-`--parallel` answers run at once (default 1 for Ollama). The rest wait, taking turns between people, so one person's twenty requests do not hold everyone else up. At most 4 waiting per person, then `too_many`.
+`--parallel` answers run at once (default 1 for Ollama, 8 for other servers). For more with Ollama, raise `OLLAMA_NUM_PARALLEL` as well. The rest wait, taking turns between people, so one person's twenty requests do not hold everyone else up. At most 4 waiting per person, then `too_many`.
+
+A model server that sends nothing for 2 minutes in a chat, or 5 minutes in a streamed `/v1` answer, ends that answer, and no answer holds its turn for more than 20 minutes.
