@@ -302,17 +302,7 @@ pub fn dated(query: &str) -> String {
     if query.contains(&year) { query.to_string() } else { format!("{query} {year}") }
 }
 
-pub(crate) fn words(text: &str) -> Vec<String> {
-    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
-}
-
-/// How many of `text`'s words appear in `source` (or in `extra`), and how many there are.
-pub(crate) fn overlap(text: &str, source: &str, extra: &[&str]) -> (usize, usize) {
-    let known = words(source);
-    let mine = words(text);
-    let found = mine.iter().filter(|w| known.contains(w) || extra.contains(&w.as_str())).count();
-    (found, mine.len())
-}
+pub(crate) use harness_core::web::{overlap, words};
 
 /// Whether most words of `query` (60%) come from `question` or are the site / "official website":
 /// the model may reorder and trim the request, not rewrite it.

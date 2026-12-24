@@ -796,6 +796,7 @@ dependencies = [
  "harness-privacy",
  "pdf-extract",
  "quick-xml",
+ "regex",
  "reqwest",
  "ring",
  "serde",

@@ -22,10 +22,7 @@ pub(crate) fn is_bare_url(text: &str) -> bool {
     url_pattern().find(text).is_some_and(|m| m.start() == 0 && m.end() == text.len())
 }
 
-/// "https://www.youtube.com/x" → "youtube.com" (lower case).
-pub(crate) fn host_of(url: &str) -> Option<String> {
-    reqwest::Url::parse(url).ok()?.host_str().map(|h| h.trim_start_matches("www.").to_lowercase())
-}
+pub(crate) use harness_core::web::host_of;
 
 pub(crate) fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
