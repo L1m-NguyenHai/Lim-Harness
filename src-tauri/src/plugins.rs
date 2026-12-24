@@ -200,6 +200,12 @@ pub async fn call(name: &str, args: &Value, session: &str, workspace: Option<&st
     blocking(move |host| host.call_tool(&name, &args, &ctx, true)).await
 }
 
+/// What the approval card of an MCP tool shows: every argument, and a warning about private values.
+pub fn review(name: &str, args: &Value, session: &str) -> Option<Value> {
+    let (args, warning) = host()?.review(name, args, &context(session, None))?;
+    Some(json!({"args": args, "warning": warning}))
+}
+
 pub fn record_denied(name: &str, args: &Value, session: &str) {
     if let Some(host) = host() {
         host.record_denied(name, args, &context(session, None));
@@ -278,6 +284,46 @@ pub async fn plugin_configure(window: Webview, id: String, key: String, value: O
 pub async fn plugin_action(window: Webview, id: String, action: String, session: String) -> Result<String, String> {
     main_only(&window)?;
     blocking(move |host| host.action(&id, &action, &context(&session, None))).await
+}
+
+/// The program and arguments a command line would run, shown before anything runs.
+#[tauri::command]
+pub async fn mcp_preview(window: Webview, command: String) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_preview(&command)).await
+}
+
+/// Runs the confirmed command once and returns the server's tools; nothing is saved yet.
+#[tauri::command]
+pub async fn mcp_probe(window: Webview, spec: harness_plugins::mcp::ServerSpec) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_probe(spec)).await
+}
+
+#[tauri::command]
+pub async fn mcp_cancel(window: Webview) -> Result<(), String> {
+    main_only(&window)?;
+    blocking(|host| { host.mcp_cancel(); Ok(()) }).await
+}
+
+/// Adds the server just read, offering the model the tools in `on`.
+#[tauri::command]
+pub async fn mcp_add(window: Webview, on: Vec<String>) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_add(&on).map(|manifest| json!(manifest))).await
+}
+
+#[tauri::command]
+pub async fn mcp_set_tools(window: Webview, id: String, on: Vec<String>) -> Result<(), String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_set_tools(&id, &on)).await
+}
+
+/// Ends the running MCP servers; the next approved call starts one again.
+pub fn stop_servers() {
+    if let Some(host) = host() {
+        host.stop_servers();
+    }
 }
 
 /// Starts a plugin's background part (the Discord bot) for as long as the app runs.

@@ -250,13 +250,15 @@ pub async fn network_state(view: Webview, limit: Option<usize>) -> Result<Value,
     Ok(serde_json::json!({"localOnly": harness_privacy::network::local_only(), "log": log}))
 }
 
-/// Turns local-only mode on or off; on closes the browser's tabs, whose pages would keep loading.
+/// Turns local-only mode on or off; on closes the browser's tabs, whose pages would keep loading,
+/// and MCP servers, which connect on their own.
 #[tauri::command]
 pub async fn set_local_only(view: Webview, on: bool) -> Result<(), String> {
     chatgpt::main_view(&view)?;
     harness_privacy::network::set_local_only(on)?;
     if on {
         crate::browser::close_all();
+        tokio::task::spawn_blocking(crate::plugins::stop_servers).await.map_err(|e| e.to_string())?;
     }
     Ok(())
 }

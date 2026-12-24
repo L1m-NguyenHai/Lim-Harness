@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AppWindow, ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Play, Puzzle, Search, ShieldCheck, Square, Trash2 } from "lucide-react";
+import { AppWindow, ArrowLeft, BadgeCheck, ChevronDown, FolderOpen, PackagePlus, Play, Plug, Puzzle, Search, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./plugins.css";
 import { locale, t, tr } from "./i18n";
+import { McpAdd, McpCommand, McpTools, McpWarning, type Mcp } from "./McpServer";
 
 // Mirrors crates/harness-plugins (manifest.rs, lib.rs). The UI is generated from the
 // manifest: no service-specific code lives here.
@@ -18,6 +19,8 @@ type Manifest = {
   listener?: { label: string; help: string };
   panel?: { entry: string; title: string; cues: string[]; cueHint: string; languages: string[] };
   agents: { id: string; name: string; description: string }[];
+  /** An MCP server the person added (McpServer.tsx). */
+  mcp?: Mcp;
 };
 /** What the plugin writes about its background part (plugins/discord: setListener). */
 type ListenerReport = { state?: "connecting" | "running" | "stopped" | "error"; bot?: string | null; guilds?: number; error?: string | null } | null;
@@ -96,6 +99,7 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const [addingMcp, setAddingMcp] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
 
@@ -158,6 +162,14 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
       back={() => { setSelected(null); setFeedback(null); }} removed={() => setSelected(null)} onOpenPanel={onOpenPanel} />;
   }
 
+  if (addingMcp) {
+    return <McpAdd back={() => setAddingMcp(false)} added={(name) => {
+      setAddingMcp(false);
+      setFeedback({ target: "", text: t("Đã thêm MCP server {0}.", name), error: false });
+      reload();
+    }} />;
+  }
+
   return <section className="plugin-manager">
     <div className="plugin-toolbar">
       <label className="plugin-search">
@@ -175,6 +187,7 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
         {menu && <div className="plugin-menu" role="menu">
           <button type="button" role="menuitem" onClick={() => void install(false)}><PackagePlus size={15} aria-hidden="true" />{t(" Import tệp .zip…")}</button>
           <button type="button" role="menuitem" onClick={() => void install(true)}><FolderOpen size={15} aria-hidden="true" />{t(" Import thư mục…")}</button>
+          <button type="button" role="menuitem" onClick={() => { setMenu(false); setFeedback(null); setAddingMcp(true); }}><Plug size={15} aria-hidden="true" />{t(" MCP server…")}</button>
         </div>}
       </div>
     </div>
@@ -202,9 +215,9 @@ export function PluginManager({ available, visible, session, onCount, onOpenPane
                 {name}
                 {plugin.bundled && <BadgeCheck size={14} aria-label={t("Có sẵn trong Open Harness")} />}
               </span>
-              <span className="plugin-row-description">{tr(plugin.error ?? plugin.manifest?.description ?? "")}</span>
+              <span className="plugin-row-description">{tr(plugin.error ?? (plugin.manifest?.mcp ? [plugin.manifest.mcp.program, ...plugin.manifest.mcp.args].join(" ") : plugin.manifest?.description) ?? "")}</span>
               <span className="plugin-row-meta">
-                Plugin · {plugin.manifest?.author || t("Không rõ tác giả")} · <span className={plugin.error ? "plugin-state error" : plugin.enabled ? "plugin-state" : "plugin-state off"}>{stateText(plugin)}</span>
+                {plugin.manifest?.mcp ? "MCP server" : "Plugin"} · {plugin.manifest?.author || t("Không rõ tác giả")} · <span className={plugin.error ? "plugin-state error" : plugin.enabled ? "plugin-state" : "plugin-state off"}>{stateText(plugin)}</span>
               </span>
             </span>
           </button>;
@@ -277,7 +290,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
       <div className="plugin-page-title">
         <h3>{title}{plugin.bundled && <BadgeCheck size={16} aria-label={t("Có sẵn trong Open Harness")} />}</h3>
         <span className="plugin-row-meta">
-          Plugin · {manifest?.author || t("Không rõ tác giả")}{manifest ? ` · ${manifest.version}` : ""} · {account
+          {manifest?.mcp ? "MCP server" : "Plugin"} · {manifest?.author || t("Không rõ tác giả")}{manifest ? ` · ${manifest.version}` : ""} · {account
             ? <span className="plugin-state"><ShieldCheck size={13} aria-hidden="true" /> {account}</span>
             : <span className={plugin.error ? "plugin-state error" : "plugin-state"}>{stateText(plugin)}</span>}
         </span>
@@ -291,8 +304,10 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
     <div className="plugin-body">
       {plugin.error && <p className="plugin-message error" role="alert">{tr(plugin.error)}</p>}
       {manifest && <>
-        <p>{tr(manifest.description)}</p>
-        <p className="plugin-muted">{t("Quyền: ")}{permissionText(manifest.permissions)}</p>
+        {manifest.mcp
+          ? <><McpCommand command={manifest.mcp} /><McpWarning /></>
+          : <><p>{tr(manifest.description)}</p>
+            <p className="plugin-muted">{t("Quyền: ")}{permissionText(manifest.permissions)}</p></>}
         {manifest.settings.length > 0 && <form className="connection-fields" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           {manifest.settings.map((setting) => {
             const secret = setting.type === "secret";
@@ -336,7 +351,9 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
             {manifest.agents.map((agent) => <li key={agent.id}><strong>{tr(agent.name)}</strong><span>{tr(agent.description)}</span></li>)}
           </ul>
         </div>}
-        {manifest.tools.length > 0 && <div>
+        {manifest.mcp && <McpTools tools={manifest.mcp.tools} disabled={working}
+          onChange={(on) => void run(`tools:${plugin.id}`, plugin.id, () => invoke("mcp_set_tools", { id: plugin.id, on }))} />}
+        {!manifest.mcp && manifest.tools.length > 0 && <div>
           <h4>{t("Tool cho Agent")}</h4>
           <ul className="plugin-tools">
             {manifest.tools.map((tool) => <li key={tool.name}>
@@ -372,7 +389,7 @@ function PluginPage({ plugin, session, busy, run, feedback, back, removed, onOpe
           ? <>
             <button type="button" className="danger-button" disabled={working} onClick={() => void remove()}>{t("Xác nhận gỡ")}</button>
             <button type="button" className="secondary-button" onClick={() => setConfirmRemove(false)}>{t("Huỷ")}</button>
-            <span className="plugin-muted">{t("Xoá mã plugin, cài đặt, lịch sử và bí mật đã lưu.")}</span>
+            <span className="plugin-muted">{manifest?.mcp ? t("Dừng server, xoá lệnh, lịch sử và biến môi trường đã lưu. Chương trình của server không bị xoá.") : t("Xoá mã plugin, cài đặt, lịch sử và bí mật đã lưu.")}</span>
           </>
           : <button type="button" className="secondary-button" disabled={working} onClick={() => setConfirmRemove(true)}>
             <Trash2 size={14} aria-hidden="true" />{t(" Gỡ plugin")}

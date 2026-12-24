@@ -715,6 +715,9 @@ pub(crate) async fn run_turn(
             let index = turn.steps.len() - 1;
             // Once the user denied something this round, further risky calls are denied too.
             let allowed = if approval {
+                if let Some(review) = crate::plugins::review(&tool, &args, session) {
+                    entry["review"] = review;
+                }
                 person_allows(runtime, run, &mut entry, |step| {
                     turn.steps[index] = step.clone();
                     turn.emit(json!({"type":"agent_step","step":step}));
@@ -753,6 +756,7 @@ pub(crate) async fn run_turn(
             entry["status"] = json!(status);
             let result = match &workspace { Some(root) if agent.base == "code" => crate::agent::relative_header(root, &result), _ => result };
             entry["output"] = json!(crate::agent::truncate(&result, 4_000));
+            entry.as_object_mut().map(|o| o.remove("review"));
             turn.steps[index] = entry.clone();
             assistant.steps = Some(turn.steps.clone());
             turn.emit(json!({"type":"agent_step","step":entry}));

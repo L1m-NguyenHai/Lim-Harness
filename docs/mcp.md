@@ -1,6 +1,6 @@
 # Lim Harness làm MCP server
 
-`open-harness mcp` chạy một MCP server qua stdio (JSON-RPC 2.0, mỗi dòng một thông điệp). Nhờ đó các agent khác như Claude Code hay OpenCode dùng được bộ nhớ của Lim. Server đọc cùng kho memory với CLI: kho của app desktop, hoặc kho đã chọn bằng `open-harness memory use`.
+`open-harness mcp` chạy một MCP server qua stdio (JSON-RPC 2.0, mỗi dòng một thông điệp). Nhờ đó các agent khác như Claude Code hay OpenCode dùng được bộ nhớ của Lim. Chiều ngược lại, để Lim dùng tool của MCP server khác: [mcp-client.md](mcp-client.md). Server đọc cùng kho memory với CLI: kho của app desktop, hoặc kho đã chọn bằng `open-harness memory use`.
 
 ```powershell
 open-harness mcp

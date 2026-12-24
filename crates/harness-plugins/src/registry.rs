@@ -129,6 +129,10 @@ pub fn package(mut files: Files) -> Result<(Manifest, Files), String> {
     let manifest = Manifest::parse(
         std::str::from_utf8(&files["plugin.json"]).map_err(|_| "plugin.json phải là UTF-8.")?,
     )?;
+    // A plugin is sandboxed; a server is any program. Only the person adds one, seeing its command.
+    if manifest.mcp.is_some() {
+        return Err("Gói plugin không được khai báo MCP server.".into());
+    }
     let entry = files
         .get(&manifest.entry)
         .ok_or_else(|| format!("Gói thiếu tệp {}.", manifest.entry))?;

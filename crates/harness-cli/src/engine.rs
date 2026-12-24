@@ -192,7 +192,10 @@ async fn plugin_tool(
     checked.await.map_err(|error| error.to_string())??;
     if approval_needed {
         let title = host.title(name, args).unwrap_or_else(|| name.to_string());
-        let detail = serde_json::to_string_pretty(args).unwrap_or_default();
+        let mut detail = serde_json::to_string_pretty(args).unwrap_or_default();
+        if let Some((_, Some(warning))) = host.review(name, args, &ctx) {
+            detail = format!("{warning}\n{detail}");
+        }
         if !approval(events, title, detail).await {
             host.record_denied(name, args, &ctx);
             return Err("Người dùng từ chối thao tác. Không yêu cầu lại cùng thao tác.".into());

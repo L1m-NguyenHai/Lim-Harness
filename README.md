@@ -113,7 +113,7 @@ open-harness plugins validate .\notes
 open-harness plugins pack .\notes
 ```
 
-[Plugin guide](docs/plugins.md) · [Connecting services](docs/connections.md)
+[Plugin guide](docs/plugins.md) · [Use an MCP server](docs/mcp-client.md) · [Connecting services](docs/connections.md)
 
 ### Choosing the decision model
 

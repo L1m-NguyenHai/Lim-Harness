@@ -111,6 +111,11 @@ pub fn run() {
             plugins::plugin_action,
             plugins::plugin_audit,
             plugins::plugin_egress,
+            plugins::mcp_preview,
+            plugins::mcp_probe,
+            plugins::mcp_cancel,
+            plugins::mcp_add,
+            plugins::mcp_set_tools,
             providers::provider_list,
             providers::provider_connect,
             providers::provider_logout,
@@ -224,6 +229,7 @@ pub fn run() {
                 airllm::airllm_stop();
                 searxng::stop();
                 plugins::stop_listeners();
+                plugins::stop_servers();
             }
         });
 }

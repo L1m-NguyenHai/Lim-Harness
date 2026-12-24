@@ -112,7 +112,7 @@ open-harness plugins validate .\ghichu
 open-harness plugins pack .\ghichu
 ```
 
-[Hướng dẫn plugin](docs/plugins.md) · [Kết nối dịch vụ](docs/connections.md)
+[Hướng dẫn plugin](docs/plugins.md) · [Dùng MCP server](docs/mcp-client.md) · [Kết nối dịch vụ](docs/connections.md)
 
 ### Chọn model quyết định
 

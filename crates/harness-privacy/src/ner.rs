@@ -478,7 +478,8 @@ pub(crate) fn byte_spans(input: &str, spans: Vec<RawSpan>, threshold: f32) -> Re
 }
 
 /// A Windows Job Object ends the worker and everything it started with this handle.
-mod job {
+/// Also used for MCP servers (`harness-plugins`).
+pub mod job {
     pub struct Job(#[allow(dead_code)] isize);
 
     #[cfg(windows)]
@@ -509,6 +510,23 @@ mod job {
                 ok
             }
         }
+        /// Ends every process of the job and waits (at most `wait`) until they are gone: Windows
+        /// ends them in the background, and until then their folder cannot be deleted.
+        pub fn end(&self, wait: std::time::Duration) {
+            use windows_sys::Win32::System::JobObjects::*;
+            let until = std::time::Instant::now() + wait;
+            unsafe {
+                TerminateJobObject(self.0 as _, 1);
+                loop {
+                    let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+                    let ok = QueryInformationJobObject(self.0 as _, JobObjectBasicAccountingInformation, &mut info as *mut _ as *mut std::ffi::c_void, std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32, std::ptr::null_mut());
+                    if ok == 0 || info.ActiveProcesses == 0 || std::time::Instant::now() >= until {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
     }
     #[cfg(windows)]
     impl Drop for Job {
@@ -524,6 +542,7 @@ mod job {
         pub fn assign(&self, _pid: u32) -> bool {
             true
         }
+        pub fn end(&self, _wait: std::time::Duration) {}
     }
 }
 

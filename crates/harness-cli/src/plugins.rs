@@ -524,6 +524,9 @@ pub fn command(args: &[&str], root: &Path, model: Option<&str>) -> Result<u8, St
                 let title = host.title(tool, &args).unwrap_or_else(|| tool.to_string());
                 println!("{}", safe_terminal(&title));
                 println!("{}", safe_terminal(&serde_json::to_string_pretty(&args).unwrap_or_default()));
+                if let Some((_, Some(warning))) = host.review(tool, &args, &ctx) {
+                    println!("{}", safe_terminal(&warning));
+                }
                 if !confirm("Cho phép thao tác này? [y/N] ")? {
                     host.record_denied(tool, &args, &ctx);
                     println!("Đã từ chối.");

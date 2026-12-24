@@ -58,6 +58,7 @@ Công cụ tìm kiếm, trang web và dịch vụ của plugin cần văn bản 
 - **URL** được giải mã (`%40`, `+`, mã hoá hai lớp trong tham số chuyển hướng) trước khi kiểm. Phần path bỏ qua các dãy số chỉ trông giống số thẻ, CCCD hay biển số, vì đó thường là ID bài viết hay video.
 - **Agent:** `web_search`, `browser_search`, `fetch_url` và `browser_open` (theo `url`) có giá trị như trên thì **không gửi**. Model nhận lỗi và được bảo viết lại; người dùng muốn tìm đúng thông tin đó thì tự tìm trong trình duyệt. Lượt tìm app tự chạy thay model cũng bị kiểm. `browser_type` vẫn hỏi duyệt như cũ, và thẻ duyệt ghi rõ nội dung có thông tin riêng tư.
 - **Plugin (`host.http`):** tool chạy không cần hỏi (tool đọc) và bước `validate`, `status` gửi giá trị như trên thì **bị chặn**. Tool đã được duyệt, hành động người dùng bấm và phần chạy nền người dùng bật thì được gửi, vì đó là chủ ý của người dùng. Mọi request đều được ghi vào `plugin-data/<id>/egress.jsonl` (200 dòng gần nhất): lúc gửi, gọi từ đâu, máy chủ, phương thức, số byte, loại giá trị riêng tư, đã gửi hay đã chặn. Không ghi giá trị. Xem trong trang plugin (**Dữ liệu gửi ra ngoài**) hoặc `open-harness plugins egress ID`. Trên CLI chỉ kiểm giá trị có cấu trúc; giá trị đã che trong hội thoại mới được kiểm trên desktop.
+- **MCP server đã thêm:** mọi tool đều hỏi duyệt; thẻ duyệt hiện toàn bộ tham số và nêu loại thông tin riêng tư tìm thấy. Mỗi lần gọi được ghi vào cùng nhật ký. Xem [mcp-client.md](mcp-client.md).
 - Chưa kiểm: `host.ws` (WebSocket) của plugin và link mở bằng số `[i]` trên trang đang xem.
 
 Trang và tên tab lấy từ Chrome, Edge hoặc Brave cũng đi qua bộ lọc này; xem [browser-extension.md](browser-extension.md).
@@ -77,6 +78,7 @@ Một công tắc chung cho app và CLI (`%LOCALAPPDATA%\OpenHarness\network.jso
 | Danh mục, tải về | Cookbook đọc ollama.com/Hugging Face, `ollama pull`, AirLLM, cài Ollama, SearXNG, NER Python |
 | Đăng nhập | ChatGPT, OAuth của plugin |
 | Plugin | `host.http`, `host.ws`, relay OAuth |
+| MCP server đã thêm | Không server nào được chạy, vì app không thấy được server gửi gì ra mạng |
 
 App đọc lại công tắc tối đa mỗi giây một lần, nên bật ở app thì CLI đang chạy cũng tuân theo, và ngược lại. Danh mục model vẫn dùng bản cache khi không đọc online được.
 

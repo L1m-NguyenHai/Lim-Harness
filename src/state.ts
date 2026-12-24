@@ -22,6 +22,8 @@ export type AgentStep = {
   status: "waiting" | "running" | "done" | "denied" | "error";
   output?: string;
   approvalId?: string;
+  /** While an MCP tool waits: every argument it gets, and a warning about private values. */
+  review?: { args: string; warning: string | null };
 };
 export type Message = {
   id: string;
