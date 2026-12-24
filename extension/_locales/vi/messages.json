@@ -42,5 +42,17 @@
   },
   "error_unreadable": {
     "message": "Trình duyệt không cho tiện ích đọc trang này. Trang cài đặt, cửa hàng tiện ích và tệp PDF không đọc được."
+  },
+  "access_on": {
+    "message": "Cho model xin đọc tab"
+  },
+  "access_off": {
+    "message": "Tắt: model không xin đọc tab nữa"
+  },
+  "access_is_off": {
+    "message": "Đang tắt. Khi bật, bạn hỏi trong app là app tự tìm tab và hỏi bạn trước khi đọc hoặc mở. Trình duyệt sẽ hỏi quyền đọc mọi trang."
+  },
+  "access_is_on": {
+    "message": "Đang bật. App hỏi bạn trước khi đọc hoặc mở một tab. Tab ẩn danh, trang ngân hàng và trình quản lý mật khẩu không bao giờ được đọc."
   }
 }

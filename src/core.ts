@@ -29,8 +29,8 @@ export type VaultSearchResult = {
   truncated: boolean;
 };
 export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; codeMode: boolean; webSearch: boolean; agentWorkspace: string; agent: string };
-/** An agent of the mode select (src-tauri/src/agent/agents.rs): the app's own or a plugin's. */
-export type AgentOption = { id: string; name: string; description: string; base: "chat" | "agent" | "code"; plugin: string | null };
+/** An agent of the mode select (src-tauri/src/agent/agents.rs): the app's own, a plugin's or the project folder's. */
+export type AgentOption = { id: string; name: string; description: string; base: "chat" | "agent" | "code"; plugin: string | null; project?: boolean };
 /** The app's own agents, until the native side lists them with the plugins' agents. */
 export const builtinAgents: AgentOption[] = [
   { id: "chat", name: "Chat", description: "", base: "chat", plugin: null },
@@ -45,8 +45,10 @@ export const defaultInference: InferenceSettings = {
 };
 export type Snapshot = { sessions: Session[]; model: string; vaultPath: string; contextSize: number; inferenceSettings: InferenceSettings };
 export type ChatGptModel = { slug: string; display_name: string; reasoning_efforts: string[] };
-/** A model of OpenCode Zen, OpenAI API or OpenRouter: `id` is `<provider>:<model>`. */
+/** A model of OpenCode Zen, OpenAI API, OpenRouter or the user's own server: `id` is `<provider>:<model>`. */
 export type ProviderModel = { id: string; name: string; provider: string; free: boolean; tools: boolean };
+/** Whether what is sent to `model` leaves this machine and is masked first (`harness_privacy::is_online`). */
+export const leavesMachine = (model: ProviderModel) => model.provider !== "local-server" || /[:-]cloud$/i.test(model.id);
 export type CloudSend = { cloudApprovalId: string; reasoningEffort?: string };
 export type RunEvent = {
   type: "started" | "text_delta" | "text_reset" | "thinking_delta" | "metrics" | "memory_sources" | "usage" | "compacting" | "compacted" | "notice" | "agent_step" | "completed" | "truncated" | "cancelled" | "failed";
@@ -83,7 +85,7 @@ export const core = {
   /** Text of a PDF/DOCX file attached in the composer (src-tauri/src/documents.rs). */
   extractDocument: (bytes: Uint8Array, kind: "pdf" | "docx") =>
     invoke<string>("extract_document", bytes, { headers: { "x-document-kind": kind } }),
-  agents: () => invoke<AgentOption[]>("agent_list"),
+  agents: (folder: string) => invoke<AgentOption[]>("agent_list", { folder }),
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),

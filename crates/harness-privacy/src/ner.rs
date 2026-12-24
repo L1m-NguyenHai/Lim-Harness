@@ -37,6 +37,10 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait Entities: Send + Sync {
     /// Whether the user turned entity detection on. When on, a failure blocks sending.
     fn enabled(&self) -> bool;
+    /// What the findings depend on besides the text (engine, model, threshold).
+    fn settings(&self) -> String {
+        String::new()
+    }
     fn find<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<Vec<Span>, String>>;
 }
 
@@ -109,11 +113,15 @@ impl Ner {
         &self.root
     }
 
+    /// A setting that exists but cannot be read counts as on: a send then stops with an error, or
+    /// is checked, instead of leaving unchecked.
     pub fn config(&self) -> Config {
-        std::fs::read_to_string(self.root.join("config.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        match std::fs::read(self.root.join("config.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Config::default()),
+            Err(_) => None,
+        }
+        .unwrap_or(Config { enabled: true, ..Config::default() })
     }
 
     pub async fn set_config(&self, config: &Config) -> Result<(), String> {
@@ -132,7 +140,9 @@ impl Ner {
         let previous = self.config();
         std::fs::create_dir_all(&self.root).map_err(|_| "Không tạo được thư mục NER.")?;
         let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-        std::fs::write(self.root.join("config.json"), text).map_err(|_| "Không lưu được cấu hình NER.")?;
+        // Replaced in one step: the CLI or the app may be reading it.
+        let temp = self.root.join("config.json.tmp");
+        std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, self.root.join("config.json"))).map_err(|_| "Không lưu được cấu hình NER.")?;
         if previous.model != config.model || previous.revision != config.revision || previous.engine != config.engine || !config.enabled {
             *self.worker.lock().await = None;
             #[cfg(feature = "onnx")]
@@ -377,6 +387,9 @@ impl Entities for Ner {
     fn enabled(&self) -> bool {
         self.config().enabled
     }
+    fn settings(&self) -> String {
+        format!("{:?}", self.config())
+    }
     fn find<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<Vec<Span>, String>> {
         Box::pin(self.detect(text))
     }
@@ -478,7 +491,8 @@ pub(crate) fn byte_spans(input: &str, spans: Vec<RawSpan>, threshold: f32) -> Re
 }
 
 /// A Windows Job Object ends the worker and everything it started with this handle.
-mod job {
+/// Also used for MCP servers (`harness-plugins`).
+pub mod job {
     pub struct Job(#[allow(dead_code)] isize);
 
     #[cfg(windows)]
@@ -509,6 +523,23 @@ mod job {
                 ok
             }
         }
+        /// Ends every process of the job and waits (at most `wait`) until they are gone: Windows
+        /// ends them in the background, and until then their folder cannot be deleted.
+        pub fn end(&self, wait: std::time::Duration) {
+            use windows_sys::Win32::System::JobObjects::*;
+            let until = std::time::Instant::now() + wait;
+            unsafe {
+                TerminateJobObject(self.0 as _, 1);
+                loop {
+                    let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+                    let ok = QueryInformationJobObject(self.0 as _, JobObjectBasicAccountingInformation, &mut info as *mut _ as *mut std::ffi::c_void, std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32, std::ptr::null_mut());
+                    if ok == 0 || info.ActiveProcesses == 0 || std::time::Instant::now() >= until {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
     }
     #[cfg(windows)]
     impl Drop for Job {
@@ -524,6 +555,7 @@ mod job {
         pub fn assign(&self, _pid: u32) -> bool {
             true
         }
+        pub fn end(&self, _wait: std::time::Duration) {}
     }
 }
 
@@ -561,6 +593,9 @@ mod tests {
         let mut config = Config { threshold: 0.6, ..Config::default() };
         ner.set_config(&config).await.unwrap();
         assert_eq!(ner.config().threshold, 0.6);
+        // Cut short or damaged: not silently off.
+        std::fs::write(root.join("config.json"), r#"{"enabled": tr"#).unwrap();
+        assert!(ner.config().enabled);
         config.enabled = true;
         assert!(ner.set_config(&config).await.is_err());
         config.enabled = false;

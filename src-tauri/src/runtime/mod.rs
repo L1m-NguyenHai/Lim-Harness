@@ -8,6 +8,8 @@ mod commands;
 mod compaction;
 mod stream;
 mod turn;
+#[cfg(test)]
+mod project_tests;
 pub use commands::*;
 pub(crate) use compaction::*;
 pub(crate) use stream::*;
@@ -71,15 +73,44 @@ pub(crate) fn rules_limit(context_size: usize, settings: &InferenceSettings) -> 
     room_before_rules(context_size, settings).min(16_000)
 }
 
-/// The AGENTS.md of the working folder, once the person has allowed it (harness_core::rules).
-/// Chat has no working folder, so it gets none.
+/// Bytes the list of the project's skills may take: a sixth of the room, at most 1.500.
+pub(crate) fn skills_limit(context_size: usize, settings: &InferenceSettings) -> usize {
+    (room_before_rules(context_size, settings) / 2).min(1_500)
+}
+
+/// The project's skills this session's agent may read, once the person has allowed them
+/// (harness_plugins::project). Chat has no working folder; an agent with its own tool list needs
+/// `skill` in it.
+pub(crate) fn project_skills(settings: &InferenceSettings) -> Vec<harness_plugins::project::Skill> {
+    let agent = crate::agent::agents::select(settings);
+    let reads = agent.keep.as_ref().is_none_or(|keep| keep.iter().any(|name| name == harness_plugins::project::SKILL_TOOL));
+    if settings.agent_workspace.is_empty() || agent.base == "chat" || !reads {
+        return Vec::new();
+    }
+    crate::agent::workspace_root(&settings.agent_workspace).ok()
+        .and_then(|root| harness_plugins::project::allowed(&root))
+        .map(|found| found.skills)
+        .unwrap_or_default()
+}
+
+/// Adds the `skill` tool when the project has skills to read.
+pub(crate) fn offer_skills(settings: &InferenceSettings, tools: &mut Value) {
+    if let Some(list) = tools.as_array_mut().filter(|_| !project_skills(settings).is_empty()) {
+        list.push(harness_plugins::project::skill_spec());
+    }
+}
+
+/// The names of the project's skills and its AGENTS.md, each once the person has allowed it
+/// (harness_plugins::project, harness_core::rules). Chat has no working folder, so it gets none.
 pub(crate) fn project_rules(context_size: usize, settings: &InferenceSettings) -> String {
     if settings.agent_workspace.is_empty() || crate::agent::agents::select(settings).base == "chat" {
         return String::new();
     }
-    crate::agent::workspace_root(&settings.agent_workspace)
+    let rules = crate::agent::workspace_root(&settings.agent_workspace)
         .map(|root| harness_core::rules::prompt_for(&root, rules_limit(context_size, settings)))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let (skills, _) = harness_plugins::project::skills_prompt(&project_skills(settings), skills_limit(context_size, settings));
+    [skills, rules].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 /// Tokens the conversation, new message included, may fill: the input budget after the agent's

@@ -6,9 +6,9 @@
 //! most: which tools exist, the permission rules, how the engine runs. A plugin's agent only
 //! narrows that: a subset of the tools, stricter rules, fewer rounds and its own instructions
 //! added to the base's. The mode select next to the input picks one per session.
-use super::permission::{self, Effect, Rule};
+use super::permission::{self, rules, strictest, Effect, Rule};
 use crate::storage::InferenceSettings;
-use harness_plugins::manifest::{Agent as Pack, AgentRule};
+use harness_plugins::{manifest::Agent as Pack, project};
 use serde_json::{json, Value};
 use std::{sync::OnceLock, time::Duration};
 
@@ -28,6 +28,8 @@ pub struct AgentInfo {
     pub base: &'static str,
     /// The plugin that declares this agent; `None` for the app's own.
     pub plugin: Option<String>,
+    /// Whether it comes with the project folder (`.openharness/agents`, harness_plugins::project).
+    pub project: bool,
     /// Whether the small-model guards (agent/guards) run, and the turn is prepared with the
     /// decision, the clock and the recent context.
     pub guards: bool,
@@ -58,19 +60,6 @@ fn base_name(base: &str) -> &'static str {
     }
 }
 
-fn rules(list: &[AgentRule]) -> Vec<Rule> {
-    list.iter()
-        .map(|r| {
-            let effect = match r.effect.as_str() {
-                "allow" => Effect::Allow,
-                "deny" => Effect::Deny,
-                _ => Effect::Ask,
-            };
-            permission::rule(&r.action, &r.resource, effect)
-        })
-        .collect()
-}
-
 fn builtin() -> &'static [AgentInfo] {
     static AGENTS: OnceLock<Vec<AgentInfo>> = OnceLock::new();
     AGENTS.get_or_init(|| {
@@ -86,6 +75,7 @@ fn builtin() -> &'static [AgentInfo] {
                     description: pack.description.clone(),
                     base,
                     plugin: None,
+                    project: false,
                     guards: pack.guards.unwrap_or(base == "agent"),
                     rules: rules(&pack.permission),
                     extra: Vec::new(),
@@ -122,6 +112,13 @@ pub fn from_plugin(plugin: &str, pack: &Pack) -> AgentInfo {
     }
 }
 
+/// The agents of the project folder, once the person has allowed them. The same as a plugin's:
+/// they can only narrow their base.
+fn from_project(folder: &str) -> Vec<AgentInfo> {
+    let Some(found) = super::workspace_root(folder).ok().and_then(|root| project::allowed(&root)) else { return Vec::new() };
+    found.agents.iter().map(|a| AgentInfo { id: project::agent_id(&a.pack.id), plugin: None, project: true, ..from_plugin("", &a.pack) }).collect()
+}
+
 /// The app's agents, then those of enabled plugins.
 pub fn all() -> Vec<AgentInfo> {
     let mut agents = builtin().to_vec();
@@ -150,26 +147,32 @@ pub fn select(settings: &InferenceSettings) -> AgentInfo {
         if let Some(agent) = find(&settings.agent) {
             return agent;
         }
+        if settings.agent.starts_with(project::AGENT_PREFIX) {
+            if let Some(agent) = from_project(&settings.agent_workspace).into_iter().find(|a| a.id == settings.agent) {
+                return agent;
+            }
+        }
     }
     by_id(if settings.code_mode { "code" } else if settings.agent_mode { "agent" } else { "chat" })
 }
 
-/// The agents for the mode select.
-#[tauri::command]
-pub fn agent_list() -> Vec<Value> {
-    all()
-        .into_iter()
-        .map(|a| json!({"id": a.id, "name": a.name, "description": a.description, "base": a.base, "plugin": a.plugin}))
-        .collect()
+/// A project's agent that is not allowed any more, or not in this folder, stops the turn: going on
+/// with its base would drop the agent's own refusals without a word.
+pub fn check_project(settings: &InferenceSettings) -> Result<(), String> {
+    if settings.agent.starts_with(project::AGENT_PREFIX) && select(settings).id != settings.agent {
+        return Err("Agent của dự án chưa được cho dùng, vừa thay đổi hoặc không có trong thư mục này. Xem lại agent của dự án hoặc chọn chế độ khác.".into());
+    }
+    Ok(())
 }
 
-fn strictest(a: Effect, b: Effect) -> Effect {
-    let rank = |e: Effect| match e {
-        Effect::Allow => 0,
-        Effect::Ask => 1,
-        Effect::Deny => 2,
-    };
-    if rank(a) >= rank(b) { a } else { b }
+/// The agents for the mode select; those of a project only while its `folder` is selected.
+#[tauri::command]
+pub fn agent_list(folder: String) -> Vec<Value> {
+    all()
+        .into_iter()
+        .chain(from_project(&folder))
+        .map(|a| json!({"id": a.id, "name": a.name, "description": a.description, "base": a.base, "plugin": a.plugin, "project": a.project}))
+        .collect()
 }
 
 impl AgentInfo {
@@ -185,16 +188,16 @@ impl AgentInfo {
     }
 
     /// The tools offered this turn: what the base offers (`Tool::offered`), plugin tools if the
-    /// pack takes them, the page shared from a browser, narrowed to the pack's list.
-    pub fn tools(&self, web: bool, workspace: bool, shared_page: bool) -> Value {
+    /// pack takes them, the page shared from a browser, the tabs of the person's own browser when
+    /// the message is about them, narrowed to the pack's list.
+    pub fn tools(&self, web: bool, workspace: bool, shared_page: bool, tabs: bool) -> Value {
         let mut tools = super::turn_tools(self.base, web, workspace);
         if self.plugin_tools {
             crate::plugins::extend_tools(&mut tools);
         }
-        if self.base != "code" && shared_page {
-            if let (Some(tool), Some(list)) = (super::tool::Registry::builtin().get("shared_page"), tools.as_array_mut()) {
-                list.push(tool.spec());
-            }
+        if let Some(list) = tools.as_array_mut().filter(|_| self.base != "code") {
+            let specs = super::tool::Registry::builtin().specs(|name| shared_page && name == "shared_page" || tabs && name.starts_with("tab_"));
+            list.extend(specs.as_array().into_iter().flatten().cloned());
         }
         if let (Some(keep), Some(list)) = (&self.keep, tools.as_array_mut()) {
             list.retain(|t| t["function"]["name"].as_str().is_some_and(|name| keep.iter().any(|k| k == name)));
@@ -211,14 +214,38 @@ impl AgentInfo {
             _ if web && !self.notes.is_empty() => Some(WEB_HINT.to_string()),
             _ => None,
         };
-        if self.notes.trim().is_empty() {
+        if self.notes.trim().is_empty() && self.missing().is_empty() {
             return base;
         }
-        let own = format!("Hướng dẫn riêng của agent {}: {}", self.name, self.notes.trim());
+        let missing = self.missing();
+        let missing = if missing.is_empty() { String::new() } else {
+            format!("Agent này không có công cụ {}. Đừng hứa hay thử dùng chúng; nếu yêu cầu cần đến, hãy nói rõ là agent này không làm được và nêu điều nên làm.\n\n", missing.join(", "))
+        };
+        let own = format!("{missing}Hướng dẫn riêng của agent {}: {}", self.name, self.notes.trim());
         Some(match base {
             Some(base) => format!("{base}\n\n{own}"),
             None => own,
         })
+    }
+
+    /// The tools for changing things that the base's instructions speak of and this agent lacks.
+    fn missing(&self) -> Vec<&'static str> {
+        let Some(keep) = self.keep.as_ref().filter(|_| self.base == "code") else { return Vec::new() };
+        ["edit", "write_file", "run_command"].into_iter().filter(|name| !keep.iter().any(|k| k == name)).collect()
+    }
+
+    /// Whether it can write files at all.
+    pub fn writes(&self) -> bool {
+        self.keep.as_ref().is_none_or(|keep| keep.iter().any(|k| k == "edit" || k == "write_file"))
+    }
+
+    /// A note for an answer of a read-only agent that claims a file was changed: qwen3-vl:8b
+    /// wrote "Đã sửa tệp calc.py" without any tool to do it, and after being told so.
+    pub fn unwritten_note(&self, answer: &str) -> Option<&'static str> {
+        const CLAIMS: [&str; 12] = ["đã sửa", "đã tạo", "đã được sửa", "đã được tạo", "đã ghi", "đã cập nhật", "đã thêm", "đã xoá", "đã xóa", "i have updated", "i've updated", "has been updated"];
+        let answer = answer.to_lowercase();
+        (self.base == "code" && !self.writes() && CLAIMS.iter().any(|claim| answer.contains(claim)))
+            .then_some("\n\n> ⚠️ Agent này chỉ đọc: chưa có tệp nào được sửa hay tạo.")
     }
 
     /// How long Ollama may send nothing. It sends nothing while a model writes a tool call, so a
@@ -274,13 +301,15 @@ mod tests {
 
     #[test]
     fn chat_and_agent_offer_the_old_tools() {
-        assert_eq!(names(by_id("chat").tools(true, false, false)), ["current_time", "web_search", "fetch_url"]);
-        assert_eq!(names(by_id("chat").tools(false, false, false)), ["current_time"]);
-        assert_eq!(names(by_id("agent").tools(true, true, false)).len(), 15);
+        assert_eq!(names(by_id("chat").tools(true, false, false, false)), ["current_time", "web_search", "fetch_url"]);
+        assert_eq!(names(by_id("chat").tools(false, false, false, false)), ["current_time"]);
+        assert_eq!(names(by_id("agent").tools(true, true, false, false)).len(), 15);
         // A shared page is for talking about it: chat and agent, not code.
-        assert_eq!(names(by_id("chat").tools(false, false, true)), ["current_time", "shared_page"]);
-        assert_eq!(names(by_id("agent").tools(true, true, true)).last().unwrap(), "shared_page");
-        assert!(!names(by_id("code").tools(true, true, true)).iter().any(|n| n == "shared_page"));
+        assert_eq!(names(by_id("chat").tools(false, false, true, false)), ["current_time", "shared_page"]);
+        assert_eq!(names(by_id("agent").tools(true, true, true, false)).last().unwrap(), "shared_page");
+        assert!(!names(by_id("code").tools(true, true, true, false)).iter().any(|n| n == "shared_page"));
+        assert_eq!(names(by_id("chat").tools(false, false, false, true)), ["current_time", "tab_list", "tab_read", "tab_open"]);
+        assert!(!names(by_id("code").tools(true, true, false, true)).iter().any(|n| n.starts_with("tab_")));
     }
 
     #[test]
@@ -295,8 +324,8 @@ mod tests {
     #[test]
     fn code_agent_has_its_tools_rules_and_limits() {
         let code = by_id("code");
-        assert_eq!(names(code.tools(false, true, false)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
-        assert_eq!(names(code.tools(true, true, false)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
+        assert_eq!(names(code.tools(false, true, false, false)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
+        assert_eq!(names(code.tools(true, true, false, false)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
         assert!(!code.guards && !code.extract_memory);
         assert_eq!((code.max_rounds, code.turn_limit.as_secs()), (25, 1800), "qwen3.5:4b wrote the GREEN LEAF page (3 files) in 1120 s on 10/12");
         let agent = by_id("agent");
@@ -333,7 +362,7 @@ mod tests {
         })));
         assert_eq!(review.base, "code");
         assert_eq!(review.plugin.as_deref(), Some("demo"));
-        assert_eq!(names(review.tools(true, true, false)), ["read_file", "grep"], "browser_open is not a code tool");
+        assert_eq!(names(review.tools(true, true, false, false)), ["read_file", "grep"], "browser_open is not a code tool");
         assert_eq!(review.effect("shell", "rm -rf ."), Effect::Ask, "an allow cannot skip the base's ask");
         assert_eq!(review.effect("edit", "a.py"), Effect::Deny);
         assert_eq!(review.effect("read", "a.py"), Effect::Allow);

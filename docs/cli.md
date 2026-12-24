@@ -9,7 +9,7 @@ Open Harness CLI chạy độc lập trên Windows x64. Giải nén ZIP, mở Po
 - **/mode** chuyển sang Build. Khi đề xuất ghi tệp hoặc chạy kiểm tra, app hiện diff hoặc lệnh thực tế. Cuộn để xem hết, rồi nhấn **Y** để duyệt hoặc **N** để từ chối. **Ctrl+C** dừng lượt đang chạy và giữ phần đã nhận.
 - **/new** tạo phiên. Phiên chat nằm chung một kho với Desktop (**%APPDATA%\dev.lim.harness\harness.sqlite3**), nên chat ở bên nào cũng mở và nói tiếp được ở bên kia; phiên từ app có nhãn **app** trong **/sessions**. Model đã chọn, tác vụ và cài đặt của CLI vẫn lưu riêng theo workspace dưới **%LOCALAPPDATA%\OpenHarness\cli**. Có thể mở Desktop cùng lúc với một phiên CLI tương tác; mỗi phiên chỉ chạy một lượt tại một thời điểm.
 - Lần đầu mở, CLI chuyển các phiên cũ của nó sang kho chung rồi xoá bản cũ. Khi đặt **OPEN_HARNESS_DATA_DIR** mà không đặt **LIM_HARNESS_DESKTOP_DB**, phiên chat nằm trong **chats.sqlite3** ở thư mục đó, tách khỏi dữ liệu thật.
-- **/memory** liệt kê ghi nhớ, **/memory show ID** xem một mục, **/memory forget ID** thu hồi (có hỏi lại). **/privacy** xem những gì đã rời máy, **/privacy local-only on|off** bật hoặc tắt chế độ chỉ chạy trên máy cho cả app. **/rules** xem `AGENTS.md` của dự án, **/rules on|off** cho dùng hoặc bỏ ([chi tiết](project-rules.md)).
+- **/memory** liệt kê ghi nhớ, **/memory show ID** xem một mục, **/memory forget ID** thu hồi (có hỏi lại). **/privacy** xem những gì đã rời máy, **/privacy local-only on|off** bật hoặc tắt chế độ chỉ chạy trên máy cho cả app. **/rules** xem `AGENTS.md` của dự án, **/rules on|off** cho dùng hoặc bỏ ([chi tiết](project-rules.md)). **/project** và **/agent** làm việc với agent và skill của dự án ([chi tiết](project-skills.md)).
 - Vạch trước câu hỏi cho biết nơi model chạy: **▌** liền là trên máy, **┋** đứt là online.
 - **--workspace PATH** chọn thư mục khác. **NO_COLOR=1** tắt màu. CLI dùng dấu gạch chéo thông thường cho đường dẫn hiển thị.
 - **Mầm**, linh thú ngồi ở mép phải ô nhập, đổi dáng khi Ollama đang chạy và khi có thao tác chờ duyệt. Đặt **OPEN_HARNESS_NO_ANIMATION=1** để giữ hình tĩnh. Terminal nhỏ dùng thanh tiêu đề gọn.
@@ -84,12 +84,28 @@ Ngoài Ollama, CLI chat được với model của nhà cung cấp khác. Gõ **
 | OpenCode Zen | API key (opencode.ai/console) | Có model miễn phí như Big Pickle. Model Claude/Gemini trên Zen chưa hỗ trợ. |
 | OpenAI API | API key | Dùng Responses API. |
 | OpenRouter | API key | Model có đuôi `:free` dùng được với key miễn phí. |
+| Máy chủ trên máy này (`local-server`) | Địa chỉ, thêm API key nếu máy chủ cần | vLLM, LM Studio, llama.cpp… ở `127.0.0.1`/`localhost`. Không che, dùng được khi bật "chỉ chạy trên máy". |
+| Máy chủ khác (`remote-server`) | Địa chỉ, thêm API key nếu máy chủ cần | Máy khác, kể cả trong mạng nội bộ. Luôn che. Ngoài mạng nội bộ cần `https://`. |
+
+### Máy chủ kiểu OpenAI
+
+Dùng được với máy chủ có `/v1/models` và `/v1/chat/completions` (Chat Completions, trả lời dạng stream). Địa chỉ gõ gọn cũng được: `127.0.0.1:8000` thành `http://127.0.0.1:8000/v1`. Trong TUI, gõ địa chỉ, dấu cách, rồi API key nếu cần. Ví dụ với vLLM:
+
+```text
+vllm serve Qwen/Qwen3-8B --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3
+open-harness connect local-server
+```
+
+- Agent/Code cần máy chủ nhận tool: vLLM bật hai cờ trên, llama.cpp bật `--jinja`. App tự hỏi thử mỗi model một lần bằng một từ cố định; model không nhận tool vẫn chat được.
+- Máy chủ trên máy này mà tự chuyển tiếp ra ngoài (LiteLLM, đường hầm SSH) thì app không biết được: nhập nó ở `remote-server` để nội dung được che.
+- Cửa sổ context do máy chủ đặt lúc khởi động. App đọc `max_model_len` của vLLM; với máy chủ không báo số này, chỉnh Context trong Cài đặt cho khớp.
+- Chưa có: gửi ảnh thẳng cho máy chủ, chỉnh temperature/top-p, và các việc nền (ghi nhớ tự động, soạn bản nháp, viết lại câu tìm). Các việc nền vẫn chỉ dùng Ollama.
 
 - Key và phiên ChatGPT lưu trong Windows Credential Manager, không ghi ra tệp. Ô nhập key hiện dấu chấm.
 - Model ghi dạng `<nhà cung cấp>:<model>`, ví dụ `opencode:big-pickle`. **/models** gộp model Ollama với model của các nhà cung cấp đã kết nối; gõ để lọc.
-- Mọi model ngoài máy đi qua bộ lọc riêng tư như model Ollama cloud, và vẫn dùng được tool.
+- Mọi model ngoài máy (tất cả trừ Ollama và `local-server`) đi qua bộ lọc riêng tư như model Ollama cloud, và vẫn dùng được tool.
 - Ngoài TUI: `open-harness providers` (danh sách), `providers models ID`, `providers test ID`, `providers logout ID`.
-- Desktop có cùng ba nhà cung cấp dùng API key ở **Cookbook → Gói AI**, dùng chung key với CLI (cùng tên trong Credential Manager): kết nối ở một bên thì bên kia cũng đã kết nối. Model của chúng hiện trong ô chọn model, theo từng nhà cung cấp. Lượt chat đi đường của model online: che dữ liệu, có Agent/Code khi model hỗ trợ tool, không nhận ảnh. ChatGPT trên desktop vẫn có luồng đăng nhập và màn duyệt riêng.
+- Desktop có cùng ba nhà cung cấp dùng API key và hai loại máy chủ ở **Cookbook → Gói AI**, dùng chung key với CLI (cùng tên trong Credential Manager): kết nối ở một bên thì bên kia cũng đã kết nối. Model của chúng hiện trong ô chọn model, theo từng nhà cung cấp. Lượt chat đi đường của model online: che dữ liệu, có Agent/Code khi model hỗ trợ tool, ảnh gửi dưới dạng chữ đã che. ChatGPT trên desktop vẫn có luồng đăng nhập và màn duyệt riêng.
 
 ## Plugin
 

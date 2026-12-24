@@ -101,6 +101,9 @@ impl Shield {
         let key: [u8; 32] = {
             let mut hash = Sha256::new();
             hash.update([ner.is_some() as u8]);
+            // Another model or threshold may find more: old findings are not used again.
+            hash.update(ner.map(|e| e.settings()).unwrap_or_default());
+            hash.update([0]);
             hash.update(text.as_bytes());
             hash.finalize().into()
         };
@@ -351,9 +354,13 @@ mod tests {
     struct FakeNer {
         names: Vec<(&'static str, Kind)>,
         broken: bool,
+        settings: std::sync::Mutex<String>,
         calls: AtomicUsize,
     }
     impl Entities for FakeNer {
+        fn settings(&self) -> String {
+            self.settings.lock().unwrap().clone()
+        }
         fn enabled(&self) -> bool {
             true
         }
@@ -373,8 +380,22 @@ mod tests {
     }
 
     fn shield(broken: bool) -> (Shield, Arc<FakeNer>) {
-        let ner = Arc::new(FakeNer { names: vec![("Nguyễn Văn An", Kind::Person), ("Hà Nội", Kind::Location)], broken, calls: AtomicUsize::new(0) });
+        let ner = Arc::new(FakeNer { names: vec![("Nguyễn Văn An", Kind::Person), ("Hà Nội", Kind::Location)], broken, settings: Default::default(), calls: AtomicUsize::new(0) });
         (Shield::new(Some(ner.clone() as Arc<dyn Entities>)), ner)
+    }
+
+    /// A better NER model or a lower threshold is asked again about text already checked.
+    #[tokio::test]
+    async fn new_ner_settings_check_old_text_again() {
+        let (shield, ner) = shield(false);
+        let check = || shield.spans("chat", "Nguyễn Văn An");
+        check().await.unwrap();
+        let first = ner.calls.load(Ordering::SeqCst);
+        check().await.unwrap();
+        assert_eq!(ner.calls.load(Ordering::SeqCst), first, "cached");
+        *ner.settings.lock().unwrap() = "threshold 0.2".into();
+        check().await.unwrap();
+        assert!(ner.calls.load(Ordering::SeqCst) > first);
     }
 
     #[tokio::test]

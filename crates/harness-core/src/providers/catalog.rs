@@ -1,7 +1,7 @@
 //! The providers `/connect` offers and their model lists. A remote model is named
 //! `<provider>:<model>` (`chatgpt:gpt-6.2-sol`, `opencode:big-pickle`); a name without a known
 //! provider prefix is an Ollama model, as before.
-use super::{chatgpt, stream::Api, Route};
+use super::{chatgpt, server, stream::Api, Route};
 use reqwest::Client;
 use serde::Serialize;
 use serde_json::Value;
@@ -17,6 +17,8 @@ pub enum Login {
     ApiKey,
     /// The user's ChatGPT plan, signed in through the browser.
     ChatGpt,
+    /// An address the user types, with a key when the server wants one (`server`).
+    Server,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +43,10 @@ pub const PROVIDERS: &[Provider] = &[
         hint: "API key ở platform.openai.com (trả theo lượt dùng)." },
     Provider { id: "openrouter", name: "OpenRouter", login: Login::ApiKey, base: "https://openrouter.ai/api/v1", models: "https://openrouter.ai/api/v1/models", api: Api::ChatCompletions,
         hint: "API key ở openrouter.ai/keys; có model miễn phí." },
+    Provider { id: server::LOCAL, name: "Máy chủ trên máy này", login: Login::Server, base: "", models: "", api: Api::ChatCompletions,
+        hint: "vLLM, LM Studio, llama.cpp… chạy trên máy này. Nội dung không bị che vì không rời máy." },
+    Provider { id: server::REMOTE, name: "Máy chủ khác", login: Login::Server, base: "", models: "", api: Api::ChatCompletions,
+        hint: "Máy chủ kiểu OpenAI ở máy khác, kể cả trong mạng nội bộ. Nội dung luôn được che trước khi gửi." },
 ];
 
 pub fn provider(id: &str) -> Option<&'static Provider> {
@@ -68,6 +74,9 @@ pub struct RemoteModel {
     pub base: String,
     pub tools: bool,
     pub free: bool,
+    /// The window the server was started with, when it says so.
+    #[serde(skip)]
+    pub context: Option<u64>,
 }
 
 impl RemoteModel {
@@ -103,6 +112,7 @@ fn zen(catalog: &Value) -> Vec<RemoteModel> {
             base: route.map(|(_, base)| base).unwrap_or_default(),
             tools: m["capabilities"]["tools"]["supported"].as_bool().unwrap_or(false),
             free: free(&m["cost"]),
+            context: None,
         })
     }).collect()
 }
@@ -112,7 +122,7 @@ fn openai(catalog: &Value) -> Vec<RemoteModel> {
     let mut models: Vec<RemoteModel> = catalog["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).filter(|id| {
         (id.starts_with("gpt-") || id.starts_with("chatgpt-") || (id.starts_with('o') && id.chars().nth(1).is_some_and(|c| c.is_ascii_digit())))
             && !skip.iter().any(|s| id.contains(s))
-    }).map(|id| RemoteModel { id: format!("openai:{id}"), name: id.to_string(), provider: "openai", api: Some(Api::Responses), base: "https://api.openai.com/v1".into(), tools: true, free: false }).collect();
+    }).map(|id| RemoteModel { id: format!("openai:{id}"), name: id.to_string(), provider: "openai", api: Some(Api::Responses), base: "https://api.openai.com/v1".into(), tools: true, free: false, context: None }).collect();
     models.sort_by(|a, b| b.name.cmp(&a.name));
     models
 }
@@ -132,6 +142,7 @@ fn openrouter(catalog: &Value) -> Vec<RemoteModel> {
             base: "https://openrouter.ai/api/v1".into(),
             tools: m["supported_parameters"].as_array().is_some_and(|p| p.iter().any(|v| v == "tools")),
             free: price("prompt") == Some(0.0) && price("completion") == Some(0.0),
+            context: None,
         })
     }).collect()
 }
@@ -151,7 +162,7 @@ pub async fn list(client: &Client, provider: &Provider, token: Option<&str>) -> 
             let token = token.ok_or("Chưa đăng nhập ChatGPT.")?;
             Ok(chatgpt::models(client, token).await?.into_iter().map(|m| RemoteModel {
                 id: format!("chatgpt:{}", m.slug), name: m.display_name, provider: "chatgpt", api: Some(Api::Responses),
-                base: chatgpt::RESOURCE.into(), tools: true, free: false,
+                base: chatgpt::RESOURCE.into(), tools: true, free: false, context: None,
             }).collect())
         }
         "opencode" => {
@@ -174,7 +185,7 @@ pub async fn list(client: &Client, provider: &Provider, token: Option<&str>) -> 
 
 /// Where `model`'s turns go. Zen models name their own API and base URL in the catalog.
 pub async fn route(client: &Client, model: &str, token: Option<&str>) -> Result<Route, String> {
-    let (provider, name) = split(model).ok_or("Không phải model của nhà cung cấp đã kết nối.")?;
+    let (provider, name) = split(model).filter(|(p, _)| p.login != Login::Server).ok_or("Không phải model của nhà cung cấp đã kết nối.")?;
     if provider.id == "opencode" {
         let models = list(client, provider, token).await?;
         return models.iter().find(|m| m.id == model).ok_or_else(|| format!("OpenCode Zen không còn model {name}."))?.route();

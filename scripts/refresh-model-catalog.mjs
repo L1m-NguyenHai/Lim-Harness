@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
 const output = fileURLToPath(new URL("../src/data/model-catalog.json", import.meta.url));
-const MAX_MODELS = 80;
+const MAX_MODELS = 120;
 const MAX_CONFIG = 64 * 1024;
 const warnings = [];
-const families = ["qwen3", "gemma3", "qwen2.5", "qwen2.5-coder", "deepseek-r1", "llama3.2", "llama3.1", "mistral", "phi4", "phi3", "smollm2", "granite3.3", "llava", "minicpm-v", "nomic-embed-text", "mxbai-embed-large", "bge-m3", "qwen3-embedding", "embeddinggemma", "gpt-oss"];
+const families = ["qwen3.5", "qwen3-vl", "gemma4", "ministral-3", "granite4", "granite4.1", "qwen3.6", "qwen4", "qwen3", "gemma3", "qwen2.5", "qwen2.5-coder", "deepseek-r1", "llama3.2", "llama3.1", "mistral", "phi4", "phi3", "smollm2", "granite3.3", "llava", "minicpm-v", "nomic-embed-text", "mxbai-embed-large", "bge-m3", "qwen3-embedding", "embeddinggemma", "gpt-oss"];
 
 async function request(url, limit, redirects = 0, configDigest = null) {
   const parsed = new URL(url);

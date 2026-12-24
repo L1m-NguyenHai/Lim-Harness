@@ -54,6 +54,9 @@ pub struct Manifest {
     /// A decision model the person can put in place of the app's own: see `docs/plugins.md`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
+    /// An MCP server the person added (`mcp.rs`). Written by the app only: a package with it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<crate::mcp::Mcp>,
 }
 
 /// A model that picks answers with probabilities instead of writing text, spoken to in the
@@ -357,8 +360,17 @@ fn is_origin(origin: &str, scheme: &str) -> bool {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let manifest: Manifest = serde_json::from_str(text)
+        let mut manifest: Manifest = serde_json::from_str(text)
             .map_err(|e| format!("plugin.json không hợp lệ: {e}"))?;
+        // A server's tools always ask: what they do is only known from the server itself.
+        if let Some(mcp) = &manifest.mcp {
+            manifest.tools = mcp.tools.iter().filter(|tool| tool.on)
+                .map(|tool| Tool { name: tool.name.clone(), description: tool.description.clone(), parameters: tool.parameters.clone(), approval: true, title: format!("{}: {}", manifest.name, tool.remote) })
+                .collect();
+            if manifest.tools.len() > MAX_TOOLS {
+                return Err(format!("Bật tối đa {MAX_TOOLS} tool cho mỗi MCP server."));
+            }
+        }
         manifest.validate()?;
         Ok(manifest)
     }

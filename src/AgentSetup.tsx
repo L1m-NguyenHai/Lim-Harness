@@ -121,7 +121,7 @@ export function AgentSetup({ lab, available, visible, notify, onModelsChanged }:
         {ollama.text && <small role="status">{ollama.text}</small>}
       </div>}
       <div className="setup-row">
-        <div><strong>{t("Model ra quyết định")}</strong><small>{status?.decisionModel || "granite4:3b"}{t(" · khoảng 2 GB · giúp Agent hiểu yêu cầu · chạy trên CPU")}</small></div>
+        <div><strong>{t("Model ra quyết định")}</strong><small>{status?.decisionModel || "granite4:3b"}{t(" · khoảng 2 GB · giúp Agent hiểu yêu cầu · chỉ cần khi model chat dưới 7B hoặc chạy online")}</small></div>
         <span className={`setup-state ${status?.decisionInstalled ? "ok" : ""}`}>{modelState}</span>
         <button className="secondary-button" disabled={!available || !status || !status.ollama || !!status.decisionInstalled || model.busy} onClick={() => status && void installModel(status.decisionModel, t("model quyết định"), setModel)}>{model.busy ? t("Đang tải…") : status?.decisionInstalled ? t("Đã cài") : t("Cài")}</button>
       </div>

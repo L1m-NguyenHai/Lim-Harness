@@ -32,12 +32,12 @@ It comes as a **desktop app** and a **command line tool** that share the same ch
 ## Highlights
 
 - **Local by default.** Chats with a local model never leave your PC, and they are stored encrypted.
-- **Masked when online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen and Ollama cloud all go through one privacy filter, and you can see exactly what was sent.
+- **Masked when online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen, Ollama cloud and any OpenAI-compatible server on another machine all go through one privacy filter, and you can see exactly what was sent.
 - **Agents that ask first.** Agent works with files and web pages, Code edits a project and runs commands. Writing, clicking and running commands need your approval.
 - **Memory you own.** Useful facts are kept in the app or as plain Markdown in your Obsidian vault.
 - **Models that fit your PC.** Cookbook reads your RAM and VRAM and suggests models that will run well.
 - **Built from plugins.** Eleven come with the app, from diagrams and scientific papers to a 3D avatar. Write your own in JavaScript.
-- **Ask about the page you are on.** An extension for Chrome and Edge shares only the tab you click.
+- **Ask about the page you are on.** An extension for Chrome, Edge and Brave shares only the tab you click, or lets the model ask before it reads or opens one.
 
 ## Quick start
 
@@ -63,7 +63,7 @@ Then, in the app:
 3. Choose it in the top bar and say hello.
 4. Open **Plugins → Install base plugins** to add the basics.
 
-Agent also needs a small model that reads your requests, `granite4:3b` (about 2 GB); install it in **Settings → Setup**. The [setup guide](docs/getting-started.md) covers web search, build options and common problems.
+Agent works best with a tool-calling model of 7B or more; `qwen3.5:9b` (6.6 GB) fits a 12 GB graphics card. With a smaller or online chat model, Agent also needs `granite4:3b` (about 2 GB) to read your requests; install it in **Settings → Setup**. The [setup guide](docs/getting-started.md) covers web search, build options and common problems.
 
 ![Cookbook suggesting models for this machine](docs/images/cookbook.png)
 
@@ -113,16 +113,18 @@ open-harness plugins validate .\notes
 open-harness plugins pack .\notes
 ```
 
-[Plugin guide](docs/plugins.md) · [Connecting services](docs/connections.md)
+[Plugin guide](docs/plugins.md) · [Use an MCP server](docs/mcp-client.md) · [Connecting services](docs/connections.md)
 
 ### Choosing the decision model
 
-Agent uses a small model to work out what you are asking for. You can swap it, and measure the choice in **Cookbook → Test room**:
+Before acting, Agent works out what you are asking for. A local chat model of 7B or more does this itself; otherwise a small model does. You can swap that one, and measure the choice in **Cookbook → Test room**:
 
-| Model | Right action, of 84 requests | Time per request on the CPU |
+| Model | Right action, of 84 requests | Time per request |
 | --- | --- | --- |
-| `granite4:3b` (default) | 66 | 4–5 s |
-| Kev 4B (plugin) | 82 | 1.7 s |
+| `qwen3.5:9b` as the chat model | 82 | 0.8 s, GPU |
+| Qwen3-VL 8B as the chat model | 77 | 0.6 s, GPU |
+| `granite4:3b` | 66 | 4–5 s, CPU |
+| Kev 4B (plugin) | 82 | 1.7 s, CPU |
 
 We wrote the requests ourselves, mostly in Vietnamese, so read this as a comparison inside the app rather than a general benchmark. [More details](docs/agent-web.md)
 

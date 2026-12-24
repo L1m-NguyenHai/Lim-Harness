@@ -1,6 +1,609 @@
 {
   "models": [
     {
+      "id": "qwen3.5:0.8b",
+      "name": "qwen3.5:0.8b",
+      "downloadBytes": 1322069277,
+      "weightBytes": 1019189824,
+      "quantization": "Q8_0",
+      "parameterSize": "752.39M",
+      "parameterCount": 752390000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 3.5 is a family of open-source multimodal models that delivers exceptional utility and performance.",
+      "source": "https://ollama.com/library/qwen3.5:0.8b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.5:2b",
+      "name": "qwen3.5:2b",
+      "downloadBytes": 2683396812,
+      "weightBytes": 2683385216,
+      "quantization": "Q8_0",
+      "parameterSize": "1.9B",
+      "parameterCount": 1900000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 3.5 is a family of open-source multimodal models that delivers exceptional utility and performance.",
+      "source": "https://ollama.com/library/qwen3.5:2b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.5:4b",
+      "name": "qwen3.5:4b",
+      "downloadBytes": 3324173934,
+      "weightBytes": 3324162336,
+      "quantization": "Q4_K_M",
+      "parameterSize": "4.2B",
+      "parameterCount": 4200000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 3.5 is a family of open-source multimodal models that delivers exceptional utility and performance.",
+      "source": "https://ollama.com/library/qwen3.5:4b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.5:9b",
+      "name": "qwen3.5:9b",
+      "downloadBytes": 6550825550,
+      "weightBytes": 6550813952,
+      "quantization": "Q4_K_M",
+      "parameterSize": "9.0B",
+      "parameterCount": 9000000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 3.5 is a family of open-source multimodal models that delivers exceptional utility and performance.",
+      "source": "https://ollama.com/library/qwen3.5:9b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.5:27b",
+      "name": "qwen3.5:27b",
+      "downloadBytes": 17478556591,
+      "weightBytes": 17478544992,
+      "quantization": "Q4_K_M",
+      "parameterSize": "26.9B",
+      "parameterCount": 26900000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 3.5 is a family of open-source multimodal models that delivers exceptional utility and performance.",
+      "source": "https://ollama.com/library/qwen3.5:27b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:64ae5b1d651fb2709d5928ccb8dcfb4bb2cc9c2c8001ac34497e36a6cf905b59",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.5:35b",
+      "name": "qwen3.5:35b",
+      "downloadBytes": 22069592181,
+      "weightBytes": 22069580576,
+      "quantization": "Q4_K_M",
+      "parameterSize": "34.7B",
+      "parameterCount": 34700000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 3.5 is a family of open-source multimodal models that delivers exceptional utility and performance.",
+      "source": "https://ollama.com/library/qwen3.5:35b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:72aac7c28be8ff9b81c2a270eb489c88e6d822a76ec0cb7bf34d965768848567",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3-vl:2b",
+      "name": "qwen3-vl:2b",
+      "downloadBytes": 1889519687,
+      "weightBytes": 1889496384,
+      "quantization": "Q4_K_M",
+      "parameterSize": "2.1B",
+      "parameterCount": 2100000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "The most powerful vision-language model in the Qwen model family to date.",
+      "source": "https://ollama.com/library/qwen3-vl:2b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:0635d9d857d497aeadba3d7d27485746c50554446f9f6ec01ef39788221adbe8",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3-vl:4b",
+      "name": "qwen3-vl:4b",
+      "downloadBytes": 3336619180,
+      "weightBytes": 3336607584,
+      "quantization": "Q4_K_M",
+      "parameterSize": "4.0B",
+      "parameterCount": 4000000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "The most powerful vision-language model in the Qwen model family to date.",
+      "source": "https://ollama.com/library/qwen3-vl:4b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:a1b29c246319cdcb1f3842f36d29f198f737c0cf516ba1bcba34b1b974e87980",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3-vl:8b",
+      "name": "qwen3-vl:8b",
+      "downloadBytes": 6190971699,
+      "weightBytes": 6190960096,
+      "quantization": "Q4_K_M",
+      "parameterSize": "8.2B",
+      "parameterCount": 8199999999.999999,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "The most powerful vision-language model in the Qwen model family to date.",
+      "source": "https://ollama.com/library/qwen3-vl:8b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:9cf69da2b16d097f7def535917c4b55a95d6c7ee5700eb69ab86b01b3cfca487",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3-vl:30b",
+      "name": "qwen3-vl:30b",
+      "downloadBytes": 19595410062,
+      "weightBytes": 19595386752,
+      "quantization": "Q4_K_M",
+      "parameterSize": "31.1B",
+      "parameterCount": 31100000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "The most powerful vision-language model in the Qwen model family to date.",
+      "source": "https://ollama.com/library/qwen3-vl:30b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:eda0be1008774ea4e575187712b9a3b1201f3e66e7ecff899cc295db1cf00248",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3-vl:32b",
+      "name": "qwen3-vl:32b",
+      "downloadBytes": 20910297800,
+      "weightBytes": 20910274496,
+      "quantization": "Q4_K_M",
+      "parameterSize": "33.4B",
+      "parameterCount": 33400000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "The most powerful vision-language model in the Qwen model family to date.",
+      "source": "https://ollama.com/library/qwen3-vl:32b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:ff2e46876908853b8d0872595047c46d599d970056277e4864c8a1f0fd93fd3b",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3-vl:235b",
+      "name": "qwen3-vl:235b",
+      "downloadBytes": 143268653711,
+      "weightBytes": 143268630400,
+      "quantization": "Q4_K_M",
+      "parameterSize": "235.7B",
+      "parameterCount": 235700000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "The most powerful vision-language model in the Qwen model family to date.",
+      "source": "https://ollama.com/library/qwen3-vl:235b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:dc44c5b88b17f1bd9033a7897e736428aabf9a6df2bf24f600b62a743ea25e92",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "gemma4:e2b-it-q4_K_M",
+      "name": "gemma4:e2b-it-q4_K_M",
+      "downloadBytes": 4587156505,
+      "weightBytes": 4489327136,
+      "quantization": "Q4_K_M",
+      "parameterSize": "4.6B",
+      "parameterCount": 4600000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Gemma 4 models are designed to deliver frontier-level performance at each size. They are well-suited for reasoning, agentic workflows, coding, and multimodal understanding.",
+      "source": "https://ollama.com/library/gemma4:e2b-it-q4_K_M",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:b37049369adfe3d2b653af0ab301a062ca5cbe96ace6aa0d3f2559ee9b563fc2",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "gemma4:e4b-it-q4_K_M",
+      "name": "gemma4:e4b-it-q4_K_M",
+      "downloadBytes": 6583656505,
+      "weightBytes": 6484991552,
+      "quantization": "Q4_K_M",
+      "parameterSize": "7.5B",
+      "parameterCount": 7500000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Gemma 4 models are designed to deliver frontier-level performance at each size. They are well-suited for reasoning, agentic workflows, coding, and multimodal understanding.",
+      "source": "https://ollama.com/library/gemma4:e4b-it-q4_K_M",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "gemma4:12b",
+      "name": "gemma4:12b",
+      "downloadBytes": 8021618941,
+      "weightBytes": 7556499296,
+      "quantization": "Q4_K_M",
+      "parameterSize": "11.9B",
+      "parameterCount": 11900000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Gemma 4 models are designed to deliver frontier-level performance at each size. They are well-suited for reasoning, agentic workflows, coding, and multimodal understanding.",
+      "source": "https://ollama.com/library/gemma4:12b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:6114515d63c17436a7c0417d82820ac65ad643e2806c5a3c89cb62846436ed0b",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "gemma4:26b",
+      "name": "gemma4:26b",
+      "downloadBytes": 18731025629,
+      "weightBytes": 18269247200,
+      "quantization": "Q4_K_M",
+      "parameterSize": "25.2B",
+      "parameterCount": 25200000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Gemma 4 models are designed to deliver frontier-level performance at each size. They are well-suited for reasoning, agentic workflows, coding, and multimodal understanding.",
+      "source": "https://ollama.com/library/gemma4:26b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:001e5dafc3c77684c2307ebc6ab8e336e10c9b18eca52acf547d72fc83c3ca8c",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "gemma4:31b",
+      "name": "gemma4:31b",
+      "downloadBytes": 20385458234,
+      "weightBytes": 19870759488,
+      "quantization": "Q4_K_M",
+      "parameterSize": "30.7B",
+      "parameterCount": 30700000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Gemma 4 models are designed to deliver frontier-level performance at each size. They are well-suited for reasoning, agentic workflows, coding, and multimodal understanding.",
+      "source": "https://ollama.com/library/gemma4:31b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:17ba34c06c801ba22f6047bab21ced9429c6d43e0e42ecf339b0f3e5a61e8d97",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "ministral-3:3b",
+      "name": "ministral-3:3b",
+      "downloadBytes": 2953840808,
+      "weightBytes": 2953825504,
+      "quantization": "Q4_K_M",
+      "parameterSize": "3.8B",
+      "parameterCount": 3800000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "vision"
+      ],
+      "description": "The Ministral 3 family is designed for edge deployment, capable of running on a wide range of hardware.",
+      "source": "https://ollama.com/library/ministral-3:3b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:f04aa1c738f64e13c625b82ae92504fc0260fa6723b509ed1ece0fa188179b1d",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "ministral-3:8b",
+      "name": "ministral-3:8b",
+      "downloadBytes": 6022236616,
+      "weightBytes": 6022221312,
+      "quantization": "Q4_K_M",
+      "parameterSize": "8.9B",
+      "parameterCount": 8900000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "vision"
+      ],
+      "description": "The Ministral 3 family is designed for edge deployment, capable of running on a wide range of hardware.",
+      "source": "https://ollama.com/library/ministral-3:8b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:1922accd5827ebe6829e536369195db25eaf664528dc66206d646ea3bb386b71",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "ministral-3:14b",
+      "name": "ministral-3:14b",
+      "downloadBytes": 9082537546,
+      "weightBytes": 9082522240,
+      "quantization": "Q4_K_M",
+      "parameterSize": "13.9B",
+      "parameterCount": 13900000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "vision"
+      ],
+      "description": "The Ministral 3 family is designed for edge deployment, capable of running on a wide range of hardware.",
+      "source": "https://ollama.com/library/ministral-3:14b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:4760c35aeb9d9e9c6174c2492562c0b999e80a222804fd96b1915ab72bbcdcf7",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4:350m",
+      "name": "granite4:350m",
+      "downloadBytes": 708458314,
+      "weightBytes": 708439456,
+      "quantization": "BF16",
+      "parameterSize": "352.38M",
+      "parameterCount": 352380000,
+      "maxContext": 32768,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "Granite 4 features improved instruction following (IF) and tool-calling capabilities, making them more effective in enterprise applications.",
+      "source": "https://ollama.com/library/granite4:350m",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:5eee845b49c4b72ef9e385463a1e2ea9f6f937e08b019f3bbecec12bc1927221",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4:1b",
+      "name": "granite4:1b",
+      "downloadBytes": 3267420327,
+      "weightBytes": 3267401472,
+      "quantization": "BF16",
+      "parameterSize": "1.6B",
+      "parameterCount": 1600000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "Granite 4 features improved instruction following (IF) and tool-calling capabilities, making them more effective in enterprise applications.",
+      "source": "https://ollama.com/library/granite4:1b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:26e4cb132798939e63dbeae925ff3dd999aeac034edebefd325b6c5ff44df58c",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4:3b",
+      "name": "granite4:3b",
+      "downloadBytes": 2099521385,
+      "weightBytes": 2099502528,
+      "quantization": "Q4_K_M",
+      "parameterSize": "3.4B",
+      "parameterCount": 3400000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "Granite 4 features improved instruction following (IF) and tool-calling capabilities, making them more effective in enterprise applications.",
+      "source": "https://ollama.com/library/granite4:3b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:89962fcc75239ac434cdebceb6b7e0669397f92eaef9c487774b718bc36a3e5f",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4:latest",
+      "name": "granite4:latest",
+      "downloadBytes": 2099520825,
+      "weightBytes": 2099502208,
+      "quantization": "Q4_K_M",
+      "parameterSize": "3.4B",
+      "parameterCount": 3400000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "Granite 4 features improved instruction following (IF) and tool-calling capabilities, making them more effective in enterprise applications.",
+      "source": "https://ollama.com/library/granite4:latest",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:4235724a127c0f86dcc0247d67c20148705d6dd2319164014d92f71d607f4773",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4.1:3b",
+      "name": "granite4.1:3b",
+      "downloadBytes": 2099520281,
+      "weightBytes": 2099501664,
+      "quantization": "Q4_K_M",
+      "parameterSize": "3.4B",
+      "parameterCount": 3400000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "IBM Granite Models are a family of enterprise-ready, open foundation models that support multilingual capabilities, coding, retrieval-augmented generation (RAG), tool use, and structured JSON output. Released under Apache 2.0 license.",
+      "source": "https://ollama.com/library/granite4.1:3b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:6fd349357287c7ffc9e38189a93b48ea175d24fc566b38f09cfc564fb7f303eb",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4.1:8b",
+      "name": "granite4.1:8b",
+      "downloadBytes": 5347933017,
+      "weightBytes": 5347914400,
+      "quantization": "Q4_K_M",
+      "parameterSize": "8.8B",
+      "parameterCount": 8800000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "IBM Granite Models are a family of enterprise-ready, open foundation models that support multilingual capabilities, coding, retrieval-augmented generation (RAG), tool use, and structured JSON output. Released under Apache 2.0 license.",
+      "source": "https://ollama.com/library/granite4.1:8b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:444af1c4b2fedd6b54041aca558e7300b0b3d5c0468c44619126240323ba2852",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "granite4.1:30b",
+      "name": "granite4.1:30b",
+      "downloadBytes": 17490259354,
+      "weightBytes": 17490240736,
+      "quantization": "Q4_K_M",
+      "parameterSize": "28.9B",
+      "parameterCount": 28900000000,
+      "maxContext": 131072,
+      "capabilities": [
+        "tools"
+      ],
+      "description": "IBM Granite Models are a family of enterprise-ready, open foundation models that support multilingual capabilities, coding, retrieval-augmented generation (RAG), tool use, and structured JSON output. Released under Apache 2.0 license.",
+      "source": "https://ollama.com/library/granite4.1:30b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:3f3e5df8a021439fd6f867a0e526bdc303cac79c811201cb6bac193298cb9fcd",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.6:27b",
+      "name": "qwen3.6:27b",
+      "downloadBytes": 17769076933,
+      "weightBytes": 17769065248,
+      "quantization": "Q4_K_M",
+      "parameterSize": "27.3B",
+      "parameterCount": 27300000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen3.6 delivers substantial upgrades in agentic coding and thinking preservation than previous Qwen models.",
+      "source": "https://ollama.com/library/qwen3.6:27b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:bcbdbd4bcf86f2c4a56cd1698fb31f9434f7dd99752f71b636c750aaa67a49a5",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.6:27b-q4_K_M",
+      "name": "qwen3.6:27b-q4_K_M",
+      "downloadBytes": 17420432475,
+      "weightBytes": 17420420832,
+      "quantization": "Q4_K_M",
+      "parameterSize": "27.8B",
+      "parameterCount": 27800000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen3.6 delivers substantial upgrades in agentic coding and thinking preservation than previous Qwen models.",
+      "source": "https://ollama.com/library/qwen3.6:27b-q4_K_M",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:3a40c32f1450b8380412898385b0e00df5d6d2d801dd192ca1acb7e735cd050e",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen3.6:35b",
+      "name": "qwen3.6:35b",
+      "downloadBytes": 22621314381,
+      "weightBytes": 22621302688,
+      "quantization": "Q4_K_M",
+      "parameterSize": "35.5B",
+      "parameterCount": 35500000000,
+      "maxContext": 262144,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen3.6 delivers substantial upgrades in agentic coding and thinking preservation than previous Qwen models.",
+      "source": "https://ollama.com/library/qwen3.6:35b",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:a7eb95c53bcf96b4bdd008d0fab4a5dac88047d9c1a7a9ab88ed453423fbd87c",
+      "metadataStatus": "verified"
+    },
+    {
+      "id": "qwen4:35b-a3b-q4_K_M",
+      "name": "qwen4:35b-a3b-q4_K_M",
+      "downloadBytes": 36981025364,
+      "weightBytes": 36981013760,
+      "quantization": "Q4_K_M",
+      "parameterSize": "56.4B",
+      "parameterCount": 56400000000,
+      "maxContext": 1048576,
+      "capabilities": [
+        "tools",
+        "thinking",
+        "vision"
+      ],
+      "description": "Qwen 4 is Alibaba's newest open model, is fast and efficient, built for long, multi-step work like coding, agents and everyday knowledge tasks.",
+      "source": "https://ollama.com/library/qwen4:35b-a3b-q4_K_M",
+      "verifiedAt": "2026-12-24",
+      "digest": "sha256:2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd",
+      "metadataStatus": "verified"
+    },
+    {
       "id": "qwen3:0.6b",
       "name": "qwen3:0.6b",
       "downloadBytes": 522653767,
@@ -15,7 +618,7 @@
       ],
       "description": "Qwen3 is the latest generation of large language models in Qwen series, offering a comprehensive suite of dense and mixture-of-experts (MoE) models.",
       "source": "https://ollama.com/library/qwen3:0.6b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435",
       "metadataStatus": "verified"
     },
@@ -34,7 +637,7 @@
       ],
       "description": "Qwen3 is the latest generation of large language models in Qwen series, offering a comprehensive suite of dense and mixture-of-experts (MoE) models.",
       "source": "https://ollama.com/library/qwen3:1.7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7",
       "metadataStatus": "verified"
     },
@@ -53,7 +656,7 @@
       ],
       "description": "Qwen3 is the latest generation of large language models in Qwen series, offering a comprehensive suite of dense and mixture-of-experts (MoE) models.",
       "source": "https://ollama.com/library/qwen3:4b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
       "metadataStatus": "verified"
     },
@@ -72,7 +675,7 @@
       ],
       "description": "Qwen3 is the latest generation of large language models in Qwen series, offering a comprehensive suite of dense and mixture-of-experts (MoE) models.",
       "source": "https://ollama.com/library/qwen3:8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
       "metadataStatus": "verified"
     },
@@ -91,27 +694,8 @@
       ],
       "description": "Qwen3 is the latest generation of large language models in Qwen series, offering a comprehensive suite of dense and mixture-of-experts (MoE) models.",
       "source": "https://ollama.com/library/qwen3:14b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8",
-      "metadataStatus": "verified"
-    },
-    {
-      "id": "qwen3:30b",
-      "name": "qwen3:30b",
-      "downloadBytes": 18556699314,
-      "weightBytes": 18556685856,
-      "quantization": "Q4_K_M",
-      "parameterSize": "30.5B",
-      "parameterCount": 30500000000,
-      "maxContext": 262144,
-      "capabilities": [
-        "tools",
-        "thinking"
-      ],
-      "description": "Qwen3 is the latest generation of large language models in Qwen series, offering a comprehensive suite of dense and mixture-of-experts (MoE) models.",
-      "source": "https://ollama.com/library/qwen3:30b",
-      "verifiedAt": "2026-10-13",
-      "digest": "sha256:ad815644918f0eaab341c12b67837cc6dd4562342cdaf118f83d5d554cb37226",
       "metadataStatus": "verified"
     },
     {
@@ -126,7 +710,7 @@
       "capabilities": [],
       "description": "The current, most capable model that runs on a single GPU.",
       "source": "https://ollama.com/library/gemma3:270m",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:e7d36fb2c3b3293cfe56d55889867a064b3a2b22e98335f2e6e8a387e081d6be",
       "metadataStatus": "verified"
     },
@@ -142,7 +726,7 @@
       "capabilities": [],
       "description": "The current, most capable model that runs on a single GPU.",
       "source": "https://ollama.com/library/gemma3:1b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:97558784bdc9175075a72655bf360b15da17df6b3b9e5182af9f8c0c8e58ba7c",
       "metadataStatus": "verified"
     },
@@ -160,7 +744,7 @@
       ],
       "description": "The current, most capable model that runs on a single GPU.",
       "source": "https://ollama.com/library/gemma3:4b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:68ceab7e468a31c988b44d5a4984a0e21f58c4f7158c6ce29c1804babac38df7",
       "metadataStatus": "verified"
     },
@@ -178,7 +762,7 @@
       ],
       "description": "The current, most capable model that runs on a single GPU.",
       "source": "https://ollama.com/library/gemma3:12b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:b92b218582c521ba287f38f1d6057dcd3c6cbff036f13cac97b5d861f5e58ec3",
       "metadataStatus": "verified"
     },
@@ -196,7 +780,7 @@
       ],
       "description": "The current, most capable model that runs on a single GPU.",
       "source": "https://ollama.com/library/gemma3:27b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:6be2e2ba6843b9255820e2de2cbbe75cfdef0294ac7a531572e654d6e0eefe7d",
       "metadataStatus": "verified"
     },
@@ -214,7 +798,7 @@
       ],
       "description": "Qwen2.5 models are pretrained on Alibaba's latest large-scale dataset, encompassing up to 18 trillion tokens. The model supports up to 128K tokens and has multilingual support.",
       "source": "https://ollama.com/library/qwen2.5:0.5b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
       "metadataStatus": "verified"
     },
@@ -232,7 +816,7 @@
       ],
       "description": "Qwen2.5 models are pretrained on Alibaba's latest large-scale dataset, encompassing up to 18 trillion tokens. The model supports up to 128K tokens and has multilingual support.",
       "source": "https://ollama.com/library/qwen2.5:1.5b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b",
       "metadataStatus": "verified"
     },
@@ -250,7 +834,7 @@
       ],
       "description": "Qwen2.5 models are pretrained on Alibaba's latest large-scale dataset, encompassing up to 18 trillion tokens. The model supports up to 128K tokens and has multilingual support.",
       "source": "https://ollama.com/library/qwen2.5:3b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
       "metadataStatus": "verified"
     },
@@ -268,7 +852,7 @@
       ],
       "description": "Qwen2.5 models are pretrained on Alibaba's latest large-scale dataset, encompassing up to 18 trillion tokens. The model supports up to 128K tokens and has multilingual support.",
       "source": "https://ollama.com/library/qwen2.5:7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
       "metadataStatus": "verified"
     },
@@ -286,7 +870,7 @@
       ],
       "description": "Qwen2.5 models are pretrained on Alibaba's latest large-scale dataset, encompassing up to 18 trillion tokens. The model supports up to 128K tokens and has multilingual support.",
       "source": "https://ollama.com/library/qwen2.5:14b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:7cdf5a0187d5c58cc5d369b255592f7841d1c4696d45a8c8a9489440385b22f6",
       "metadataStatus": "verified"
     },
@@ -304,7 +888,7 @@
       ],
       "description": "The latest series of Code-Specific Qwen models, with significant improvements in code generation, code reasoning, and code fixing.",
       "source": "https://ollama.com/library/qwen2.5-coder:0.5b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:4ff64a7f502a08b7616edb8ca0a79eb1853fc363d842b7df4b46915d11a3fb09",
       "metadataStatus": "verified"
     },
@@ -322,7 +906,7 @@
       ],
       "description": "The latest series of Code-Specific Qwen models, with significant improvements in code generation, code reasoning, and code fixing.",
       "source": "https://ollama.com/library/qwen2.5-coder:1.5b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668",
       "metadataStatus": "verified"
     },
@@ -340,7 +924,7 @@
       ],
       "description": "The latest series of Code-Specific Qwen models, with significant improvements in code generation, code reasoning, and code fixing.",
       "source": "https://ollama.com/library/qwen2.5-coder:3b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225",
       "metadataStatus": "verified"
     },
@@ -358,7 +942,7 @@
       ],
       "description": "The latest series of Code-Specific Qwen models, with significant improvements in code generation, code reasoning, and code fixing.",
       "source": "https://ollama.com/library/qwen2.5-coder:7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364",
       "metadataStatus": "verified"
     },
@@ -376,7 +960,7 @@
       ],
       "description": "The latest series of Code-Specific Qwen models, with significant improvements in code generation, code reasoning, and code fixing.",
       "source": "https://ollama.com/library/qwen2.5-coder:14b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:9ec8897f747e246e970bc5cfdda85d22f1123dc2e3d34978a010a75968716849",
       "metadataStatus": "verified"
     },
@@ -395,7 +979,7 @@
       ],
       "description": "DeepSeek-R1 is a family of open reasoning models with performance approaching that of leading models, such as O3 and Gemini 2.5 Pro.",
       "source": "https://ollama.com/library/deepseek-r1:1.5b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:e0979632db5a88d1a53884cb2a941772d10ff5d055aabaa6801c4e36f3a6c2d7",
       "metadataStatus": "verified"
     },
@@ -414,7 +998,7 @@
       ],
       "description": "DeepSeek-R1 is a family of open reasoning models with performance approaching that of leading models, such as O3 and Gemini 2.5 Pro.",
       "source": "https://ollama.com/library/deepseek-r1:7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:755ced02ce7befdb13b7ca74e1e4d08cddba4986afdb63a480f2c93d3140383f",
       "metadataStatus": "verified"
     },
@@ -433,7 +1017,7 @@
       ],
       "description": "DeepSeek-R1 is a family of open reasoning models with performance approaching that of leading models, such as O3 and Gemini 2.5 Pro.",
       "source": "https://ollama.com/library/deepseek-r1:8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:6995872bfe4c521a67b32da386cd21d5c6e819b6e0d62f79f64ec83be99f5763",
       "metadataStatus": "verified"
     },
@@ -452,7 +1036,7 @@
       ],
       "description": "DeepSeek-R1 is a family of open reasoning models with performance approaching that of leading models, such as O3 and Gemini 2.5 Pro.",
       "source": "https://ollama.com/library/deepseek-r1:14b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:c333b7232bdb521236694ffbb5f5a6b11cc45d98e9142c73123b670fca400b09",
       "metadataStatus": "verified"
     },
@@ -471,7 +1055,7 @@
       ],
       "description": "DeepSeek-R1 is a family of open reasoning models with performance approaching that of leading models, such as O3 and Gemini 2.5 Pro.",
       "source": "https://ollama.com/library/deepseek-r1:32b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:edba8017331d15236e57480eb45406c0d721db77a4cdcf234df500fc2ad3960c",
       "metadataStatus": "verified"
     },
@@ -489,7 +1073,7 @@
       ],
       "description": "Meta's Llama 3.2 goes small with 1B and 3B models.",
       "source": "https://ollama.com/library/llama3.2:1b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:baf6a787fdffd633537aa2eb51cfd54cb93ff08e28040095462bb63daf552878",
       "metadataStatus": "verified"
     },
@@ -507,7 +1091,7 @@
       ],
       "description": "Meta's Llama 3.2 goes small with 1B and 3B models.",
       "source": "https://ollama.com/library/llama3.2:1b-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:22bc6b92eb0160c4629782fca05a9032c59d306ab2058b7dacc8a4644fbafa02",
       "metadataStatus": "verified"
     },
@@ -525,7 +1109,7 @@
       ],
       "description": "Meta's Llama 3.2 goes small with 1B and 3B models.",
       "source": "https://ollama.com/library/llama3.2:1b-text-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:131cc658d843e52e49119dec8be15b19ed37ddab04ef29c81095a2861bbb17f4",
       "metadataStatus": "verified"
     },
@@ -543,7 +1127,7 @@
       ],
       "description": "Meta's Llama 3.2 goes small with 1B and 3B models.",
       "source": "https://ollama.com/library/llama3.2:3b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
       "metadataStatus": "verified"
     },
@@ -561,7 +1145,7 @@
       ],
       "description": "Llama 3.1 is a new state-of-the-art model from Meta available in 8B, 70B and 405B parameter sizes.",
       "source": "https://ollama.com/library/llama3.1:8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
       "metadataStatus": "verified"
     },
@@ -579,7 +1163,7 @@
       ],
       "description": "Llama 3.1 is a new state-of-the-art model from Meta available in 8B, 70B and 405B parameter sizes.",
       "source": "https://ollama.com/library/llama3.1:8b-text-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:6f98b5a6e4b7d068ecb555ca9f4d8307406ab10677cb3d5a18e8e99bc2acafd8",
       "metadataStatus": "verified"
     },
@@ -597,7 +1181,7 @@
       ],
       "description": "Llama 3.1 is a new state-of-the-art model from Meta available in 8B, 70B and 405B parameter sizes.",
       "source": "https://ollama.com/library/llama3.1:70b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:711a9e8463afd8edd580debd3b5c521521ebe55ba95bb80d576f4149969e07c6",
       "metadataStatus": "verified"
     },
@@ -615,7 +1199,7 @@
       ],
       "description": "Llama 3.1 is a new state-of-the-art model from Meta available in 8B, 70B and 405B parameter sizes.",
       "source": "https://ollama.com/library/llama3.1:405b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:dbd6b9ea93de47070d61eb9c7efc53073642f5aa7bb1d21e2eaaca8057d90344",
       "metadataStatus": "verified"
     },
@@ -633,7 +1217,7 @@
       ],
       "description": "The 7B model released by Mistral AI, updated to version 0.3.",
       "source": "https://ollama.com/library/mistral:7b-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:1a85656b534f84f8ab5b235aa0e24a954769539b0f47a4bd11f5272cba43c892",
       "metadataStatus": "verified"
     },
@@ -651,7 +1235,7 @@
       ],
       "description": "The 7B model released by Mistral AI, updated to version 0.3.",
       "source": "https://ollama.com/library/mistral:7b-instruct-v0.2-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:eb14864c7427454436a73a2ddd9e336cacc0487c0b359f795a36cdecdfee0ac2",
       "metadataStatus": "verified"
     },
@@ -669,7 +1253,7 @@
       ],
       "description": "The 7B model released by Mistral AI, updated to version 0.3.",
       "source": "https://ollama.com/library/mistral:7b-text-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:60eca258468e66b4231a017da6a986dc8fff0c6f1d16341d4cc067595cf8e860",
       "metadataStatus": "verified"
     },
@@ -687,7 +1271,7 @@
       ],
       "description": "The 7B model released by Mistral AI, updated to version 0.3.",
       "source": "https://ollama.com/library/mistral:7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:6577803aa9a036369e481d648a2baebb381ebc6e897f2bb9a766a2aa7bfbc1cf",
       "metadataStatus": "verified"
     },
@@ -703,7 +1287,7 @@
       "capabilities": [],
       "description": "Phi-4 is a 14B parameter, state-of-the-art open model from Microsoft.",
       "source": "https://ollama.com/library/phi4:14b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:ac896e5b8b34a1f4efa7b14d7520725140d5512484457fab45d2a4ea14c69dba",
       "metadataStatus": "verified"
     },
@@ -719,7 +1303,7 @@
       "capabilities": [],
       "description": "Phi-3 is a family of lightweight 3B (Mini) and 14B (Medium) state-of-the-art open models by Microsoft.",
       "source": "https://ollama.com/library/phi3:3.8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:4f222292793889a9a40a020799cfd28d53f3e01af25d48e06c5e708610fc47e9",
       "metadataStatus": "verified"
     },
@@ -735,7 +1319,7 @@
       "capabilities": [],
       "description": "Phi-3 is a family of lightweight 3B (Mini) and 14B (Medium) state-of-the-art open models by Microsoft.",
       "source": "https://ollama.com/library/phi3:3.8b-mini-128k-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:5a157c52afff4f48443319d4aa15956156b13b3069524d37bf2c474e45a414ce",
       "metadataStatus": "verified"
     },
@@ -751,7 +1335,7 @@
       "capabilities": [],
       "description": "Phi-3 is a family of lightweight 3B (Mini) and 14B (Medium) state-of-the-art open models by Microsoft.",
       "source": "https://ollama.com/library/phi3:3.8b-mini-4k-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:d5ea514251bf95029d4df96a15db5566a5b5a17e3bfada1ac6faf354a62b524d",
       "metadataStatus": "verified"
     },
@@ -767,7 +1351,7 @@
       "capabilities": [],
       "description": "Phi-3 is a family of lightweight 3B (Mini) and 14B (Medium) state-of-the-art open models by Microsoft.",
       "source": "https://ollama.com/library/phi3:14b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:cf611a26b048362dce8f39ef9bb1c9c33c06b70408fe88eb2286253c707d7471",
       "metadataStatus": "verified"
     },
@@ -783,7 +1367,7 @@
       "capabilities": [],
       "description": "Phi-3 is a family of lightweight 3B (Mini) and 14B (Medium) state-of-the-art open models by Microsoft.",
       "source": "https://ollama.com/library/phi3:14b-medium-128k-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:1372226c9b0b61f3c693ef9dc54ec646d4cd75347eca849a76a04de22e350517",
       "metadataStatus": "verified"
     },
@@ -801,7 +1385,7 @@
       ],
       "description": "SmolLM2 is a family of compact language models available in three size: 135M, 360M, and 1.7B parameters.",
       "source": "https://ollama.com/library/smollm2:135m",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:9077fe9d2ae1a4a41a868836b56b8163731a8fe16621397028c2c76f838c6907",
       "metadataStatus": "verified"
     },
@@ -819,7 +1403,7 @@
       ],
       "description": "SmolLM2 is a family of compact language models available in three size: 135M, 360M, and 1.7B parameters.",
       "source": "https://ollama.com/library/smollm2:135m-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:fd316850965252d917ac2bf811adef10ba91e129e5f2809f2a24a8501ff73e4f",
       "metadataStatus": "verified"
     },
@@ -837,7 +1421,7 @@
       ],
       "description": "SmolLM2 is a family of compact language models available in three size: 135M, 360M, and 1.7B parameters.",
       "source": "https://ollama.com/library/smollm2:360m",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:297281b699fc51376006233ca400cd664c4f7b80ed88a47ef084f1e4b089803b",
       "metadataStatus": "verified"
     },
@@ -855,7 +1439,7 @@
       ],
       "description": "SmolLM2 is a family of compact language models available in three size: 135M, 360M, and 1.7B parameters.",
       "source": "https://ollama.com/library/smollm2:360m-instruct-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:4ca41655e80ee494d564982eb1480e01af4ca817575c149b54f4c2aa0d225cc8",
       "metadataStatus": "verified"
     },
@@ -873,7 +1457,7 @@
       ],
       "description": "SmolLM2 is a family of compact language models available in three size: 135M, 360M, and 1.7B parameters.",
       "source": "https://ollama.com/library/smollm2:1.7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:cef4a1e09247f018ca0c482ad4c2ce1474aba5e87f245dacf97f07948d05d8b4",
       "metadataStatus": "verified"
     },
@@ -892,7 +1476,7 @@
       ],
       "description": "IBM Granite 2B and 8B models are 128K context length language models that have been fine-tuned for improved reasoning and instruction-following capabilities.",
       "source": "https://ollama.com/library/granite3.3:2b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:07bd1f170855240f9e162bf54ea494a8bc1c73d8cbd1365d7fccbeb7d2504947",
       "metadataStatus": "verified"
     },
@@ -911,7 +1495,7 @@
       ],
       "description": "IBM Granite 2B and 8B models are 128K context length language models that have been fine-tuned for improved reasoning and instruction-following capabilities.",
       "source": "https://ollama.com/library/granite3.3:8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:fd429f23b90980ed1bef53b990894e7b0199331f6ae90c5650240a7d5b70f1f7",
       "metadataStatus": "verified"
     },
@@ -929,7 +1513,7 @@
       ],
       "description": "🌋 LLaVA is a novel end-to-end trained large multimodal model that combines a vision encoder and Vicuna for general-purpose visual and language understanding. Updated to version 1.6.",
       "source": "https://ollama.com/library/llava:7b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:8dd30f6b0cb19f555f2c7a7ebda861449ea2cc76bf1f44e262931f45fc81d081",
       "metadataStatus": "verified"
     },
@@ -947,7 +1531,7 @@
       ],
       "description": "🌋 LLaVA is a novel end-to-end trained large multimodal model that combines a vision encoder and Vicuna for general-purpose visual and language understanding. Updated to version 1.6.",
       "source": "https://ollama.com/library/llava:7b-v1.5-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:75a9333e75cd1e68e78a4f22ae335f56219d6e3c0f38bdededd080421724ddd4",
       "metadataStatus": "verified"
     },
@@ -965,7 +1549,7 @@
       ],
       "description": "🌋 LLaVA is a novel end-to-end trained large multimodal model that combines a vision encoder and Vicuna for general-purpose visual and language understanding. Updated to version 1.6.",
       "source": "https://ollama.com/library/llava:7b-v1.6-mistral-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:8d3fbd6ad3f4f3a92a0ba10b4f5eca0a7850fe167b5e0f48e9a35c39bf44549f",
       "metadataStatus": "verified"
     },
@@ -983,7 +1567,7 @@
       ],
       "description": "🌋 LLaVA is a novel end-to-end trained large multimodal model that combines a vision encoder and Vicuna for general-purpose visual and language understanding. Updated to version 1.6.",
       "source": "https://ollama.com/library/llava:13b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:0d0eb4d7f485d7d0a21fd9b0c1d5b04da481d2150a097e81b64acb59758fdef6",
       "metadataStatus": "verified"
     },
@@ -1001,7 +1585,7 @@
       ],
       "description": "🌋 LLaVA is a novel end-to-end trained large multimodal model that combines a vision encoder and Vicuna for general-purpose visual and language understanding. Updated to version 1.6.",
       "source": "https://ollama.com/library/llava:34b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:3d2d24f4667475bd28d515495b0dcc03b5a951be261a0babdb82087fc11620ee",
       "metadataStatus": "verified"
     },
@@ -1019,7 +1603,7 @@
       ],
       "description": "A series of multimodal LLMs (MLLMs) designed for vision-language understanding.",
       "source": "https://ollama.com/library/minicpm-v:8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:c92bfad0120556eda311984f1ac2f0d0a589b8d68c4053c13486b526276aa205",
       "metadataStatus": "verified"
     },
@@ -1037,7 +1621,7 @@
       ],
       "description": "A series of multimodal LLMs (MLLMs) designed for vision-language understanding.",
       "source": "https://ollama.com/library/minicpm-v:8b-2.6-q4_K_M",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:950a671abea619d36832c08b8022eba55551c1c212a5b77a610e76b8e2b14099",
       "metadataStatus": "verified"
     },
@@ -1055,7 +1639,7 @@
       ],
       "description": "A high-performing open embedding model with a large token context window.",
       "source": "https://ollama.com/library/nomic-embed-text:latest",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f",
       "metadataStatus": "verified"
     },
@@ -1073,7 +1657,7 @@
       ],
       "description": "State-of-the-art large embedding model from mixedbread.ai",
       "source": "https://ollama.com/library/mxbai-embed-large:335m",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:468836162de7f81e041c43663fedbbba921dcea9b9fefea135685a39b2d83dd8",
       "metadataStatus": "verified"
     },
@@ -1091,7 +1675,7 @@
       ],
       "description": "BGE-M3 is a new model from BAAI distinguished for its versatility in Multi-Functionality, Multi-Linguality, and Multi-Granularity.",
       "source": "https://ollama.com/library/bge-m3:567m",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
       "metadataStatus": "verified"
     },
@@ -1109,7 +1693,7 @@
       ],
       "description": "Building upon the foundational models of the Qwen3 series, Qwen3 Embedding provides a comprehensive range of text embeddings models in various sizes",
       "source": "https://ollama.com/library/qwen3-embedding:0.6b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d",
       "metadataStatus": "verified"
     },
@@ -1127,7 +1711,7 @@
       ],
       "description": "Building upon the foundational models of the Qwen3 series, Qwen3 Embedding provides a comprehensive range of text embeddings models in various sizes",
       "source": "https://ollama.com/library/qwen3-embedding:4b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907",
       "metadataStatus": "verified"
     },
@@ -1145,7 +1729,7 @@
       ],
       "description": "Building upon the foundational models of the Qwen3 series, Qwen3 Embedding provides a comprehensive range of text embeddings models in various sizes",
       "source": "https://ollama.com/library/qwen3-embedding:8b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:64b933495768fbd3b87c20583d379728a07471e0c66733a9df87cd1901b3c44b",
       "metadataStatus": "verified"
     },
@@ -1163,7 +1747,7 @@
       ],
       "description": "EmbeddingGemma is a 300M parameter embedding model from Google.",
       "source": "https://ollama.com/library/embeddinggemma:300m",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
       "metadataStatus": "verified"
     },
@@ -1182,7 +1766,7 @@
       ],
       "description": "OpenAI’s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases.",
       "source": "https://ollama.com/library/gpt-oss:20b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe",
       "metadataStatus": "verified"
     },
@@ -1201,12 +1785,12 @@
       ],
       "description": "OpenAI’s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases.",
       "source": "https://ollama.com/library/gpt-oss:120b",
-      "verifiedAt": "2026-10-13",
+      "verifiedAt": "2026-12-24",
       "digest": "sha256:714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8",
       "metadataStatus": "verified"
     }
   ],
-  "updatedAt": "2026-10-13T11:50:46.839Z",
+  "updatedAt": "2026-12-24T13:46:58.740Z",
   "source": "bundled",
   "warnings": []
 }

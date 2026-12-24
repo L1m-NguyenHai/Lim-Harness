@@ -20,6 +20,8 @@ Nút **Cài bộ cơ bản** trong cửa sổ Plugin (CLI: `open-harness plugins
 
 Các plugin này đi kèm app nhưng **không tự cài**: chúng chỉ có khi người dùng thêm (cửa sổ Plugin → **Cài**; `/plugins` trong CLI; hoặc `open-harness plugins restore ID`), và gỡ, tắt được như plugin của bên thứ ba. Desktop và CLI dùng chung một lõi (`crates/harness-plugins`) và một thư mục plugin, nên giao diện không bắt buộc.
 
+MCP server cũng được thêm và quản lý ở đây như plugin; xem [mcp-client.md](mcp-client.md).
+
 ## Dùng plugin
 
 **Desktop:** mở cửa sổ **Plugin**. Danh sách có ô tìm kiếm, bộ lọc **Tất cả / Đang bật / Chưa cài** và nút **Thêm** (import tệp .zip hoặc thư mục). Bấm một plugin để mở trang của nó: công tắc bật/tắt, form cài đặt và nút hành động sinh từ manifest, danh sách tool cho Agent, lịch sử thao tác và nút **Gỡ plugin**. Plugin dựng sẵn đã gỡ vẫn nằm trong nhóm của nó và cài lại được. Báo cáo từ ghi chú vẫn là tính năng tích hợp sẵn, ở cuối cửa sổ.
@@ -207,7 +209,7 @@ Agent chỉ được **thu hẹp** base, không được nới rộng:
 - `id` phải bắt đầu bằng `<id>_`, giống tên tool. Mỗi plugin có tối đa 8 agent.
 - Plugin chỉ có agent vẫn cần `entry`. Một `main.js` rỗng là đủ.
 - Agent của plugin hiện trong ô chọn khi plugin đang bật. Tắt hoặc gỡ plugin thì phiên đang dùng agent đó quay về Chat, Agent hoặc Code theo base.
-- Ba agent của app (`chat`, `agent`, `code`) cũng là tệp cùng định dạng, nằm trong `src-tauri/agents/`.
+- Ba agent của app (`chat`, `agent`, `code`) cũng là tệp cùng định dạng, nằm trong `src-tauri/agents/`. Một dự án cũng có thể mang theo agent: [project-skills.md](project-skills.md).
 
 ### Model quyết định (`decision`)
 

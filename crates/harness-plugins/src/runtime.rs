@@ -130,9 +130,7 @@ impl Shared {
         if text.len() > 256 * 1024 {
             return Err("Cấu hình plugin quá lớn.".into());
         }
-        let temp = self.env.data_dir.join("config.json.tmp");
-        std::fs::write(&temp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&temp, self.config_path()).map_err(|e| e.to_string())
+        crate::registry::write_file(&self.config_path(), &text).map_err(|e| e.to_string())
     }
 
     fn need(&self, allowed: bool, what: &str) -> Result<(), String> {

@@ -549,3 +549,17 @@ button.plugin-row:focus-visible {
 .browser-link-steps { display: grid; gap: 8px; margin: 0 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.5; }
 .browser-link-folder { display: block; margin-top: 4px; overflow-wrap: anywhere; user-select: all; }
 .shared-page-chip small { opacity: .75; }
+
+/* MCP servers (McpServer.tsx) */
+.mcp-command { margin: 0; padding: 8px 10px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.mcp-command li { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.mcp-command li + li { padding-left: 14px; }
+.plugin-manager .plugin-body .mcp-warning { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--ochre); border-radius: 8px; background: var(--ochre-soft); font-size: 12px; }
+.mcp-warning svg { flex: none; margin-top: 2px; color: var(--ochre); }
+.mcp-tools { padding: 0; list-style: none; }
+.mcp-tools label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.mcp-tools input { flex: none; width: auto; }
+.mcp-env { display: grid; gap: 7px; margin: 0; padding: 0; border: 0; }
+.mcp-env legend { margin-bottom: 4px; }
+.mcp-env > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 6px; }
+.mcp-env > button { justify-self: start; }

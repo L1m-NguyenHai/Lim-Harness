@@ -116,6 +116,28 @@ pub fn project_rules_decide(folder: String, digest: String, allowed: bool) -> Re
     harness_core::rules::decide(&crate::agent::workspace_root(&folder)?, &digest, allowed)
 }
 
+/// The skills and agents of the working folder, for the person to read. `listed` is how many
+/// skills fit in the model's instructions with these settings.
+#[tauri::command]
+pub fn project_extras_state(settings: InferenceSettings, context_size: usize) -> Result<Value, String> {
+    // A folder that cannot be opened is already told by project_rules_state.
+    let Ok(root) = crate::agent::workspace_root(&settings.agent_workspace) else { return Ok(Value::Null) };
+    let found = harness_plugins::project::read(&root);
+    if found.is_empty() && found.problems.is_empty() {
+        return Ok(Value::Null);
+    }
+    let (_, listed) = harness_plugins::project::skills_prompt(&found.skills, skills_limit(context_size, &settings));
+    let mut view = serde_json::to_value(found).map_err(|e| e.to_string())?;
+    view["listed"] = json!(listed);
+    Ok(view)
+}
+
+/// Keeps whether the skills and agents the person was shown (`digest`) are used for this folder.
+#[tauri::command]
+pub fn project_extras_decide(folder: String, digest: String, allowed: bool) -> Result<(), String> {
+    harness_plugins::project::decide(&crate::agent::workspace_root(&folder)?, &digest, allowed)
+}
+
 #[tauri::command]
 pub fn set_context_size(state: State<'_, Arc<Runtime>>, context_size: usize) -> Result<(), String> {
     if !crate::storage::CONTEXT_SIZES.contains(&context_size) {

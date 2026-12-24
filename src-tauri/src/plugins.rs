@@ -180,6 +180,23 @@ pub fn is_plugin_tool(name: &str) -> bool {
     host().is_some_and(|host| host.tool(name).is_some())
 }
 
+/// Whether the message names a plugin or MCP server among the offered `tools`, or one of their
+/// tools ("tra kho" for `mcpkho_tra_kho`). With or without accents, whole words only.
+pub fn named(question: &str, tools: &Value) -> bool {
+    let Some(host) = host() else { return false };
+    tools.as_array().into_iter().flatten()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .any(|name| host.tool(name).is_some_and(|(plugin, _)| says(question, &plugin.name, name)))
+}
+
+fn says(question: &str, plugin: &str, tool: &str) -> bool {
+    let plain = |text: &str| format!(" {} ", harness_memory::memory::normalize(text).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let asked = plain(question);
+    let action = tool.split_once('_').map_or("", |(_, action)| action);
+    // One word of a tool name ("read", "list") is too common to mean the tool.
+    plugin.chars().any(char::is_alphanumeric) && asked.contains(&plain(plugin)) || action.contains('_') && asked.contains(&plain(action))
+}
+
 pub fn needs_approval(name: &str) -> bool {
     host().and_then(|host| host.needs_approval(name)).unwrap_or(false)
 }
@@ -198,6 +215,12 @@ pub async fn validate(name: &str, args: &Value, session: &str, workspace: Option
 pub async fn call(name: &str, args: &Value, session: &str, workspace: Option<&std::path::Path>) -> Result<String, String> {
     let (name, args, ctx) = (name.to_string(), args.clone(), context(session, workspace));
     blocking(move |host| host.call_tool(&name, &args, &ctx, true)).await
+}
+
+/// What the approval card of an MCP tool shows: every argument, and a warning about private values.
+pub fn review(name: &str, args: &Value, session: &str) -> Option<Value> {
+    let (args, warning) = host()?.review(name, args, &context(session, None))?;
+    Some(json!({"args": args, "warning": warning}))
 }
 
 pub fn record_denied(name: &str, args: &Value, session: &str) {
@@ -278,6 +301,46 @@ pub async fn plugin_configure(window: Webview, id: String, key: String, value: O
 pub async fn plugin_action(window: Webview, id: String, action: String, session: String) -> Result<String, String> {
     main_only(&window)?;
     blocking(move |host| host.action(&id, &action, &context(&session, None))).await
+}
+
+/// The program and arguments a command line would run, shown before anything runs.
+#[tauri::command]
+pub async fn mcp_preview(window: Webview, command: String) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_preview(&command)).await
+}
+
+/// Runs the confirmed command once and returns the server's tools; nothing is saved yet.
+#[tauri::command]
+pub async fn mcp_probe(window: Webview, spec: harness_plugins::mcp::ServerSpec) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_probe(spec)).await
+}
+
+#[tauri::command]
+pub async fn mcp_cancel(window: Webview) -> Result<(), String> {
+    main_only(&window)?;
+    blocking(|host| { host.mcp_cancel(); Ok(()) }).await
+}
+
+/// Adds the server just read, offering the model the tools in `on`.
+#[tauri::command]
+pub async fn mcp_add(window: Webview, on: Vec<String>) -> Result<Value, String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_add(&on).map(|manifest| json!(manifest))).await
+}
+
+#[tauri::command]
+pub async fn mcp_set_tools(window: Webview, id: String, on: Vec<String>) -> Result<(), String> {
+    main_only(&window)?;
+    blocking(move |host| host.mcp_set_tools(&id, &on)).await
+}
+
+/// Ends the running MCP servers; the next approved call starts one again.
+pub fn stop_servers() {
+    if let Some(host) = host() {
+        host.stop_servers();
+    }
 }
 
 /// Starts a plugin's background part (the Discord bot) for as long as the app runs.
@@ -383,5 +446,23 @@ mod tests {
         assert!(!services.draft("Answer with one short sentence.", "Say hello.").unwrap().is_empty());
         runtime.store.set_setting("model", "gpt-oss:120b-cloud").unwrap();
         assert!(services.draft("a", "b").unwrap_err().contains("online"), "an online model never drafts");
+    }
+}
+
+#[cfg(test)]
+mod naming_tests {
+    #[test]
+    fn a_message_names_a_plugin_or_its_tool() {
+        for (question, plugin, tool, expected) in [
+            ("tra kho xem còn bao nhiêu tai nghe", "Kho thử", "mcpkho_tra_kho", true),
+            ("chạy tool hỏng trong kho thử", "Kho thử", "mcpkho_hong", true),
+            ("ghi vào notion giúp tớ", "Notion", "notion_append", true),
+            ("read this", "Files", "mcpfiles_read", false),
+            ("thời tiết hôm nay", "Kho thử", "mcpkho_tra_kho", false),
+            ("notional", "Notion", "notion_append", false),
+            ("gì vậy", "???", "mcp_x", false),
+        ] {
+            assert_eq!(super::says(question, plugin, tool), expected, "{question}");
+        }
     }
 }

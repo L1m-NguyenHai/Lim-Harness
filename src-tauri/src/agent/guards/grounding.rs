@@ -9,10 +9,11 @@ impl Guard for Grounding {
     fn before_tool<'a>(&'a mut self, turn: &'a mut Turn<'_>, tool: &'a str, args: &'a Value) -> GuardFuture<'a, Check> {
         Box::pin(async move {
             let url = args["url"].as_str().unwrap_or_default();
-            if matches!(tool, "fetch_url" | "browser_open") && !url.is_empty() && !crate::agent::exact_url_seen(url, &turn.seen) {
+            if matches!(tool, "fetch_url" | "browser_open" | "tab_open") && !url.is_empty() && !crate::agent::exact_url_seen(url, &turn.seen)
+                && !crate::agent::typed_by_user(url, &turn.question) {
                 // A page of the site open in the browser is allowed, except opening it for an open
                 // request: a guessed home page (youtube.com for a song) would end that turn as "Đã mở".
-                let may_relate = tool == "fetch_url" || !turn.intent.opens();
+                let may_relate = tool == "fetch_url" || tool == "browser_open" && !turn.intent.opens();
                 if may_relate && crate::agent::related_to_open_page(url, &turn.open_before, &turn.seen) {
                     return Check::Run;
                 }
@@ -30,13 +31,17 @@ mod tests {
     use serde_json::json;
 
     fn check(tool: &str, url: &str, open_page: bool) -> bool {
+        check_message("có thông tin gì trong trang này", "", tool, url, open_page)
+    }
+
+    fn check_message(question: &str, result: &str, tool: &str, url: &str, open_page: bool) -> bool {
         let channel: Channel<Value> = Channel::new(|_| Ok(()));
         let (mut sequence, mut content) = (0u64, String::new());
         let intent = Intent { action: if open_page { "open_page" } else { "find_info" }.into(), ..Default::default() };
         let mut turn = Turn {
             channel: &channel, run: "r", session: "s", sequence: &mut sequence, content: &mut content,
-            client: reqwest::Client::new(), cap: 2000, question: "có thông tin gì trong trang này".into(),
-            web_search: true, thinks: false, messages: vec![], steps: vec![], seen: "có thông tin gì trong trang này".into(),
+            client: reqwest::Client::new(), cap: 2000, question: question.into(),
+            web_search: true, thinks: false, messages: vec![], steps: vec![], seen: format!("{question}\n{result}"),
             intent, site: String::new(), user_url: None, open_before: vec!["https://fcbayern.com/en".into()],
             wants_info: false, force_answer: false, nudged: false, refused: 0, workspace: None,
         };
@@ -55,5 +60,18 @@ mod tests {
         // An open request is not finished by a guessed home page of a site already open.
         assert!(!check("browser_open", "https://fcbayern.com/", true));
         assert!(check("fetch_url", "https://fcbayern.com/", true));
+    }
+
+    /// "mở trang vnexpress.net": the model's https://vnexpress.net is the page the user named.
+    #[test]
+    fn a_domain_typed_by_the_user_is_grounded() {
+        let asked = "mở trang vnexpress.net";
+        for tool in ["browser_open", "fetch_url"] {
+            assert!(check_message(asked, "", tool, "https://vnexpress.net", true));
+            assert!(check_message("xem github.com/a/b", "", tool, "https://github.com/a/b", true));
+            assert!(!check_message(asked, "", tool, "https://vnexpress.net/tin-bia-dat-123.html", true), "invented path");
+            assert!(!check_message(asked, "", tool, "https://tuoitre.vn", true), "another site");
+            assert!(!check_message("mở báo", "Nguồn: vnexpress.net", tool, "https://vnexpress.net", true), "domain only in a tool result");
+        }
     }
 }

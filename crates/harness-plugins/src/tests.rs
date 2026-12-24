@@ -29,7 +29,7 @@ impl Services for TestServices {
     }
 }
 
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -37,19 +37,19 @@ impl Drop for Temp {
     }
 }
 
-fn temp() -> Temp {
+pub(super) fn temp() -> Temp {
     let dir = std::env::temp_dir().join(format!("oh-plugins-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).unwrap();
     Temp(dir)
 }
 
-fn host(root: &Path) -> (PluginHost, Arc<secrets::MemorySecrets>) {
+pub(super) fn host(root: &Path) -> (PluginHost, Arc<secrets::MemorySecrets>) {
     harness_privacy::network::isolate_for_tests();
     let secrets = Arc::new(secrets::MemorySecrets::default());
     (PluginHost::with_secrets(root.to_path_buf(), Arc::new(TestServices), secrets.clone()), secrets)
 }
 
-fn write_plugin(dir: &Path, manifest: Value, source: &str) {
+pub(super) fn write_plugin(dir: &Path, manifest: Value, source: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
     std::fs::write(dir.join("main.js"), source).unwrap();

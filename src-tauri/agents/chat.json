@@ -6,7 +6,8 @@
   "permission": [
     { "action": "*", "effect": "allow" },
     { "action": "edit", "effect": "ask" },
-    { "action": "browser_act", "effect": "ask" }
+    { "action": "browser_act", "effect": "ask" },
+    { "action": "tab", "effect": "ask" }
   ],
   "maxRounds": 10,
   "turnMinutes": 5,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { initialState, newSession, readState, STORAGE_KEY } from '../src/state.ts';
+import { initialState, newSession, readState, STORAGE_KEY, storedState } from '../src/state.ts';
 
 let raw = null;
 globalThis.localStorage = { getItem: () => raw };
@@ -21,6 +21,13 @@ for (const field of ['session', 'note', 'activity']) {
   assert.ok(readState().error, `Reject invalid ${field} date before it reaches UI`);
   assert.equal(raw, JSON.stringify(damaged), 'Loader must not overwrite original data');
 }
+const chat = initialState();
+chat.sessions[0].messages.push({ id: 'm', role: 'user', text: 'CANARY-CHAT' });
+const kept = storedState(chat, true);
+assert.ok(!JSON.stringify(kept).includes('CANARY-CHAT'), 'The app keeps chats only in its encrypted database');
+raw = JSON.stringify(kept);
+assert.deepEqual([readState().error, readState().state.active], ['', chat.active], 'The selected session survives reload');
+assert.equal(storedState(chat, false), chat, 'The browser preview has no other store');
 raw = '{malformed';
 assert.ok(readState().error);
 globalThis.localStorage = { getItem: () => { throw new Error('Storage unavailable'); } };

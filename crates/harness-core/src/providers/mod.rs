@@ -1,8 +1,9 @@
-//! Remote model providers next to Ollama: ChatGPT through the user's plan, OpenCode Zen, OpenAI
-//! and OpenRouter. Turns keep Ollama's request and frame shape (see `stream`), so callers swap
+//! Model providers next to Ollama: ChatGPT through the user's plan, OpenCode Zen, OpenAI,
+//! OpenRouter, and servers the user enters by address (`server`). Turns keep Ollama's request and frame shape (see `stream`), so callers swap
 //! `Ollama::stream` for `Backend::stream` and nothing else changes.
 pub mod catalog;
 pub mod chatgpt;
+pub mod server;
 pub mod stream;
 
 pub use catalog::{is_remote, provider, split, Login, Provider, RemoteModel, PROVIDERS};
@@ -32,6 +33,7 @@ pub enum Backend<'a> {
 }
 
 impl Backend<'_> {
+    /// Ollama; a server the user entered is `Remote` even when it runs here.
     pub fn is_local(&self) -> bool {
         matches!(self, Backend::Ollama(_))
     }
@@ -45,6 +47,8 @@ impl Backend<'_> {
         let target = match self {
             Backend::Ollama(ollama) if harness_privacy::is_online(model, ollama.base()) => Some(model.to_string()),
             Backend::Ollama(_) => None,
+            // A server on this machine: the name says it is not masked, the address that it is here.
+            Backend::Remote { route, .. } if model.starts_with(server::LOCAL) && !harness_privacy::is_online(model, &route.base) => None,
             Backend::Remote { route, .. } => Some(format!("{} · {}", network::host(&route.base), route.model)),
         };
         if let Some(target) = target {
@@ -71,8 +75,8 @@ impl Backend<'_> {
     }
 }
 
-/// HTTP client for providers: no redirects, generous timeout for long answers. Every provider
-/// call (sign-in, model list, turns) starts here, so none starts in local-only mode.
+/// HTTP client for providers: no redirects, generous timeout for long answers. Every call to
+/// another machine (sign-in, model list, turns) starts here, so none starts in local-only mode.
 pub fn client() -> Result<reqwest::Client, String> {
     network::allow(network::Purpose::Model, "nhà cung cấp model", "provider")?;
     reqwest::Client::builder()

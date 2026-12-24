@@ -129,6 +129,10 @@ pub fn package(mut files: Files) -> Result<(Manifest, Files), String> {
     let manifest = Manifest::parse(
         std::str::from_utf8(&files["plugin.json"]).map_err(|_| "plugin.json phải là UTF-8.")?,
     )?;
+    // A plugin is sandboxed; a server is any program. Only the person adds one, seeing its command.
+    if manifest.mcp.is_some() {
+        return Err("Gói plugin không được khai báo MCP server.".into());
+    }
     let entry = files
         .get(&manifest.entry)
         .ok_or_else(|| format!("Gói thiếu tệp {}.", manifest.entry))?;
@@ -136,7 +140,16 @@ pub fn package(mut files: Files) -> Result<(Manifest, Files), String> {
     Ok((manifest, files))
 }
 
-/// Writes the package to a temporary folder, then swaps it in.
+/// Writes a small file in one step: the app and the CLI share these files, and one that reads a
+/// half-written `state.json` would take every disabled plugin for enabled.
+pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
 /// Deletes a folder tree. Links are removed, never followed. Unlike `std::fs::remove_dir_all`,
 /// this does not fail with os error 4395 on Windows setups that filter reparse lookups.
 pub fn remove_tree(path: &Path) -> std::io::Result<()> {
@@ -151,6 +164,7 @@ pub fn remove_tree(path: &Path) -> std::io::Result<()> {
     std::fs::remove_dir(path)
 }
 
+/// Writes the package to a temporary folder, then swaps it in.
 pub fn write(plugins: &Path, id: &str, files: &Files) -> Result<PathBuf, String> {
     std::fs::create_dir_all(plugins).map_err(|e| e.to_string())?;
     let target = plugins.join(id);

@@ -15,7 +15,7 @@ import Cookbook from "./Cookbook";
 import type { CookbookTab } from "./Cookbook";
 import FloatingWindow from "./FloatingWindow";
 import type { WindowMode } from "./FloatingWindow";
-import { CONTEXT_SIZES, core, native, defaultInference, browser, builtinAgents } from "./core";
+import { CONTEXT_SIZES, core, leavesMachine, native, defaultInference, browser, builtinAgents } from "./core";
 import SentCompare from "./SentCompare";
 import type { AgentOption, ChatGptModel, InferenceSettings, ProviderModel, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
@@ -27,6 +27,7 @@ import { NerSettings } from "./NerSettings";
 import { ImageReview } from "./ImageReview";
 import type { ImageReading } from "./ImageReview";
 import { NetworkSettings } from "./NetworkSettings";
+import { ProjectExtras } from "./ProjectExtras";
 import { ProjectRules } from "./ProjectRules";
 import { BrowserLinkSettings, SharedPageChip, useSharedPage } from "./BrowserLink";
 import { BrowserPanel } from "./BrowserPanel";
@@ -62,7 +63,7 @@ import {
   Languages,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { newSession, readState, STORAGE_KEY } from "./state";
+import { newSession, readState, storedState, STORAGE_KEY } from "./state";
 import type { Note, Page, SessionConfig, State } from "./state";
 import { locale, t, tr, language, setLanguage } from "./i18n";
 
@@ -162,7 +163,7 @@ export default function App() {
   const [panelRevision, setPanelRevision] = useState(0);
   const onPluginCount = useCallback((count: number) => { setPluginCount(count); setPanelRevision((r) => r + 1); }, []);
   const openPanel = useCallback((id: string) => setPanelModes((current) => ({ ...current, [id]: "open" })), []);
-  // The mode select: the app's agents and those of enabled plugins (listed again when plugins change).
+  // The mode select: the app's agents, those of enabled plugins and those of the project folder (listed again when they change).
   const [agents, setAgents] = useState<AgentOption[]>(builtinAgents);
   const [loaded] = useState(() => {
     const loaded = readState();
@@ -228,10 +229,6 @@ export default function App() {
   const [inferenceOpen, setInferenceOpen] = useState(() => { try { return localStorage.getItem(inferencePanelPreference) === "true"; } catch { return false; } });
   const [browserOpen, setBrowserOpen] = useState(() => { try { return localStorage.getItem("lim-browser-open") === "true"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("lim-browser-open", String(browserOpen)); } catch { /* preference only */ } }, [browserOpen]);
-  useEffect(() => {
-    if (!native || !ready) return;
-    core.agents().then(setAgents).catch(() => setAgents(builtinAgents));
-  }, [ready, pluginCount]);
   // Chat, browser and run settings don't all fit on a narrow window: show one side panel.
   const narrow = () => window.innerWidth < 1500;
   function showBrowser() { if (narrow()) setInferenceOpen(false); setBrowserOpen(true); }
@@ -275,6 +272,14 @@ export default function App() {
   // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
   const codeTurns = effective.codeMode && !cloudModel;
   // The agent of this session: the one picked, else what the switches choose (sessions saved before agent packs).
+  const [projectChanges, setProjectChanges] = useState(0);
+  const onProjectChange = useCallback(() => setProjectChanges((n) => n + 1), []);
+  useEffect(() => {
+    if (!native || !ready) return;
+    let live = true;
+    core.agents(effective.agentWorkspace).then((list) => { if (live) setAgents(list); }).catch(() => { if (live) setAgents(builtinAgents); });
+    return () => { live = false; };
+  }, [ready, pluginCount, effective.agentWorkspace, projectChanges]);
   const pickedAgent = effective.agent && agents.some((agent) => agent.id === effective.agent)
     ? effective.agent : effective.codeMode ? "code" : effective.agentMode ? "agent" : "chat";
   const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
@@ -296,7 +301,7 @@ export default function App() {
   const review = cloudReview?.session === session.id && cloudReview.model === cloudModel
     && cloudReview.effort === cloudEffort && cloudReview.raw === payload && !attachment ? cloudReview : null;
   // An online model (Ollama cloud or a provider) gets text read on this machine instead of images.
-  const imagesAsText = !cloudModel && images.length > 0 && !!(activeProviderModel || ollamaCloud(selectedModel));
+  const imagesAsText = !cloudModel && images.length > 0 && (activeProviderModel ? leavesMachine(activeProviderModel) : ollamaCloud(selectedModel));
   const imageReview = imagesAsText && imageReading?.session === session.id && imageReading.model === selectedModel
     && imageReading.images === images && imageReading.question === (payload || t("Mô tả ảnh này.")) ? imageReading : null;
   const payloadBytes = utf8Bytes(payload);
@@ -313,7 +318,7 @@ export default function App() {
     const { contextSize: size } = JSON.parse(effectiveKey) as SessionConfig;
     core.messageLimit(panelSettings, size).then(({ bytes, room }) => { if (live) setNativeLimit({ key: effectiveKey, bytes, room }); }).catch(() => {});
     return () => { live = false; };
-  }, [effectiveKey, panelSettings, rulesChanges]);
+  }, [effectiveKey, panelSettings, rulesChanges, projectChanges]);
   function applySessionConfig(id: string, config: SessionConfig) {
     setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id === id ? { ...s, config } : s) }));
   }
@@ -355,7 +360,7 @@ export default function App() {
   const composerNote = cloudModel ? t("Gói ChatGPT · chỉ gửi tin đã duyệt")
     : inferenceDirty ? t("Chưa áp dụng tham số · gửi dùng cấu hình đã lưu")
     : needsModel ? ""
-    : activeProviderModel || ollamaCloud(selectedModel) ? t("Model online · che dữ liệu nhạy cảm trước khi gửi")
+    : (activeProviderModel ? leavesMachine(activeProviderModel) : ollamaCloud(selectedModel)) ? t("Model online · che dữ liệu nhạy cảm trước khi gửi")
     : t("Model chạy trên máy này");
   function setupChat() {
     if (cloudModel && !activeCloudModel) openCookbook("subscriptions");
@@ -557,9 +562,10 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = state.preferences.theme;
-    if (loaded.error) return;
+    // Until the app's own store answered, this may be the only copy of chats from an old version.
+    if (loaded.error || !ready) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(storedState(state, native)));
       localStorage.setItem("lim-minimal-style-v1", "1");
       setStorageError("");
     } catch {
@@ -567,7 +573,7 @@ export default function App() {
         t("Không lưu được dữ liệu cục bộ. Hãy giải phóng dung lượng hoặc cho phép lưu trữ; giữ cửa sổ mở để tránh mất thay đổi."),
       );
     }
-  }, [state, loaded.error]);
+  }, [state, loaded.error, ready]);
   useEffect(() => {
     messageEnd.current?.scrollIntoView({ behavior: "instant", block: "end" });
   }, [session.id, session.messages, page]);
@@ -805,7 +811,7 @@ export default function App() {
             return base;
           }),
         }) }));
-        if (event.error) setRuntimeError(event.error);
+        if (event.error) setRuntimeError(tr(event.error));
         if (["completed", "truncated", "cancelled", "failed"].includes(event.type)) {
           ended = true;
           setStreamMeta((c) => { const next = { ...c }; delete next[sessionId]; return next; });
@@ -1363,7 +1369,7 @@ export default function App() {
                             if (picked) void saveTools({ agent: picked.id, agentMode: picked.base === "agent", codeMode: picked.base === "code" });
                           }}>
                           {agents.map((agent) => <option key={agent.id} value={agent.id} title={tr(agent.description ?? "") || undefined}>
-                            {agent.plugin ? `${tr(agent.name)} · plugin` : agent.name}</option>)}
+                            {agent.project ? `${agent.name} · ${t("dự án")}` : agent.plugin ? `${tr(agent.name)} · plugin` : agent.name}</option>)}
                         </select>
                         <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
                           aria-pressed={effective.webSearch} aria-label={t("Tìm web")}
@@ -1405,6 +1411,8 @@ export default function App() {
                   </div>}
                   {native && ready && !cloudModel && (effective.agentMode || effective.codeMode) && effective.agentWorkspace && <ProjectRules
                     key={`rules:${effective.agentWorkspace}`} settings={panelSettings} contextSize={effective.contextSize} busy={busy} onChanged={() => setRulesChanges((n) => n + 1)} />}
+                  {native && ready && !cloudModel && effective.agentWorkspace && <ProjectExtras
+                    key={`extras:${effective.agentWorkspace}`} settings={panelSettings} contextSize={effective.contextSize} busy={busy} onChanged={onProjectChange} />}
                   {native && ready && composerNote && <div className="composer-hint">{composerNote}</div>}
                 </div>
               </>
@@ -1821,5 +1829,5 @@ function PageHeading({
 
 /** Display name of a model provider (`harness_core::providers::PROVIDERS`). */
 function providerName(id: string) {
-  return ({ opencode: "OpenCode Zen", openai: "OpenAI API", openrouter: "OpenRouter" } as Record<string, string>)[id] ?? id;
+  return ({ opencode: "OpenCode Zen", openai: "OpenAI API", openrouter: "OpenRouter", "local-server": t("Máy chủ trên máy này"), "remote-server": t("Máy chủ khác") } as Record<string, string>)[id] ?? id;
 }

@@ -1,7 +1,7 @@
 //! The browser extension's side of the app: pages a person shares from their own Chrome or Edge.
 //!
-//! The extension (`extension/`) asks for `activeTab` only, so it reads a page after the person
-//! clicked its icon there and nothing else. It reaches the app by native messaging: the browser
+//! The extension (`extension/`) holds `activeTab` only, so it reads a page after the person
+//! clicked its icon there and nothing else, unless they turn on "let the model ask" (tabs.rs). It reaches the app by native messaging: the browser
 //! starts this app's own binary as the host (host.rs), which joins a named pipe. No port is open.
 //! The pipe's name and a token are new at every start and sit in the app's data folder, which only
 //! this Windows account can read.
@@ -10,6 +10,7 @@
 mod host;
 mod page;
 pub(crate) mod setup;
+pub(crate) mod tabs;
 
 pub use host::run as native_host;
 
@@ -58,6 +59,8 @@ pub struct Shared {
 
 struct Conn {
     browser: String,
+    /// The person let the model ask for tabs in this browser.
+    access: bool,
     out: UnboundedSender<Value>,
 }
 
@@ -67,6 +70,8 @@ struct Bridge {
     conns: HashMap<u64, Conn>,
     shared: Option<Shared>,
     waiting: HashMap<u64, (u64, oneshot::Sender<Value>)>,
+    /// The last list of tabs; the model names a tab by its place here.
+    tabs: Vec<tabs::Tab>,
 }
 
 static BRIDGE: Mutex<Option<Bridge>> = Mutex::new(None);
@@ -80,7 +85,7 @@ fn bridge<T>(change: impl FnOnce(&mut Bridge) -> T) -> T {
 impl Bridge {
     fn join(&mut self, out: UnboundedSender<Value>) -> u64 {
         self.next += 1;
-        self.conns.insert(self.next, Conn { browser: "Chrome".into(), out });
+        self.conns.insert(self.next, Conn { browser: "Chrome".into(), access: false, out });
         self.next
     }
 
@@ -89,6 +94,7 @@ impl Bridge {
         // Dropping the senders ends the reads that wait for this browser.
         self.waiting.retain(|_, (owner, _)| *owner != conn);
         self.shared.take_if(|s| s.conn == conn);
+        self.tabs.retain(|t| t.conn != conn);
     }
 
     /// One message from the extension on `conn`.
@@ -97,7 +103,20 @@ impl Bridge {
         match message["type"].as_str() {
             Some("hello") => {
                 if let Some(c) = self.conns.get_mut(&conn) {
-                    c.browser = if message["browser"] == "Edge" { "Edge" } else { "Chrome" }.into();
+                    c.browser = match message["browser"].as_str() {
+                        Some("Edge") => "Edge",
+                        Some("Brave") => "Brave",
+                        _ => "Chrome",
+                    }
+                    .into();
+                }
+            }
+            Some("access") => {
+                if let Some(c) = self.conns.get_mut(&conn) {
+                    c.access = message["on"] == true;
+                    if !c.access {
+                        self.tabs.retain(|t| t.conn != conn);
+                    }
                 }
             }
             Some("share") => {
@@ -115,7 +134,7 @@ impl Bridge {
             Some("unshare") => {
                 self.shared.take_if(|s| s.conn == conn);
             }
-            Some("page") => {
+            Some("page" | "tabs" | "opened") => {
                 let id = message["id"].as_u64().unwrap_or_default();
                 // Only the browser that was asked may answer.
                 if self.waiting.get(&id).is_some_and(|(owner, _)| *owner == conn) {
@@ -135,15 +154,21 @@ impl Bridge {
     /// Asks for the shared page.
     fn ask(&mut self) -> Result<oneshot::Receiver<Value>, String> {
         let conn = self.shared.as_ref().map(|s| s.conn).ok_or(NOT_SHARED)?;
+        self.request(conn, json!({"type": "read"})).ok_or_else(|| NOT_SHARED.into())
+    }
+
+    /// Sends a request with a new id and returns where its answer arrives.
+    fn request(&mut self, conn: u64, mut message: Value) -> Option<oneshot::Receiver<Value>> {
         self.next += 1;
         let id = self.next;
+        message["id"] = json!(id);
         let (answer, wait) = oneshot::channel();
         self.waiting.insert(id, (conn, answer));
-        if !self.send(conn, json!({"type": "read", "id": id})) {
+        if !self.send(conn, message) {
             self.waiting.remove(&id);
-            return Err(NOT_SHARED.into());
+            return None;
         }
-        Ok(wait)
+        Some(wait)
     }
 }
 
@@ -227,7 +252,7 @@ where
     let read = async {
         while let Some(message) = read_line(&mut reader).await {
             bridge(|b| b.take(conn, &message));
-            if message["type"] != "page" {
+            if !matches!(message["type"].as_str(), Some("page" | "tabs" | "opened")) {
                 publish();
             }
         }
@@ -248,6 +273,7 @@ async fn read_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Va
 /// Opens the pipe for the extension's host. A failure only leaves the extension unconnected.
 pub fn start(app: AppHandle, data: &Path) {
     let _ = APP.set(app);
+    tabs::keep_in(data);
     setup::refresh(data);
     #[cfg(windows)]
     {

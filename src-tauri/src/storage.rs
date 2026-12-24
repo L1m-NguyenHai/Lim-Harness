@@ -705,6 +705,11 @@ impl Store {
         ] {
             tx.execute(sql, []).map_err(|e| e.to_string())?;
         }
+        // What recall kept about the deleted memories; a vault's notes stay, and so do its rows.
+        let target = crate::memory::database_target(&self.path);
+        for sql in ["DELETE FROM memory_vectors WHERE target=?1", "DELETE FROM memory_usage WHERE target=?1"] {
+            tx.execute(sql, [&target]).map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         // Free pages and the WAL can still hold deleted text: rebuild, then empty the WAL.
         db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(|e| e.to_string())?;

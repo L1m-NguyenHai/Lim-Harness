@@ -32,6 +32,12 @@ pub fn online(model: &str) -> bool {
     harness_privacy::is_online(model, OLLAMA)
 }
 
+/// Whether `model` is one the Ollama on this machine answers for: background work (decisions,
+/// memory writing, drafts) calls Ollama itself, so a server's model is not asked there either.
+pub(crate) fn on_ollama(model: &str) -> bool {
+    !online(model) && !crate::providers::is_provider_model(model)
+}
+
 /// The one message of a ChatGPT turn: trimmed, 1–8 000 bytes.
 pub(crate) fn check_length(text: &str) -> Result<&str, String> {
     let text = text.trim();
@@ -91,10 +97,13 @@ pub(crate) async fn post_chat(runtime: &Runtime, session: &str, mut request: Val
     Ok(body)
 }
 
-/// Background work (memory writing, drafts, the turn decision) never goes to an online model.
+/// Background work (memory writing, drafts, the turn decision) stays with Ollama on this machine.
 pub(crate) fn local_only(model: &str, what: &str) -> Result<(), String> {
     if online(model) {
         return Err(format!("{what} chỉ chạy với model trên máy; model đang chọn chạy online."));
+    }
+    if !on_ollama(model) {
+        return Err(format!("{what} chỉ chạy với model Ollama trên máy; model đang chọn thuộc một máy chủ tự nhập."));
     }
     Ok(())
 }
@@ -112,7 +121,7 @@ pub(crate) fn outbound(tool: &str, args: &Value, known: impl Fn(&str) -> Vec<har
             found.extend(known(query));
             ("Câu tìm", found)
         }
-        "fetch_url" | "browser_open" => {
+        "fetch_url" | "browser_open" | "tab_open" => {
             let Some(url) = args["url"].as_str().filter(|u| !u.is_empty()) else { return Ok(()) };
             let mut found = egress::url_kinds(url);
             found.extend(known(&egress::url_text(url)));

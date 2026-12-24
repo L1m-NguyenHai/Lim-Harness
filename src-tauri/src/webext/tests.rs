@@ -41,6 +41,54 @@ impl Browser {
     }
 }
 
+/// The whole way of the model's own requests: list, read and open, and what the app refuses.
+#[test]
+fn the_model_asks_for_tabs_only_when_the_person_turned_it_on() {
+    run(async {
+        let mut browser = Browser::join("secret").await;
+        assert_eq!(browser.next().await.unwrap()["type"], "ready");
+        browser.send(json!({"type": "hello", "browser": "Brave"})).await;
+        assert!(tabs::wish("tóm tắt tab đang mở").is_none(), "off by default");
+        assert!(tabs::list().await.is_err());
+        browser.send(json!({"type": "access", "on": true})).await;
+        until(|| tabs::wish("tóm tắt tab đang mở").is_some()).await;
+
+        let list = tauri::async_runtime::spawn(tabs::list());
+        let ask = browser.next().await.unwrap();
+        assert_eq!(ask["type"], "tabs");
+        browser.send(json!({"type": "tabs", "id": ask["id"], "tabs": [
+            {"tab": 41, "title": "Số dư", "url": "https://ebank.vietcombank.com.vn/", "active": false},
+            {"tab": 42, "title": "Bài A", "url": "https://a.vn/bai?ma=riêng", "active": true},
+        ]})).await;
+        let text = list.await.unwrap().unwrap();
+        assert!(text.contains("1. Bài A — a.vn/bai (đang xem)") && text.contains("Brave") && !text.contains("Số dư") && !text.contains("riêng"), "{text}");
+
+        let mut args = tabs::target(1).unwrap();
+        assert!(tabs::target(2).is_err() && tabs::target(0).is_err());
+        assert_eq!((&args["page"], &args["site"], &args["target"]["tab"]), (&json!("https://a.vn/bai?ma=riêng"), &json!("a.vn"), &json!(42)));
+        args["tab"] = json!(1);
+        for (page, ok) in [("https://a.vn/bai-2", true), ("https://b.vn/", false)] {
+            let args = args.clone();
+            let read = tauri::async_runtime::spawn(async move { tabs::read(&args, 4_000, Want::Part(1)).await });
+            let ask = browser.next().await.unwrap();
+            assert_eq!((&ask["type"], &ask["tab"]), (&json!("read"), &json!(42)));
+            browser.send(json!({"type": "page", "id": ask["id"], "page": {"again": true, "url": page, "title": "Bài A", "text": "Nội dung bài"}})).await;
+            let result = read.await.unwrap();
+            assert_eq!(result.is_ok_and(|text| text.contains("Tab đang ngủ") && text.contains("Nội dung bài")), ok, "{page}");
+        }
+
+        let open = tauri::async_runtime::spawn(tabs::open("https://c.vn/"));
+        let ask = browser.next().await.unwrap();
+        assert_eq!((&ask["type"], &ask["url"]), (&json!("open"), &json!("https://c.vn/")));
+        browser.send(json!({"type": "opened", "id": ask["id"], "tab": 43, "title": "C", "url": "https://c.vn/"})).await;
+        assert!(open.await.unwrap().unwrap().contains("tab=2"));
+
+        browser.send(json!({"type": "access", "on": false})).await;
+        until(|| tabs::listed().is_empty()).await;
+        assert!(tabs::wish("tóm tắt tab đang mở").is_none());
+    });
+}
+
 async fn until(ready: impl Fn() -> bool) {
     for _ in 0..250 {
         if ready() {

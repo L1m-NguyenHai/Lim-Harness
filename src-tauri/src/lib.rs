@@ -111,6 +111,11 @@ pub fn run() {
             plugins::plugin_action,
             plugins::plugin_audit,
             plugins::plugin_egress,
+            plugins::mcp_preview,
+            plugins::mcp_probe,
+            plugins::mcp_cancel,
+            plugins::mcp_add,
+            plugins::mcp_set_tools,
             providers::provider_list,
             providers::provider_connect,
             providers::provider_logout,
@@ -159,6 +164,8 @@ pub fn run() {
             runtime::message_limit,
             runtime::project_rules_state,
             runtime::project_rules_decide,
+            runtime::project_extras_state,
+            runtime::project_extras_decide,
             runtime::set_vault,
             vault_setup::initialize_memory_vault,
             vault_setup::open_memory_obsidian,
@@ -211,7 +218,9 @@ pub fn run() {
             webext::setup::webext_state,
             webext::setup::webext_install,
             webext::setup::webext_remove,
-            webext::setup::webext_unshare
+            webext::setup::webext_unshare,
+            webext::tabs::webext_always,
+            webext::tabs::webext_forget
         ]))
         .build(tauri::generate_context!())
         .expect("failed to build Lim Harness")
@@ -220,6 +229,7 @@ pub fn run() {
                 airllm::airllm_stop();
                 searxng::stop();
                 plugins::stop_listeners();
+                plugins::stop_servers();
             }
         });
 }

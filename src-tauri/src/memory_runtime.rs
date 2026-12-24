@@ -393,7 +393,7 @@ pub fn finish_turn(
     let job = if status == "completed"
         && config.enabled
         && config.auto_memory
-        && !crate::privacy::online(model)
+        && crate::privacy::on_ollama(model)
         && target.as_ref() == Some(&(path.clone(), generation.clone()))
     {
         let mut messages = runtime.store.messages(session)?;
@@ -593,21 +593,10 @@ fn forget_request(text: &str) -> bool {
 /// not a function word. qwen3.5:4b wrote "bức ảnh này chứa gì" over a note titled "Trước Trump là
 /// ai", which had already taken in "bài này có nội dùng gì" the same way.
 fn same_subject(quote: &str, target: &memory::MemoryRecord) -> bool {
-    const COMMON: &[&str] = &[
-        "toi", "minh", "ban", "la", "co", "khong", "cua", "va", "voi", "cho", "nay", "do", "kia", "mot",
-        "nhung", "cac", "thi", "ma", "da", "dang", "se", "rat", "duoc", "o", "ve", "tu", "den", "khi",
-        "i", "my", "me", "the", "a", "an", "is", "am", "are", "to", "of", "and", "in", "on", "for", "it", "this", "that",
-    ];
-    let words = |text: &str| -> std::collections::HashSet<String> {
-        memory::normalize(text)
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() >= 2 && !COMMON.contains(w))
-            .map(str::to_string)
-            .collect()
-    };
-    let known = words(&format!("{} {}", target.title, target.content));
-    words(quote).iter().any(|w| known.contains(w))
+    harness_memory::words::Query::new(quote).count(&format!("{} {}", target.title, target.content)) > 0
 }
+/// Title of the example in the extraction prompt (`extract_with`).
+const EXAMPLE_TITLE: &str = "Cách trả lời";
 fn validate_extraction(
     job: &MemoryJob,
     mut extraction: Extraction,
@@ -668,6 +657,11 @@ fn validate_extraction(
         // A valid quote does not prove that a generated paraphrase/translation is true.
         if op.op != "retract" {
             op.content = op.quote.clone();
+            // Small models copy the title of the prompt's example onto any text, and a title's
+            // words weigh most in recall.
+            if op.title.trim() == EXAMPLE_TITLE && harness_memory::words::Query::new(EXAMPLE_TITLE).count(&op.quote) == 0 {
+                op.title = op.quote.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+            }
         }
         if op.op != "create" {
             let id = op.id.as_deref().ok_or("Thiếu memory ID")?;
@@ -738,6 +732,7 @@ async fn extract_with(
     if crate::privacy::online(&job.model) {
         return Err("Không trích memory bằng model online: hội thoại gốc chưa che không rời máy.".into());
     }
+    crate::privacy::local_only(&job.model, "Ghi nhớ tự động")?;
     let list = memory::list(&job.vault)?;
     if list.truncated || !list.diagnostics.is_empty() {
         return Err("Kho memory có tệp lỗi hoặc vượt giới hạn; sửa trước khi tự ghi.".into());
@@ -1324,7 +1319,11 @@ mod tests {
         let file = fixture.0.join("erase.sqlite3");
         let runtime = Runtime::new(crate::storage::Store::open(&file).unwrap()).unwrap();
         let target = memory_target(&runtime).unwrap();
-        memory::create(&target, "Bí mật", "fact", "Mã cửa nhà là CANARY-7Q4Z-ERASE.", &[], "op").unwrap();
+        let id = memory::create(&target, "Bí mật", "fact", "Mã cửa nhà là CANARY-7Q4Z-ERASE.", &[], "op").unwrap().record.id;
+        for kept in [target.as_str(), "C:/vault"] {
+            runtime.store.save_memory_vector(kept, &id, "bge-m3", "hash", &[0.5]).unwrap();
+            runtime.store.record_memory_usage(kept, std::slice::from_ref(&id), &[]).unwrap();
+        }
         let old = fixture.0.join("harness-backup-20260101-000000.sqlite3");
         fs::write(&old, "bản cũ").unwrap();
 
@@ -1334,6 +1333,8 @@ mod tests {
         assert_eq!(memory::list(&target).unwrap().records.len(), 1);
         assert_eq!(runtime.store.reset_data(false).unwrap(), None);
         assert!(memory::list(&target).unwrap().records.is_empty(), "gone from the database");
+        assert!(runtime.store.memory_vectors(&target, "bge-m3").unwrap().is_empty() && runtime.store.memory_usage(&target).unwrap().is_empty());
+        assert_eq!((runtime.store.memory_vectors("C:/vault", "bge-m3").unwrap().len(), runtime.store.memory_usage("C:/vault").unwrap().len()), (1, 1), "a vault keeps its own");
         assert!(!old.exists(), "older backups are erased too");
         for path in [file.clone(), fixture.0.join("erase.sqlite3-wal")] {
             assert!(!readable(&path), "{} still has the deleted text", path.display());
@@ -1666,6 +1667,11 @@ mod tests {
             canonical.operations[0].content, "Tôi thích trà xanh",
             "Unverified model paraphrase must not become canonical memory"
         );
+        // The example title of the prompt, copied onto a text it does not describe.
+        let mut copied = operation(&job);
+        copied.title = EXAMPLE_TITLE.into();
+        let retitled = validate_extraction(&job, Extraction { operations: vec![copied] }, &[], &[]).unwrap();
+        assert_eq!(retitled.operations[0].title, "Tôi thích trà xanh");
         // qwen3.5:2b writes an id for a create too; it is dropped, not a reason to fail the job.
         let mut with_id = operation(&job);
         with_id.id = Some("memory-1".into());

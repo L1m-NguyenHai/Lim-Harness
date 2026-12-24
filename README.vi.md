@@ -32,12 +32,12 @@ Có **app desktop** và **công cụ dòng lệnh**, dùng chung hội thoại, 
 ## Điểm nổi bật
 
 - **Mặc định chạy trên máy.** Hội thoại với model trên máy không rời khỏi máy, và được lưu dưới dạng mã hoá.
-- **Che khi dùng online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen và Ollama cloud đều đi qua một bộ lọc, và bạn xem lại được đúng những gì đã gửi.
+- **Che khi dùng online.** ChatGPT, OpenAI, OpenRouter, OpenCode Zen, Ollama cloud và máy chủ kiểu OpenAI ở máy khác đều đi qua một bộ lọc, và bạn xem lại được đúng những gì đã gửi.
 - **Agent luôn hỏi trước.** Agent làm việc với tệp và trang web, Code sửa dự án và chạy lệnh. Ghi tệp, bấm nút và chạy lệnh đều cần bạn duyệt.
 - **Bộ nhớ của bạn.** Điều đáng nhớ được giữ trong app hoặc thành Markdown trong vault Obsidian.
 - **Model vừa với máy.** Cookbook đọc RAM, VRAM và gợi ý model chạy tốt.
 - **Mở rộng bằng plugin.** Mười một plugin đi kèm, từ sơ đồ, tài liệu khoa học đến avatar 3D. Tự viết thêm bằng JavaScript.
-- **Hỏi về trang đang mở.** Tiện ích cho Chrome và Edge chỉ chia sẻ tab bạn bấm.
+- **Hỏi về trang đang mở.** Tiện ích cho Chrome, Edge và Brave chỉ chia sẻ tab bạn bấm, hoặc để model xin phép trước khi đọc hay mở một tab.
 
 ## Bắt đầu nhanh
 
@@ -62,7 +62,7 @@ Sau đó, trong app:
 2. Chọn model ở thanh trên cùng rồi gửi tin nhắn đầu tiên.
 3. Mở **Plugin → Cài bộ cơ bản** để thêm các plugin cơ bản.
 
-Agent cần thêm một model nhỏ để hiểu yêu cầu, `granite4:3b` (khoảng 2 GB); cài trong **Cài đặt → Thiết lập**. [Hướng dẫn cài đặt](docs/getting-started.md) nói thêm về tìm web, cách build và lỗi thường gặp.
+Agent chạy tốt nhất với model gọi được công cụ từ 7B trở lên; `qwen3.5:9b` (6,6 GB) vừa card 12 GB. Nếu model chat nhỏ hơn hoặc chạy online, Agent cần thêm `granite4:3b` (khoảng 2 GB) để hiểu yêu cầu; cài trong **Cài đặt → Thiết lập**. [Hướng dẫn cài đặt](docs/getting-started.md) nói thêm về tìm web, cách build và lỗi thường gặp.
 
 ![Cookbook gợi ý model theo cấu hình máy](docs/images/cookbook.vi.png)
 
@@ -112,16 +112,18 @@ open-harness plugins validate .\ghichu
 open-harness plugins pack .\ghichu
 ```
 
-[Hướng dẫn plugin](docs/plugins.md) · [Kết nối dịch vụ](docs/connections.md)
+[Hướng dẫn plugin](docs/plugins.md) · [Dùng MCP server](docs/mcp-client.md) · [Kết nối dịch vụ](docs/connections.md)
 
 ### Chọn model quyết định
 
-Agent dùng một model nhỏ để hiểu bạn đang yêu cầu gì. Bạn đổi được model này, và đo thử trong **Cookbook → Phòng thử**:
+Trước khi làm, Agent xác định bạn đang yêu cầu gì. Model chat chạy trên máy từ 7B trở lên tự làm việc này, còn lại thì một model nhỏ làm. Bạn đổi được model nhỏ đó, và đo thử trong **Cookbook → Phòng thử**:
 
-| Model | Chọn đúng việc, trên 84 câu | Thời gian mỗi câu trên CPU |
+| Model | Chọn đúng việc, trên 84 câu | Thời gian mỗi câu |
 | --- | --- | --- |
-| `granite4:3b` (mặc định) | 66 | 4–5 s |
-| Kev 4B (plugin) | 82 | 1,7 s |
+| `qwen3.5:9b` làm model chat | 82 | 0,8 s, GPU |
+| Qwen3-VL 8B làm model chat | 77 | 0,6 s, GPU |
+| `granite4:3b` | 66 | 4–5 s, CPU |
+| Kev 4B (plugin) | 82 | 1,7 s, CPU |
 
 Bộ câu do nhóm tự viết, phần lớn bằng tiếng Việt, nên đây là so sánh trong app chứ không phải benchmark chung. [Chi tiết](docs/agent-web.md)
 

@@ -1,10 +1,12 @@
 //! Where a model runs. Only models on this machine see raw text.
 
+/// Model prefixes of remote providers (`harness_core::providers::PROVIDERS`): always online.
+/// `local-server:` is not one: only an address of this machine is accepted under that name
+/// (`harness_core::providers::server`).
+pub const REMOTE_PREFIXES: &[&str] = &["chatgpt:", "opencode:", "openai:", "openrouter:", "remote-server:"];
+
 /// A model is online when it is reached through a non-loopback endpoint, is an Ollama cloud
 /// model (`name:tag-cloud`, `name:cloud`), or is a hosted provider (`chatgpt:`).
-/// Model prefixes of remote providers (`harness_core::providers::PROVIDERS`): always online.
-pub const REMOTE_PREFIXES: &[&str] = &["chatgpt:", "opencode:", "openai:", "openrouter:"];
-
 pub fn is_online(model: &str, endpoint: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
     REMOTE_PREFIXES.iter().any(|prefix| model.starts_with(prefix)) || model.ends_with("-cloud") || model.ends_with(":cloud") || !is_loopback(endpoint)
@@ -37,6 +39,9 @@ mod tests {
         assert!(is_online("gpt-oss:120b-cloud", local));
         assert!(is_online("Kimi-K2:Cloud", local));
         assert!(is_online("chatgpt:gpt-5", local));
+        assert!(is_online("remote-server:qwen3", local));
+        assert!(!is_online("local-server:Qwen/Qwen3-8B", local));
+        assert!(is_online("local-server:gpt-oss:120b-cloud", local), "Ollama's own /v1 passes cloud models on");
         assert!(is_online("qwen3:8b", "https://ollama.example.com"));
         assert!(is_online("qwen3:8b", "http://127.0.0.1.example.com"));
         assert!(is_online("qwen3:8b", "http://user@10.0.0.5:11434"));

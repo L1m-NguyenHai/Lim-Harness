@@ -26,9 +26,18 @@ const KEY_NAME: &str = "OpenHarness/DatabaseKey";
 /// Opens (creating if needed) an encrypted database, converting a plain one first.
 pub fn open(path: &Path) -> Result<Connection, String> {
     let key = key()?;
+    // A conversion that stopped between its two renames left only the plain file, moved aside.
+    let moved = sibling(path, ".plain");
+    if moved.exists() && !path.exists() {
+        std::fs::rename(&moved, path).map_err(|e| format!("Không khôi phục được {}: {e}", path.display()))?;
+    }
     let fresh = std::fs::metadata(path).map_or(true, |m| m.len() == 0);
     let connection = keyed(Connection::open(path).map_err(error)?, &key)?;
     if fresh || readable(&connection) {
+        // The encrypted copy is in place: the plain one of a stopped conversion can go.
+        if !fresh && moved.exists() {
+            remove_plain(&moved)?;
+        }
         return Ok(connection);
     }
     drop(connection);
@@ -92,14 +101,30 @@ fn encrypt_in_place(plain: Connection, path: &Path, key: &str) -> Result<(), Str
     plain.query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(())).map_err(|e| format!("Không mã hoá được DB: {e}"))?;
     plain.execute_batch(&format!("PRAGMA encrypted.user_version = {version}; DETACH DATABASE encrypted;")).map_err(error)?;
     drop(plain);
-    for suffix in ["", "-wal", "-shm"] {
-        let file = sibling(path, suffix);
-        if file.exists() {
-            overwrite(&file);
-            std::fs::remove_file(&file).map_err(|e| format!("Không xoá được bản chưa mã hoá {}: {e}", file.display()))?;
-        }
+    // The plain file is moved aside before anything is overwritten: when the app or the CLI still
+    // has it open, Windows refuses the move and the data stays as it was. A stop after the move is
+    // undone by `open`.
+    let moved = sibling(path, ".plain");
+    std::fs::rename(path, &moved).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("Chưa mã hoá được DB, dữ liệu vẫn nguyên. Đóng app và CLI đang mở rồi thử lại: {e}")
+    })?;
+    for suffix in ["-wal", "-shm"] {
+        remove_plain(&sibling(path, suffix))?;
     }
-    std::fs::rename(&temp, path).map_err(|e| format!("Không thay được DB bằng bản đã mã hoá: {e}"))
+    if let Err(e) = std::fs::rename(&temp, path) {
+        let _ = std::fs::rename(&moved, path);
+        return Err(format!("Không thay được DB bằng bản đã mã hoá: {e}"));
+    }
+    remove_plain(&moved)
+}
+
+fn remove_plain(file: &Path) -> Result<(), String> {
+    if file.exists() {
+        overwrite(file);
+        std::fs::remove_file(file).map_err(|e| format!("Không xoá được bản chưa mã hoá {}: {e}", file.display()))?;
+    }
+    Ok(())
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -314,9 +339,40 @@ mod tests {
         assert_eq!((x.as_str(), version), ("CANARY-STORE-OLD", 7));
         drop(db);
         assert!(is_encrypted(&file));
-        for name in ["old.sqlite3", "old.sqlite3-wal", "old.sqlite3.encrypting"] {
+        for name in ["old.sqlite3", "old.sqlite3-wal", "old.sqlite3.encrypting", "old.sqlite3.plain"] {
             assert!(!contains(&dir.join(name), b"CANARY-STORE-OLD"), "{name}");
         }
+    }
+
+    fn plain_database(file: &Path) -> rusqlite::Connection {
+        let plain = rusqlite::Connection::open(file).unwrap();
+        plain.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(x TEXT); INSERT INTO t VALUES ('kept');").unwrap();
+        plain
+    }
+
+    /// The old app still had the database open: its file was zeroed before the delete failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_database_open_elsewhere_is_not_damaged_by_the_conversion() {
+        let file = temp("busy").join("busy.sqlite3");
+        let other = plain_database(&file);
+        assert!(open(&file).is_err());
+        let x: String = other.query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(x, "kept");
+        drop(other);
+        let x: String = open(&file).unwrap().query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(x, "kept");
+    }
+
+    /// Stopped between the two renames: the next start must not begin with an empty database.
+    #[test]
+    fn a_stopped_conversion_goes_on_at_the_next_open() {
+        let file = temp("stopped").join("stopped.sqlite3");
+        drop(plain_database(&file));
+        std::fs::rename(&file, sibling(&file, ".plain")).unwrap();
+        let x: String = open(&file).unwrap().query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(x, "kept");
+        assert!(is_encrypted(&file) && !sibling(&file, ".plain").exists());
     }
 
     #[test]

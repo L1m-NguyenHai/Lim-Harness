@@ -4,7 +4,7 @@
 //! kept for this process only and renewed from the refresh token.
 use harness_core::{
     ollama::Ollama,
-    providers::{self, catalog, chatgpt, Backend, Login, Provider, RemoteModel, PROVIDERS},
+    providers::{self, catalog, chatgpt, server::{self, Server}, Backend, Login, Provider, RemoteModel, PROVIDERS},
 };
 use harness_plugins::secrets::{SecretStore, SystemSecrets};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,8 @@ use tokio::sync::Mutex;
 
 pub const HELP: &str = "\
 Nhà cung cấp model (ngoài Ollama trên máy):
-  open-harness connect [PROVIDER]                 Kết nối: chatgpt, opencode, openai, openrouter
+  open-harness connect [PROVIDER]                 Kết nối: chatgpt, opencode, openai, openrouter,
+                                                  local-server, remote-server (vLLM, LM Studio, llama.cpp)
   open-harness providers                          Xem nhà cung cấp và trạng thái kết nối
   open-harness providers models PROVIDER          Xem model của một nhà cung cấp
   open-harness providers test PROVIDER            Gửi một câu thử
@@ -63,10 +64,16 @@ impl Accounts {
         self.get("chatgpt", "account").and_then(|text| serde_json::from_str(&text).ok())
     }
 
+    /// The address (and key) typed for a server entry; the desktop app reads the same one.
+    fn server(&self, provider: &Provider) -> Option<Server> {
+        self.get(provider.id, "server").and_then(|text| serde_json::from_str(&text).ok())
+    }
+
     pub fn connected(&self, provider: &Provider) -> bool {
         match provider.login {
             Login::ApiKey => self.get(provider.id, "apiKey").is_some(),
             Login::ChatGpt => self.get("chatgpt", "refresh").is_some(),
+            Login::Server => self.server(provider).is_some(),
         }
     }
 
@@ -75,6 +82,7 @@ impl Accounts {
         match (provider.login, self.connected(provider)) {
             (Login::ChatGpt, true) => format!("đã kết nối · {}", self.account().and_then(|a| a.email).unwrap_or_else(|| "tài khoản ChatGPT".into())),
             (Login::ApiKey, true) => "đã kết nối · API key".into(),
+            (Login::Server, true) => format!("đã kết nối · {}", self.server(provider).map(|s| s.base).unwrap_or_default()),
             _ => "chưa kết nối".into(),
         }
     }
@@ -95,7 +103,7 @@ impl Accounts {
             }
             return Ok(());
         }
-        self.secrets.delete(&secret(provider.id, "apiKey"))
+        self.secrets.delete(&secret(provider.id, if provider.login == Login::Server { "server" } else { "apiKey" }))
     }
 
     fn host_id(&self) -> Result<String, String> {
@@ -155,30 +163,49 @@ impl Accounts {
         match provider.login {
             Login::ChatGpt => self.chatgpt_token().await,
             Login::ApiKey => self.get(provider.id, "apiKey").ok_or_else(|| format!("Chưa kết nối {}. Chạy /connect.", provider.name)),
+            Login::Server => Ok(self.saved(provider)?.key.unwrap_or_default()),
         }
     }
 
+    fn saved(&self, provider: &Provider) -> Result<Server, String> {
+        self.server(provider).ok_or_else(|| format!("Chưa kết nối {}. Chạy /connect.", provider.name))
+    }
+
     pub async fn models(&self, provider: &Provider) -> Result<Vec<RemoteModel>, String> {
+        if provider.login == Login::Server {
+            return server::list(&server::client(provider)?, provider, &self.saved(provider)?).await;
+        }
         let token = match provider.login {
             Login::ChatGpt => Some(self.token(provider).await?),
-            Login::ApiKey => self.get(provider.id, "apiKey"),
+            _ => self.get(provider.id, "apiKey"),
         };
         catalog::list(&providers::client()?, provider, token.as_deref()).await
     }
 
     /// The backend a turn with `model` talks to: Ollama, or a connected provider.
     pub async fn backend<'a>(&self, ollama: &'a Ollama, model: &str) -> Result<Backend<'a>, String> {
-        let Some((provider, _)) = providers::split(model) else {
+        let Some((provider, name)) = providers::split(model) else {
             return Ok(Backend::Ollama(ollama));
         };
+        if provider.login == Login::Server {
+            let server = self.saved(provider)?;
+            let route = server::route(provider, &server, name)?;
+            return Ok(Backend::Remote { client: server::client(provider)?, route, token: server.key.unwrap_or_default() });
+        }
         let token = self.token(provider).await?;
         let client = providers::client()?;
         let route = catalog::route(&client, model, Some(&token)).await?;
         Ok(Backend::Remote { client, route, token })
     }
 
-    /// Checks a key with the provider, then keeps it.
+    /// Checks a key with the provider, then keeps it. For a server: its address, then a space
+    /// and the key when it wants one.
     pub async fn connect_key(&self, provider: &Provider, key: &str) -> Result<(), String> {
+        if provider.login == Login::Server {
+            let (address, key) = key.trim().split_once(char::is_whitespace).unwrap_or((key.trim(), ""));
+            let server = server::connect(provider, address, key).await?;
+            return self.secrets.set(&secret(provider.id, "server"), &serde_json::to_string(&server).map_err(|e| e.to_string())?);
+        }
         let key = key.trim();
         if key.len() < 8 || key.len() > 400 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err("API key không hợp lệ.".into());
@@ -317,6 +344,12 @@ async fn connect_one(accounts: &Accounts, provider: &Provider) -> Result<u8, Str
             accounts.connect_key(provider, &key).await?;
             println!("Đã lưu API key {} vào Credential Manager.", provider.name);
         }
+        Login::Server => {
+            eprintln!("{}", provider.hint);
+            let typed = read_secret_line("Địa chỉ (ví dụ http://127.0.0.1:8000/v1), thêm dấu cách và API key nếu máy chủ cần: ")?;
+            accounts.connect_key(provider, &typed).await?;
+            println!("Đã lưu {} vào Credential Manager.", provider.name);
+        }
     }
     let models = accounts.models(provider).await?;
     println!("{} model. Xem: open-harness providers models {}", models.len(), provider.id);
@@ -331,7 +364,8 @@ mod tests {
     #[test]
     fn every_provider_prefix_goes_through_the_privacy_filter() {
         for p in PROVIDERS {
-            assert!(harness_privacy::is_online(&format!("{}:x", p.id), harness_core::ollama::BASE), "{}", p.id);
+            // The one exception only accepts an address of this machine.
+            assert_eq!(harness_privacy::is_online(&format!("{}:x", p.id), harness_core::ollama::BASE), p.id != server::LOCAL, "{}", p.id);
         }
         assert!(!harness_privacy::is_online("qwen3.5:4b", harness_core::ollama::BASE));
     }
@@ -350,6 +384,27 @@ mod tests {
         assert!(!accounts.connected(zen));
         assert!(accounts.token(zen).await.unwrap_err().contains("/connect"));
         assert!(accounts.connect_key(zen, "short").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_server_is_kept_with_its_address_and_key() {
+        let store = Arc::new(MemorySecrets::default());
+        let accounts = Accounts::with(store.clone());
+        let ollama = Ollama::new().unwrap();
+        let local = providers::provider(server::LOCAL).unwrap();
+        let save = |base: &str, key: Option<&str>| {
+            let server = Server { base: base.into(), key: key.map(str::to_string) };
+            store.set("OpenHarness/Providers/local-server/server", &serde_json::to_string(&server).unwrap()).unwrap();
+        };
+        assert!(accounts.backend(&ollama, "local-server:qwen3").await.err().unwrap().contains("/connect"));
+        save("http://127.0.0.1:8000/v1", None);
+        let Backend::Remote { route, token, .. } = accounts.backend(&ollama, "local-server:Qwen/Qwen3-8B").await.unwrap() else { panic!("not a server") };
+        assert_eq!((route.base.as_str(), route.model.as_str(), token.as_str()), ("http://127.0.0.1:8000/v1", "Qwen/Qwen3-8B", ""));
+        save("https://gpu.example.com/v1", Some("k"));
+        assert!(accounts.backend(&ollama, "local-server:qwen3").await.is_err(), "an unmasked model never goes to another machine");
+        assert!(accounts.connect_key(local, "http://192.168.1.9:8000").await.unwrap_err().contains("Máy chủ khác"));
+        accounts.logout(local).await.unwrap();
+        assert!(!accounts.connected(local));
     }
 
     #[tokio::test]

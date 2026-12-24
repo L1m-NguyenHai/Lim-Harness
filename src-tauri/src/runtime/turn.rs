@@ -40,7 +40,7 @@ pub async fn start_turn(
     let model_guard = if cloud.is_none() { Some(state.foreground_read().await?) } else { None };
     let (context_size, settings) = state.store.session_config(&session_id)?;
     // Memory writing reads the turn again with a model; that stays on this machine.
-    let memory_target = if !crate::privacy::online(&model) { crate::memory_runtime::capture_target(&state)? } else { None };
+    let memory_target = if crate::privacy::on_ollama(&model) { crate::memory_runtime::capture_target(&state)? } else { None };
     // Message size in bytes: what the window can hold (~3 bytes/token), capped at 8.000.
 
     let maximum = if cloud.is_some() { 8000 } else { message_limit_bytes(context_size, &settings) };
@@ -534,6 +534,7 @@ async fn generate_with(
     }
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
+    crate::agent::agents::check_project(settings)?;
     let agent = crate::agent::agents::select(settings);
     // An online model gets the project's rules in the system prompt. A small local one skipped
     // some of them there, behind the tools; right after the question it follows them.
@@ -675,7 +676,8 @@ async fn generate_with(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some());
+        let mut tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some(), crate::webext::tabs::wish(question_without_attachment(text)).is_some());
+        offer_skills(settings, &mut tools);
         if let Some(note) = continuation {
             history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
             history.push(json!({"role":"user","content":note}));

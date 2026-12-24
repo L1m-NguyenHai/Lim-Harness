@@ -7,6 +7,7 @@ mod leak_eval;
 mod memory;
 mod mcp;
 mod plugins;
+mod project;
 mod store;
 mod tasks;
 mod tui;
@@ -39,6 +40,8 @@ Open Harness CLI v0.1
   open-harness memory …                            Bộ nhớ dùng chung với app (xem memory --help)
   open-harness mcp [--allow-write]                 MCP server qua stdio cho agent khác
   open-harness rules [on|off]                      Xem, dùng hoặc bỏ AGENTS.md của workspace
+  open-harness project [on|off]                    Xem, dùng hoặc bỏ agent và skill của workspace
+  open-harness run --agent ID …                    Chạy với một agent của workspace
   open-harness privacy …                           Bộ lọc cho model online (xem privacy --help)
   open-harness connect [PROVIDER]                  Kết nối ChatGPT, OpenCode Zen… (xem providers --help)
 ";
@@ -47,6 +50,7 @@ struct Args {
     workspace: Option<String>,
     model: Option<String>,
     theme: Option<String>,
+    agent: Option<String>,
     command: Vec<String>,
 }
 
@@ -55,12 +59,14 @@ fn parse() -> Result<Args, String> {
     let mut workspace = None;
     let mut model = None;
     let mut theme = None;
+    let mut agent = None;
     let mut command = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--workspace" => workspace = Some(args.next().ok_or("Thiếu giá trị --workspace.")?),
             "--model" => model = Some(args.next().ok_or("Thiếu giá trị --model.")?),
             "--theme" => theme = Some(args.next().ok_or("Thiếu giá trị --theme (dark, light, auto).")?),
+            "--agent" => agent = Some(args.next().ok_or("Thiếu giá trị --agent.")?),
             "--" => {
                 command.push(arg);
                 command.extend(args);
@@ -73,6 +79,7 @@ fn parse() -> Result<Args, String> {
         workspace,
         model,
         theme,
+        agent,
         command,
     })
 }
@@ -169,7 +176,9 @@ async fn one_shot(
     model: &str,
     prompt: &str,
     jsonl: bool,
+    agent: Option<&str>,
 ) -> Result<u8, String> {
+    let agent = agent.map(|id| project::Picked::find(root, id)).transpose()?;
     let (tx, mut rx) = mpsc::channel(24);
     let shield = privacy::shield();
     let online = privacy::online(model);
@@ -186,7 +195,10 @@ async fn one_shot(
     if let Some(notice) = rules::notice(root) {
         eprintln!("{notice} Xem bằng open-harness rules.");
     }
-    let project = rules::for_turn(root, online);
+    if let Some(notice) = project::notice(root) {
+        eprintln!("{notice} Xem bằng open-harness project.");
+    }
+    let project = project::with_skills(rules::for_turn(root, online), root, online, agent.as_ref());
     let accounts = connect::Accounts::system();
     let backend = accounts.backend(ollama, model).await?;
     let job = engine::generate(
@@ -202,6 +214,7 @@ async fn one_shot(
             shield: online.then_some((&shield, "run")),
             memory: hits,
             rules: &project,
+            agent: agent.as_ref(),
         },
         tx,
     );
@@ -285,6 +298,10 @@ struct Interactive {
     shown: u64,
     /// The AGENTS.md text last printed by `/rules`; only that text can be allowed.
     rules_shown: Option<String>,
+    /// The same for `/project`.
+    project_shown: Option<String>,
+    /// The project's agent picked with `/agent`.
+    agent: Option<String>,
 }
 
 impl Interactive {
@@ -342,6 +359,7 @@ impl Interactive {
         if text.trim().is_empty() || text.len() > 8000 {
             return Err("Nhập yêu cầu từ 1 đến 8.000 byte UTF-8.".into());
         }
+        let agent = self.agent.as_deref().map(|id| project::Picked::find(&self.root, id)).transpose()?;
         let was_unset = self.model.is_empty();
         self.model = choose(&self.ollama, Some(&self.model)).await?;
         if was_unset {
@@ -371,6 +389,12 @@ impl Interactive {
             steps.push(rules::USED.into());
             let _ = ui.send(Update::Activity(rules::USED.into())).await;
         }
+        let project = project::with_skills(project, &self.root, online, agent.as_ref());
+        if let Some(agent) = &agent {
+            let label = format!("Agent của dự án: {}", agent.name());
+            steps.push(label.clone());
+            let _ = ui.send(Update::Activity(label)).await;
+        }
         let id = self.store.begin(&self.session, &self.model, &text)?;
         let started = Instant::now();
         let mut speed = 0.0;
@@ -392,6 +416,7 @@ impl Interactive {
                     shield: online.then_some((&self.shield, self.session.as_str())),
                     memory: recalled.as_ref().map_or(&[][..], |(_, hits)| hits.as_slice()),
                     rules: &project,
+                    agent: agent.as_ref(),
                 },
                 tx,
             );
@@ -429,7 +454,8 @@ impl Interactive {
                             let text = safe_terminal(&text);
                             output.push_str(&text);
                             if written.elapsed() >= Duration::from_millis(750) {
-                                self.store.checkpoint(&id, &output)?;
+                                // The answer is written whole at the end; a missed copy is not a failure.
+                                let _ = self.store.checkpoint(&id, &output);
                                 written = Instant::now();
                             }
                             if ui.send(Update::Delta(text)).await.is_err() { break (Exit::Quit, "interrupted", None); }
@@ -446,8 +472,10 @@ impl Interactive {
                             let _ = ui.send(Update::Metrics { context_tokens, tokens_per_sec }).await;
                         }
                         Some(Event::Masked(report, sent)) => {
-                            self.store.save_sent(&id, &sent)?;
-                            self.store.log_privacy(&self.model, &report)?;
+                            // Not `?`: that would leave the turn marked as running, and the session busy.
+                            if let Err(error) = self.store.save_sent(&id, &sent).and_then(|()| self.store.log_privacy(&self.model, &report)) {
+                                break (Exit::Finished, "error", Some(error));
+                            }
                             if report.total() > 0 {
                                 let label = format!("Đã che trước khi gửi: {}", report.summary());
                                 if !steps.contains(&label) { steps.push(label.clone()); }
@@ -543,6 +571,25 @@ impl Interactive {
                 let rows = rules::panel(&self.root, allowed, &mut self.rules_shown)?;
                 let _ = ui.send(Update::Panel { command: "/rules".into(), rows }).await;
             }
+            Command::Project(allowed) => {
+                let rows = project::panel(&self.root, allowed, &mut self.project_shown)?;
+                let _ = ui.send(Update::Panel { command: "/project".into(), rows }).await;
+            }
+            Command::Agent(id) => match id.as_deref() {
+                None => {
+                    let rows = project::agents_panel(&self.root, self.agent.as_deref());
+                    let _ = ui.send(Update::Panel { command: "/agent".into(), rows }).await;
+                }
+                Some("off") => {
+                    self.agent = None;
+                    let _ = ui.send(Update::Notice("Không dùng agent của dự án.".into())).await;
+                }
+                Some(id) => {
+                    let agent = project::Picked::find(&self.root, id)?;
+                    let _ = ui.send(Update::Notice(format!("Đang dùng agent {} của dự án. /agent off để bỏ.", agent.name()))).await;
+                    self.agent = Some(id.to_string());
+                }
+            },
             Command::Models => {
                 // Ollama on this machine, then every connected provider; one that fails is named.
                 let mut rows: Vec<(String, String)> = match self.ollama.answering_model_names().await {
@@ -575,8 +622,8 @@ impl Interactive {
             }
             Command::Connect(id) => {
                 let Some(provider) = harness_core::providers::provider(&id) else { return Ok(true) };
-                if provider.login == harness_core::providers::Login::ApiKey {
-                    let _ = ui.send(Update::AskKey { provider: id, title: provider.name.into() }).await;
+                if provider.login != harness_core::providers::Login::ChatGpt {
+                    let _ = ui.send(Update::AskKey { provider: id, title: provider.name.into(), server: provider.login == harness_core::providers::Login::Server }).await;
                     return Ok(true);
                 }
                 let _ = ui.send(Update::Working("Đang chờ đăng nhập ChatGPT trong trình duyệt · Ctrl+C huỷ".into())).await;
@@ -611,13 +658,13 @@ impl Interactive {
             }
             Command::ConnectKey { provider, key } => {
                 let Some(provider) = harness_core::providers::provider(&provider) else { return Ok(true) };
-                let _ = ui.send(Update::Working(format!("Kiểm tra API key {}", provider.name))).await;
+                let _ = ui.send(Update::Working(format!("Kiểm tra {}", provider.name))).await;
                 let result = self.accounts.connect_key(provider, &key).await;
                 drop(key);
                 let _ = ui.send(Update::Done).await;
                 match result {
                     Ok(()) => {
-                        let _ = ui.send(Update::Notice(format!("Đã kết nối {} (key lưu trong Credential Manager). Chọn model:", provider.name))).await;
+                        let _ = ui.send(Update::Notice(format!("Đã kết nối {} (lưu trong Credential Manager). Chọn model:", provider.name))).await;
                         self.provider_models(provider, ui).await;
                     }
                     Err(error) => { let _ = ui.send(Update::Notice(safe_terminal(&error))).await; }
@@ -828,8 +875,14 @@ async fn interactive(
         bot: None,
         shown: 0,
         rules_shown: None,
+        project_shown: None,
+        agent: None,
     };
-    let project_notice = rules::notice(&app.root);
+    // One line at the bottom of the screen, so both are told together.
+    let waiting: Vec<String> = [(rules::notice(&app.root), "/rules"), (project::notice(&app.root), "/project")]
+        .into_iter()
+        .filter_map(|(notice, command)| Some(format!("{} Gõ {command} để xem.", notice?)))
+        .collect();
     ui.load(app.load()?);
     let (tx, mut commands) = mpsc::channel(20);
     let (updates, rx) = mpsc::channel(48);
@@ -839,8 +892,8 @@ async fn interactive(
         if let Ok(listeners) = tokio::task::spawn_blocking(plugins::listeners).await {
             let _ = updates.send(Update::Listeners(listeners)).await;
         }
-        if let Some(notice) = project_notice {
-            let _ = updates.send(Update::Notice(format!("{notice} Gõ /rules để xem."))).await;
+        if !waiting.is_empty() {
+            let _ = updates.send(Update::Notice(waiting.join(" "))).await;
         }
         let mut look = tokio::time::interval(Duration::from_secs(2));
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -915,6 +968,7 @@ async fn app() -> Result<u8, String> {
         }
         ["cookbook", rest @ ..] => cookbook::command(rest, &root(args.workspace.as_deref())?, &ollama).await,
         ["rules", rest @ ..] => rules::command(rest, &root(args.workspace.as_deref())?),
+        ["project", rest @ ..] => project::command(rest, &root(args.workspace.as_deref())?),
         ["privacy", rest @ ..] => privacy::command(rest, &root(args.workspace.as_deref())?).await,
         ["connect" | "providers", ..] if cmd.iter().any(|a| matches!(*a, "--help" | "-h" | "help")) => {
             print!("{}", connect::HELP);
@@ -987,7 +1041,7 @@ async fn app() -> Result<u8, String> {
                 Store::open(&root)?.model()?
             };
             let name = choose(&ollama, model.as_deref()).await?;
-            one_shot(&ollama, &root, &name, &prompt, jsonl).await
+            one_shot(&ollama, &root, &name, &prompt, jsonl, args.agent.as_deref()).await
         }
         [] | ["chat"] => interactive(ollama, root(args.workspace.as_deref())?, args.model, args.theme).await,
         _ => Err("Lệnh không hợp lệ. Dùng open-harness --help.".into()),

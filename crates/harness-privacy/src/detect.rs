@@ -101,7 +101,7 @@ impl Default for RegexDetector {
 }
 impl RegexDetector {
     pub fn new() -> Self {
-        let table: [(Kind, &str, fn(&str) -> bool); 15] = [
+        let table: [(Kind, &str, fn(&str) -> bool); 16] = [
             (
                 Kind::Secret,
                 r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
@@ -114,8 +114,15 @@ impl RegexDetector {
             ),
             (
                 Kind::Password,
-                r#"(?i)\b(?:password|passwd|pwd|mật khẩu|mat khau|api[_ -]?key|access[_ -]?token|(?:discord\s+)?bot[_ -]?token|client[_ -]?secret)\s*(?:là|la|is|:|=)\s*["'`]?([^\s"'`]{4,})"#,
+                // The name may be part of a longer one (`DB_PASSWORD=`) or quoted (`"password": "…"`).
+                r#"(?i)(?:password|passwd|pwd|mật khẩu|mat khau|api[_ -]?key|access[_ -]?(?:token|key)|bot[_ -]?token|client[_ -]?secret|secret[_ -]?key)["'`]?\s*(?:(?:là|la|is)\s*[:=]?|[:=])\s*["'`]?([^\s"'`]{4,})"#,
                 any,
+            ),
+            // "mật khẩu wifi nhà tôi là …": words in between, so the value must look like a password.
+            (
+                Kind::Password,
+                r#"(?i)(?:password|passwd|mật khẩu|mat khau|api[_ -]?key)[ \t][^\n.,;:=?!"'`]{1,40}?(?:[ \t](?:là|la|is)[ \t]*[:=]?|[:=])[ \t]*["'`]?([^\s"'`]{6,})"#,
+                passwordlike,
             ),
             (
                 Kind::Email,
@@ -225,6 +232,13 @@ fn identifiers(text: &str) -> Vec<std::ops::Range<usize>> {
 fn any(_: &str) -> bool {
     true
 }
+/// Letters mixed with digits, and not the name of an algorithm ("… hashing is argon2id").
+fn passwordlike(value: &str) -> bool {
+    let lower = value.to_lowercase();
+    value.chars().any(char::is_alphabetic)
+        && value.chars().any(|c| c.is_ascii_digit())
+        && !["sha", "argon", "md5", "base64", "bcrypt", "scrypt", "pbkdf2", "aes", "http"].iter().any(|name| lower.starts_with(name))
+}
 
 fn octets(value: &str) -> Option<[u8; 4]> {
     let parts: Vec<u8> = value.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
@@ -297,6 +311,20 @@ mod tests {
         assert_eq!(kinds("Gọi 0912 345 678"), [(Kind::Phone, "0912 345 678".into())]);
         assert_eq!(kinds("mail an@example.test"), [(Kind::Email, "an@example.test".into())]);
         assert_eq!(kinds("mật khẩu: fictional-pass"), [(Kind::Password, "fictional-pass".into())]);
+        for (text, value) in [
+            ("mật khẩu là: abc12345", "abc12345"),
+            ("mật khẩu facebook của tôi là Abc@12345", "Abc@12345"),
+            ("mat khau wifi nha minh: hoa2024xyz", "hoa2024xyz"),
+            (r#"{"password": "hunter22"}"#, "hunter22"),
+            ("DB_PASSWORD=s3cretvalue", "s3cretvalue"),
+            ("export MY_API_KEY=abcd-efgh", "abcd-efgh"),
+            ("AWS_SECRET_ACCESS_KEY = wJalrXUtnFEMI", "wJalrXUtnFEMI"),
+        ] {
+            assert_eq!(kinds(text), [(Kind::Password, value.into())], "{text}");
+        }
+        for text in ["mật khẩu của trang này là gì vậy", "mật khẩu nên dài tối thiểu là 12 ký tự", "password hashing here is argon2id", "đổi mật khẩu facebook như thế nào"] {
+            assert!(kinds(text).is_empty(), "{text}");
+        }
         assert_eq!(kinds("key sk-ant-abcdefghijklmnopqrstuvwxyz")[0].0, Kind::Secret);
         assert_eq!(kinds("CCCD 012345678901")[0].0, Kind::Cccd);
         assert!(kinds("mã đơn 10123456789012345").is_empty(), "long numbers are not phones");

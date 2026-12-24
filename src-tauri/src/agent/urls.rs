@@ -77,7 +77,7 @@ pub fn grounded_url(raw: &str, seen: &str) -> bool {
 /// of open tabs: offering the song already playing made the model reopen it).
 pub fn ungrounded(tool: &str, args: &Value, seen: &str) -> Option<String> {
     let url = arg(args, "url");
-    if !matches!(tool, "browser_open" | "fetch_url") || url.is_empty() || grounded_url(url, seen) {
+    if !matches!(tool, "browser_open" | "fetch_url" | "tab_open") || url.is_empty() || grounded_url(url, seen) {
         return None;
     }
     let wanted = host_of(url);
@@ -101,10 +101,53 @@ pub fn ungrounded(tool: &str, args: &Value, seen: &str) -> Option<String> {
     Some(format!("URL {url} không có trong kết quả tra cứu hay lời người dùng (có vẻ là URL tự đoán hoặc lấy từ câu trả lời cũ) nên không mở. Đừng thử lại URL này. {suggestion}"))
 }
 
-/// Links in the answer that no tool returned and the user did not write: the model made them up,
-/// so the app flags them instead of letting a fake address look verified.
+/// The address the user gave in their message: a full URL first, else a bare domain.
 pub fn supplied_url(text: &str) -> Option<String> {
-    url_pattern().find(text).map(|m| m.as_str().trim_end_matches(['.', ',', ';', '!', '?']).to_string())
+    url_pattern()
+        .find(text)
+        .map(|m| m.as_str().trim_end_matches(['.', ',', ';', '!', '?']).to_string())
+        .or_else(|| bare_addresses(text).into_iter().next().map(String::from))
+}
+
+/// Endings that make "name.ending" a domain when typed without https://. Endings that are more
+/// often a file, a field or a version of something (rs, py, sh, md, pl, id, in, info, name) are
+/// left out: those addresses need "www." or "https://".
+const DOMAIN_ENDINGS: &[&str] = &[
+    "com", "net", "org", "edu", "gov", "mil", "int", "biz", "io", "ai", "dev", "app", "co", "me", "tv", "gg", "xyz", "site", "online", "store", "shop", "blog", "news", "cloud", "tech", "wiki",
+    "vn", "us", "uk", "eu", "de", "fr", "es", "it", "nl", "be", "ch", "at", "se", "no", "dk", "fi", "pt", "ie", "cz", "gr", "ru", "ua", "tr", "il", "jp", "kr", "cn", "tw", "hk", "sg", "th", "my", "ph", "au", "nz", "ca", "br", "mx",
+];
+
+/// Technologies written like a domain.
+const NOT_DOMAINS: &[&str] = &["asp.net", "ado.net", "vb.net", "ml.net", "socket.io"];
+
+/// Addresses written without a scheme ("vnexpress.net", "github.com/a/b"), as https:// URLs. Only
+/// for the user's own words: a domain that merely occurs in a tool result is no link to open.
+fn bare_addresses(text: &str) -> Vec<reqwest::Url> {
+    let pattern = Regex::new(r#"([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)(?::\d{1,5})?(?:[/?#][^\s<>()\[\]"'`*|]*)?"#).expect("valid domain pattern");
+    let text = url_pattern().replace_all(text, " ");
+    pattern
+        .captures_iter(&text)
+        .filter_map(|found| {
+            let (whole, host) = (found.get(0)?, found[1].to_lowercase());
+            // Part of an e-mail address, a file path, a call or a longer word.
+            let before = text[..whole.start()].chars().next_back();
+            let after = text[whole.end()..].chars().next();
+            if before.is_some_and(|c| c.is_alphanumeric() || "@._-+/\\=&%$#~".contains(c)) || after.is_some_and(|c| c.is_alphanumeric() || "@_-+(\\=".contains(c)) {
+                return None;
+            }
+            let ending = host.rsplit('.').next()?;
+            let explicit = host.strip_prefix("www.").is_some_and(|rest| rest.contains('.')) && ending.len() >= 2 && ending.chars().all(|c| c.is_ascii_alphabetic());
+            if NOT_DOMAINS.contains(&host.as_str()) || !(explicit || DOMAIN_ENDINGS.contains(&ending)) {
+                return None;
+            }
+            reqwest::Url::parse(&format!("https://{}", whole.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?', '…']))).ok()
+        })
+        .collect()
+}
+
+/// The user typed this address without https:// in their message.
+pub fn typed_by_user(raw: &str, question: &str) -> bool {
+    crate::browser::normalize_url(raw).is_ok_and(|wanted| bare_addresses(question).contains(&wanted))
 }
 
 /// A page of a site open in the in-app browser, so about "the page" the user means ("có thông
@@ -127,8 +170,56 @@ pub fn exact_url_seen(raw: &str, seen: &str) -> bool {
     })
 }
 
+/// Links in the answer that no tool returned and the user did not write: the model made them up,
+/// so the app flags them instead of letting a fake address look verified.
 pub fn unverified_links(answer: &str, seen: &str) -> Vec<String> {
     let pattern = url_pattern();
     let urls = pattern.find_iter(answer).map(|m| m.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?', '…']).to_string());
     unique(urls.filter(|url| !grounded_url(url, seen)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_domains_in_the_message_are_addresses() {
+        for (message, url) in [
+            ("mở trang vnexpress.net", "https://vnexpress.net/"),
+            ("Mở VnExpress.net.", "https://vnexpress.net/"),
+            ("vào www.vnexpress.net, đọc tin", "https://www.vnexpress.net/"),
+            ("mở (vnexpress.net) nhé", "https://vnexpress.net/"),
+            ("trang:tuoitre.com.vn?", "https://tuoitre.com.vn/"),
+            ("xem github.com/a/b!", "https://github.com/a/b"),
+            ("xem github.com/a/b/main.rs", "https://github.com/a/b/main.rs"),
+            ("mở www.rust.rs", "https://www.rust.rs/"),
+            ("gửi a@gmail.com rồi mở vnexpress.net", "https://vnexpress.net/"),
+        ] {
+            assert_eq!(supplied_url(message).as_deref(), Some(url), "{message}");
+            assert!(typed_by_user(url, message), "{message}");
+        }
+        assert!(typed_by_user("vnexpress.net", "mở trang vnexpress.net"));
+        // A full URL is kept as written.
+        assert_eq!(supplied_url("vnexpress.net hay https://example.com").as_deref(), Some("https://example.com"));
+    }
+
+    #[test]
+    fn files_versions_and_emails_are_not_addresses() {
+        for message in [
+            "sửa main.rs và app.py", "mở README.md", "chạy build.sh", "src/site.com", r"C:\web\site.com", "bản 1.2.3", "bản v2.0", "Node.js 20.1",
+            "ASP.NET là gì", "gửi mail cho an@gmail.com", "gửi an.me+tin@mail.example.com", "gửi ten.co@gmail.com", "user.id", "gọi express.app()", "xong.Mở đi", "cửahàng.com",
+        ] {
+            assert_eq!(supplied_url(message), None, "{message}");
+        }
+    }
+
+    #[test]
+    fn only_the_typed_address_is_given() {
+        let message = "mở trang vnexpress.net";
+        for url in ["https://vnexpress.net/tin-bia-dat", "https://vnexpress.net/?id=1", "https://tuoitre.vn/", "https://vnexpress.net.example.com/", "https://m.vnexpress.net/", "http://vnexpress.net/", "https://vnexpress.net:8443/"] {
+            assert!(!typed_by_user(url, message), "{url}");
+        }
+        assert!(!typed_by_user("https://github.com/a/c", "xem github.com/a/b"));
+        assert!(!typed_by_user("https://b.com/", "xem https://a.com/x?u=b.com"));
+    }
 }

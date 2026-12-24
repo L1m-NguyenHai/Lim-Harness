@@ -25,3 +25,18 @@ button.addEventListener("click", async () => {
 });
 
 show(await chrome.runtime.sendMessage({ type: "state" }));
+
+// "Let the model ask": access to every site, granted or taken back here only. The browser shows
+// its own question, which may close this popup; the background page notices the change.
+const EVERY_SITE = { origins: ["http://*/*", "https://*/*"] };
+const access = element("access");
+async function showAccess() {
+  const on = await chrome.permissions.contains(EVERY_SITE);
+  access.textContent = text(on ? "access_off" : "access_on");
+  element("access-note").textContent = text(on ? "access_is_on" : "access_is_off");
+  access.onclick = async () => {
+    await (on ? chrome.permissions.remove(EVERY_SITE) : chrome.permissions.request(EVERY_SITE)).catch(() => false);
+    await showAccess();
+  };
+}
+await showAccess();
