@@ -305,7 +305,8 @@ fn default_model(app: &App, models: &[crate::upstream::Model]) -> String {
 
 pub async fn models(State(app): State<App>, _: Person) -> ApiResult<Response> {
     let models = app.upstream.models().await?;
-    let list: Vec<Value> = models.iter().map(|m| json!({"id": m.id, "name": m.name, "vision": m.vision})).collect();
+    let sees = futures_util::future::join_all(models.iter().map(|m| app.upstream.sees(m))).await;
+    let list: Vec<Value> = models.iter().zip(sees).map(|(m, sees)| json!({"id": m.id, "name": m.name, "vision": sees})).collect();
     Ok(ok(json!({"models": list, "default": default_model(&app, &models)})))
 }
 
@@ -408,11 +409,13 @@ pub async fn send(State(app): State<App>, person: Person, Path(chat): Path<Strin
         return Err(ApiError::bad("The message is empty."));
     }
     let images = app.blocking(move || images.into_iter().map(SentImage::read).collect::<ApiResult<Vec<_>>>()).await?;
-    let model = match model.filter(|m| !m.is_empty()) {
+    let mut model = match model.filter(|m| !m.is_empty()) {
         Some(model) => app.upstream.find(&model).await?,
         None => app.upstream.find(&default_model(&app, &app.upstream.models().await?)).await?,
     };
-    if !images.is_empty() && !model.vision {
+    let sees = app.upstream.sees(&model).await;
+    model.vision = Some(sees);
+    if !images.is_empty() && !sees {
         return Err(ApiError::bad("This model cannot read images. Pick one that can."));
     }
     if !fits(&app, &model, &text, images.len()) {

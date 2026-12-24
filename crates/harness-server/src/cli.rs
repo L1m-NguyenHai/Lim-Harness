@@ -2,7 +2,7 @@
 //! the change by itself.
 use crate::{
     accounts::{Accounts, CODE_LIFE},
-    net, App, Config,
+    check, net, App, Config,
 };
 use chrono::TimeZone;
 use std::path::{Path, PathBuf};
@@ -19,6 +19,8 @@ Open Harness Server
     --model TÊN                Model chọn sẵn cho người dùng
     --cert FILE --key FILE     Chứng chỉ HTTPS (PEM)
     --behind-proxy             Đứng sau proxy HTTPS (proxy phải ghi X-Forwarded-For)
+  open-harness-server check [--upstream URL] [--model TÊN]
+                                                    Thử máy chủ model: kết nối, model, công cụ, ảnh, trả lời
   open-harness-server user add TÊN                  Thêm người, in mã tham gia dùng một lần
   open-harness-server user list                     Xem mọi người
   open-harness-server user disable TÊN              Khoá: ngắt ngay mọi phiên, khoá API và câu trả lời
@@ -26,7 +28,7 @@ Open Harness Server
   open-harness-server user reset TÊN                Cấp mã mới; mật khẩu, phiên và khoá API cũ hết hiệu lực
   open-harness-server activity [N]                  N dòng hoạt động gần nhất (không có nội dung)
 
-Lệnh user và activity cũng nhận --data DIR. Khoá của máy chủ model, nếu cần, đặt trong biến môi trường
+Lệnh check, user và activity cũng nhận --data DIR. Khoá của máy chủ model, nếu cần, đặt trong biến môi trường
 OPEN_HARNESS_UPSTREAM_KEY.
 ";
 
@@ -34,6 +36,7 @@ OPEN_HARNESS_UPSTREAM_KEY.
 pub enum Command {
     Help,
     Serve(Box<Config>),
+    Check { upstream: String, model: Option<String> },
     User { data: PathBuf, action: String, name: String },
     Activity { data: PathBuf, lines: i64 },
 }
@@ -89,6 +92,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     if matches!(words.as_slice(), [] | ["help"]) {
         return Ok(Command::Help);
     }
+    if words[0] == "check" {
+        serve_only.retain(|arg| !["--upstream", "--model"].contains(&arg.as_str()));
+    }
     if words[0] != "serve" && !serve_only.is_empty() {
         return Err(format!("{} chỉ dùng với serve.", serve_only.join(", ")));
     }
@@ -102,6 +108,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             config.check()?;
             Ok(Command::Serve(Box::new(config)))
         }
+        ["check"] => Ok(Command::Check { upstream: config.upstream, model: config.model }),
         ["user", "list"] => Ok(Command::User { data, action: "list".into(), name: String::new() }),
         ["user", action @ ("add" | "disable" | "enable" | "reset"), name @ ..] if !name.is_empty() => Ok(Command::User { data, action: action.to_string(), name: name.join(" ") }),
         ["activity"] => Ok(Command::Activity { data, lines: 50 }),
@@ -154,8 +161,19 @@ async fn asked_to_stop() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+fn upstream_key() -> Option<String> {
+    std::env::var("OPEN_HARNESS_UPSTREAM_KEY").ok().filter(|k| !k.is_empty())
+}
+
+pub async fn check(upstream: &str, model: Option<&str>) -> Result<(), String> {
+    match check::run(upstream, upstream_key().as_deref(), model, &mut |line| println!("{line}")).await {
+        true => Ok(()),
+        false => Err("Chat chưa dùng được.".into()),
+    }
+}
+
 pub async fn serve(mut config: Config) -> Result<(), String> {
-    config.upstream_key = std::env::var("OPEN_HARNESS_UPSTREAM_KEY").ok().filter(|k| !k.is_empty());
+    config.upstream_key = upstream_key();
     let tls = config.tls.as_ref().map(|(cert, key)| net::tls(cert, key)).transpose()?;
     let listener = tokio::net::TcpListener::bind(config.listen).await.map_err(|e| format!("Không nghe được {}: {e}", config.listen))?;
     let scheme = if tls.is_some() { "https" } else { "http" };
@@ -165,6 +183,13 @@ pub async fn serve(mut config: Config) -> Result<(), String> {
     if !app.has_client() {
         println!("Chưa có ứng dụng web ở {}; /api và /v1 vẫn chạy.", web.display());
     }
+    // Asked now, so the first phone does not wait for it.
+    let early = app.clone();
+    tokio::spawn(async move {
+        for model in early.upstream.models().await.iter().flat_map(|models| models.iter()) {
+            early.upstream.sees(model).await;
+        }
+    });
     tokio::select! {
         _ = net::accept(app.clone(), listener, tls) => {}
         _ = asked_to_stop() => app.shut_down().await,

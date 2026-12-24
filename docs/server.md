@@ -22,17 +22,19 @@ Crate `crates/harness-server`, binary `open-harness-server`.
 open-harness-server serve [--data DIR] [--listen 127.0.0.1:8740] [--upstream URL] [--web DIR]
                           [--parallel N] [--context N] [--model NAME]
                           [--cert FILE --key FILE | --behind-proxy]
+open-harness-server check [--upstream URL] [--model NAME]
 open-harness-server user add NAME | list | disable NAME | enable NAME | reset NAME
 open-harness-server activity [N]
 ```
 
-`user` and `activity` take `--data DIR` too. Without it the data is in `%LOCALAPPDATA%\OpenHarness\server`, or `~/.local/share/OpenHarness/server` (`$XDG_DATA_HOME`) on Linux.
+`check`, `user` and `activity` take `--data DIR` too (`check` reads nothing from it). Without it the data is in `%LOCALAPPDATA%\OpenHarness\server`, or `~/.local/share/OpenHarness/server` (`$XDG_DATA_HOME`) on Linux.
 
 - `--listen` on anything but loopback needs `--cert/--key` or `--behind-proxy`; otherwise it refuses to start.
 - `user add` and `user reset` print a one-time join code (valid 24 hours). The person picks their own password; the administrator never knows it.
 - `disable` ends that person's sessions, access keys and running answers at once, also while `serve` runs as another process (it looks four times a second). `reset` does the same and removes the password.
 - `--behind-proxy`: the proxy ends HTTPS and must write the client's address as the last entry of `X-Forwarded-For`; rate limits count that. The server itself must then only be reachable through the proxy, or the header can be forged.
 - The upstream does not have to be up when the server starts. It is recognised as Ollama or as another server at the first request that needs it.
+- `check` asks the model server what a chat will ask of it and prints, in Vietnamese: whether it answers and what it is, its models with their window, tools and pictures, and a short test answer with its time; each problem comes with one line on how to fix it. It exits with 1 when chat does not work. It takes the upstream key from the same variable as `serve` and never prints it.
 - `--context` (default 8192 tokens) is the window of phone chats: `num_ctx` for Ollama, less when a vLLM says it was started with less. `--model` is the model offered first.
 - `--web` files are read once at start; restart after replacing them. It defaults to a `web` folder beside the binary. The upstream key, when needed, is read from `OPEN_HARNESS_UPSTREAM_KEY`, never from the command line.
 
@@ -90,7 +92,7 @@ Limits: text 32 KB (less when the model's window is smaller: `too_large`), 4 ima
 - `too_many` at sign-in: 10 failures per name, 30 per address, in 15 minutes.
 - `model` may be left out (the default is used). `default` is `""` when there is no model.
 - The text of a `running` message is `""`: read its events from 0. A `stopped` or `failed` message keeps what was written.
-- Images go to models with `vision`; others give `bad_request`. Only Ollama says which models see, so with other servers `vision` is false. Clients should scale photos down (about 1600 px): a large one may not fit the model's window.
+- Images go to models with `vision`; others give `bad_request`. Ollama says which models see. Another server is asked with one tiny picture and one token per model (again after 10 minutes); when the answer is not clear, `vision` is false. Clients should scale photos down (about 1600 px): a large one may not fit the model's window.
 
 ### Events of one answer
 
@@ -119,11 +121,44 @@ With `web` true the model may search and read pages for up to four rounds. Searc
 
 - Only access keys work here, never the cookie; and keys do not work in `/api`.
 - Models Ollama passes on to its cloud are not listed and are refused. A body that names `model` or `stream` twice is refused.
+- Pictures, audio and video must be inside the request as `data:` URLs. A body whose messages name an address (`http:`, `file:`...) in a field like `image_url` is refused with 400: the model server would fetch it from inside the company's network.
 - A waiting request gets no bytes until its turn, so clients need a generous timeout. When the client disconnects, its turn ends.
 - Ollama's `/v1` cuts requests to its default window, whatever the client sends. Agents need more than that: start Ollama with `OLLAMA_CONTEXT_LENGTH` (for example 32768) on the server. `--context` does not apply here.
 
 ## Queue
 
-`--parallel` answers run at once (default 1 for Ollama, 8 for other servers). For more with Ollama, raise `OLLAMA_NUM_PARALLEL` as well. The rest wait, taking turns between people, so one person's twenty requests do not hold everyone else up. At most 4 waiting per person, then `too_many`.
+`--parallel` answers run at once (default 1 for Ollama, 8 for other servers). For more with Ollama, raise `OLLAMA_NUM_PARALLEL` as well. vLLM takes far more than 8 by itself (`--max-num-seqs`, at least 256 by default on a GPU) and is limited by memory: its log says at start `Maximum concurrency for N tokens per request`; `--parallel` can go up to about that number. The rest wait, taking turns between people, so one person's twenty requests do not hold everyone else up. At most 4 waiting per person, then `too_many`.
 
 A model server that sends nothing for 2 minutes in a chat, or 5 minutes in a streamed `/v1` answer, ends that answer, and no answer holds its turn for more than 20 minutes.
+
+## vLLM
+
+vLLM answers many people at once by batching their requests. What follows was checked against the documentation and source of **vLLM v0.35.0**, not against a running vLLM; run `check` after every change.
+
+**Hardware.** Linux (or WSL 2) and an NVIDIA GPU with a driver new enough for CUDA 13.2, which the image uses. The model in the recipe, `Qwen/Qwen3.5-4B`, is listed by vLLM for a single 16 GB GPU. vLLM reserves most of the GPU's memory when it starts, so nothing else should need that GPU.
+
+```
+cd deploy/vllm
+cp .env.example .env            # put your own random key in it
+docker compose up -d            # the first start downloads the image (about 10 GB) and the model
+docker compose logs -f          # wait for "Application startup complete."
+
+export OPEN_HARNESS_UPSTREAM_KEY=...   # the same key
+open-harness-server check --upstream http://127.0.0.1:8000
+open-harness-server serve --upstream http://127.0.0.1:8000
+```
+
+**Flags that matter**, set in `docker-compose.yml`. The parsers belong to the model; change them with it.
+
+| Flag | Without it |
+| --- | --- |
+| `--enable-auto-tool-choice --tool-call-parser NAME` | Every request with tools is refused: the desktop app and CLI cannot work on files, and phones get one plain web search instead of several. `qwen3_coder` for Qwen3.5, `hermes` for Qwen3, `gemma4` for Gemma 4 (which also needs the `--chat-template` named in vLLM's recipe) |
+| `--reasoning-parser NAME` | The reasoning comes as part of the answer. Phones hide it when it starts with `<think>`, but some models leave that tag out. `qwen3` for Qwen3 and Qwen3.5, `gemma4` for Gemma 4 |
+| `--default-chat-template-kwargs '{"enable_thinking": false}'` | Qwen3 and Qwen3.5 think before every answer. Set it for quicker answers |
+| `--max-model-len N` | The model's full window is used, which may not fit in memory. Phone chats keep to the smaller of this and `--context` |
+| a model that reads pictures, without `--language-model-only` | Phones offer no pictures |
+| `--allowed-media-domains none.invalid` | vLLM fetches any address a request names. This server refuses such requests already; the flag is the second lock |
+
+**Security.** Only this server may reach vLLM's port. `--api-key` (or `VLLM_API_KEY`) guards only paths under `/v1`, `/v2`, `/inference` and `/cohere`; others, among them `/invocations`, which also runs the model, stay open. The recipe therefore binds the port to `127.0.0.1`. When vLLM runs on another machine, let its firewall accept this server's address alone, and put HTTPS or a private network between the two: over plain HTTP the chats and the key can be read on the way.
+
+**When Ollama is the better choice**: Windows or macOS without WSL, no NVIDIA GPU or a small one, GGUF models, several models that take turns on one GPU, or only a few people. vLLM pays off when many people ask at the same time and one model serves them all.

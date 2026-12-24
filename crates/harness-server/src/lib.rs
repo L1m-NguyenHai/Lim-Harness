@@ -5,11 +5,13 @@
 //! - `accounts`: people, sessions, keys, join codes, activity log. `limits`: sign-in limits.
 //! - `chats`: one encrypted database per person.
 //! - `api`: `/api`. `openai`: `/v1`. `upstream`: the server that runs the models.
+//! - `check`: tells the administrator whether the model server is set up well.
 //! - `queue`: whose turn it is. `runs`: answers and their events. `answer`, `tools`: writing one.
 mod accounts;
 mod answer;
 mod api;
 mod chats;
+mod check;
 pub mod cli;
 mod error;
 mod files;
