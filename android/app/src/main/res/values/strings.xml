@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Open Harness</string>
+
+    <string name="server_title">Your company\'s server</string>
+    <string name="server_intro">Enter the address your administrator gave you. Your chats are sent to this server and kept there.</string>
+    <string name="server_label">Server address</string>
+    <string name="server_hint" translatable="false">ai.example.com</string>
+    <string name="server_continue">Continue</string>
+    <string name="server_change_note">Choosing another server signs you out of the current one on this phone. Your chats stay on that server.</string>
+    <string name="address_empty">Enter the server address.</string>
+    <string name="address_not_https">Only secure addresses that start with https:// are accepted.</string>
+    <string name="address_credentials">Leave the user name and password out of the address. You sign in on the next screen.</string>
+    <string name="address_invalid">This is not a valid address. Example: ai.example.com or ai.example.com:8443</string>
+
+    <string name="menu">Menu</string>
+    <string name="menu_reload">Reload</string>
+    <string name="menu_change_server">Change server</string>
+
+    <string name="photo_take">Take a photo</string>
+    <string name="photo_choose">Choose from the phone</string>
+    <string name="no_app">No app on this phone can do that.</string>
+
+    <string name="error_title">Cannot open the server</string>
+    <string name="error_retry">Try again</string>
+    <string name="error_lookup">The address was not found. Check it, and check that you are on the company network or VPN.</string>
+    <string name="error_connect">The server did not answer. Check your connection, and that you are on the company network or VPN.</string>
+    <string name="error_other">The page could not be loaded.</string>
+    <string name="error_left">The server tried to open a page at another address. It was stopped.</string>
+    <string name="error_crashed">The page stopped working.</string>
+    <string name="error_cert_date">The server\'s certificate has expired or is not valid yet. Check the date on this phone, then tell your administrator.</string>
+    <string name="error_cert_name">The server\'s certificate belongs to another address. Check the address, then tell your administrator.</string>
+    <string name="error_cert_untrusted">This phone does not trust the server\'s certificate. If your company uses its own certificate authority, its certificate has to be installed on this phone first. Ask your administrator.</string>
+</resources>

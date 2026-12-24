@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="server_title">Máy chủ của công ty</string>
+    <string name="server_intro">Nhập địa chỉ do quản trị viên cung cấp. Hội thoại của bạn được gửi đến và lưu trên máy chủ này.</string>
+    <string name="server_label">Địa chỉ máy chủ</string>
+    <string name="server_continue">Tiếp tục</string>
+    <string name="server_change_note">Chọn máy chủ khác sẽ đăng xuất bạn khỏi máy chủ hiện tại trên điện thoại này. Hội thoại vẫn nằm trên máy chủ cũ.</string>
+    <string name="address_empty">Hãy nhập địa chỉ máy chủ.</string>
+    <string name="address_not_https">Chỉ nhận địa chỉ bảo mật bắt đầu bằng https://.</string>
+    <string name="address_credentials">Không ghi tên đăng nhập và mật khẩu trong địa chỉ. Bạn đăng nhập ở màn hình sau.</string>
+    <string name="address_invalid">Địa chỉ không hợp lệ. Ví dụ: ai.example.com hoặc ai.example.com:8443</string>
+
+    <string name="menu">Trình đơn</string>
+    <string name="menu_reload">Tải lại</string>
+    <string name="menu_change_server">Đổi máy chủ</string>
+
+    <string name="photo_take">Chụp ảnh</string>
+    <string name="photo_choose">Chọn từ điện thoại</string>
+    <string name="no_app">Điện thoại không có ứng dụng làm được việc này.</string>
+
+    <string name="error_title">Không mở được máy chủ</string>
+    <string name="error_retry">Thử lại</string>
+    <string name="error_lookup">Không tìm thấy địa chỉ này. Hãy kiểm tra địa chỉ và mạng công ty hoặc VPN.</string>
+    <string name="error_connect">Máy chủ không trả lời. Hãy kiểm tra kết nối và mạng công ty hoặc VPN.</string>
+    <string name="error_other">Không tải được trang.</string>
+    <string name="error_left">Máy chủ định mở một trang ở địa chỉ khác. Ứng dụng đã chặn lại.</string>
+    <string name="error_crashed">Trang đã ngừng hoạt động.</string>
+    <string name="error_cert_date">Chứng chỉ của máy chủ đã hết hạn hoặc chưa có hiệu lực. Hãy kiểm tra ngày giờ trên điện thoại, rồi báo quản trị viên.</string>
+    <string name="error_cert_name">Chứng chỉ của máy chủ thuộc về địa chỉ khác. Hãy kiểm tra địa chỉ, rồi báo quản trị viên.</string>
+    <string name="error_cert_untrusted">Điện thoại không tin cậy chứng chỉ của máy chủ. Nếu công ty dùng tổ chức chứng thực riêng, cần cài chứng chỉ đó lên điện thoại trước. Hãy hỏi quản trị viên.</string>
+</resources>
