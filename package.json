@@ -21,6 +21,8 @@
     "test:diagram": "node scripts/check-diagram.mjs",
     "test:i18n": "node scripts/check-i18n.mjs",
     "test:sent": "node scripts/check-sent.mjs",
+    "build:site": "node scripts/build-site.mjs",
+    "test:site": "node scripts/check-site.mjs",
     "test:panel": "node scripts/check-panel-bridge.mjs"
   },
   "dependencies": {
