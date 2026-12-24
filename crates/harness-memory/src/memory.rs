@@ -813,16 +813,10 @@ pub fn recall(path: &str, query: &str) -> Result<MemoryList, String> {
 /// a semantic term, multiplied by a bounded boost for past citations and recent use.
 pub fn relevance(record: &MemoryRecord, query: &str, signals: &Signals) -> f64 {
     let normalized = normalize(query);
-    let words: Vec<_> = normalized
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() >= 2)
-        .take(32)
-        .collect();
-    let query_words = format!(" {} ", words.join(" "));
-    let title = normalize(&record.title);
-    let content = normalize(&record.content);
+    let query_words = format!(" {} ", normalized.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let words = crate::words::Query::new(query);
     // Evidence helps discover translated facts; context still uses current content only.
-    let source_quotes: Vec<_> = record.sources.iter().map(|source| normalize(&source.quote)).collect();
+    let quotes = record.sources.iter().map(|source| source.quote.as_str()).collect::<Vec<_>>().join("\n");
     // Category labels cover short facts without introducing semantic retrieval.
     let category_keywords: &[&str] = match record.category.as_str() {
         "preference" => &["so thich", "thich", "preference"],
@@ -831,15 +825,7 @@ pub fn relevance(record: &MemoryRecord, query: &str, signals: &Signals) -> f64 {
         _ => &[],
     };
     let category_match = category_keywords.iter().any(|keyword| query_words.contains(&format!(" {keyword} ")));
-    let keyword = usize::from(category_match)
-        + words
-            .iter()
-            .map(|w| {
-                3 * usize::from(title.contains(*w))
-                    + usize::from(content.contains(*w))
-                    + usize::from(source_quotes.iter().any(|quote| quote.contains(*w)))
-            })
-            .sum::<usize>();
+    let keyword = usize::from(category_match) + 3 * words.count(&record.title) + words.count(&record.content) + words.count(&quotes);
     let Some(semantic) = semantic_score(record, signals, keyword > 0) else { return 0.0 };
     let base = keyword as f64 + semantic;
     if base == 0.0 {
@@ -950,6 +936,20 @@ mod tests {
         let year_later = Signals { now: Some(now + chrono::Duration::days(365)), usage: signals.usage.clone(), ..Default::default() };
         assert!(boost(&a, &year_later) < 0.1, "unused memories fade back to plain relevance");
         assert!(boost(&c, &signals) <= 0.9, "boost is bounded");
+    }
+    /// This note was given to every later question: "tớ", "an", "la" matched parts of its words.
+    #[test]
+    fn an_unrelated_question_does_not_find_a_note_through_common_words() {
+        let mut note = record(1, "Cách trả lời", "đọc tab số dư tài khoản giúp tớ", "2026-12-01T00:00:00Z");
+        note.category = "preference".into();
+        let found = |query: &str| {
+            let list = MemoryList { records: vec![note.clone()], diagnostics: vec![], truncated: false };
+            !rank(list, query, &Signals::default()).records.is_empty()
+        };
+        for query in ["thời tiết hôm nay thế nào?", "viết giúp tớ một email xin nghỉ học", "ai là tổng thống Mỹ", "what is an AI model?", "tính 15% của 200 giúp tớ", "dịch câu này ra tiếng Nhật"] {
+            assert!(!found(query), "{query}");
+        }
+        assert!(found("số dư tài khoản của tớ là bao nhiêu?"));
     }
     /// A clear embedding match finds a fact phrased differently; a weak one alone does not.
     #[test]

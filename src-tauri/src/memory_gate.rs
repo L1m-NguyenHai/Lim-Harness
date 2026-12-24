@@ -57,6 +57,21 @@ fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
+/// Whether the message, read without its earlier turns, asks for something: a task or a question.
+/// Then a "keep" came from those turns: after a turn about a bank page, granite4:3b called
+/// "đọc tab số dư tài khoản giúp tớ" a personal fact.
+fn asks(content: &str) -> bool {
+    serde_json::from_str::<Verdict>(content).is_ok_and(|v| ["task_now", "question"].contains(&v.kind.as_str()))
+}
+
+/// `input` without the earlier turns; None when there are none.
+fn alone(input: &str) -> Option<String> {
+    let mut value: Value = serde_json::from_str(input).ok()?;
+    let turns = value["earlierTurns"].as_array_mut().filter(|turns| !turns.is_empty())?;
+    turns.clear();
+    Some(value.to_string())
+}
+
 /// The gate's user message: the latest user text and up to two turns before it, cut short.
 pub(crate) fn input(job: &MemoryJob) -> String {
     let latest = job.messages.iter().rposition(|m| m.role == "user").unwrap_or(0);
@@ -106,6 +121,36 @@ pub(crate) fn verdict(content: &str) -> Option<bool> {
     Some(verdict.save && index < 3)
 }
 
+/// The model's raw answer about `user` (an `input`), checked to be a valid verdict.
+async fn answer(ollama: &Ollama, model: &str, options: &Value, user: &str) -> Result<String, String> {
+    let body = json!({
+        "model": model, "stream": false, "think": false, "format": schema(),
+        "messages": [{"role": "system", "content": system()}, {"role": "user", "content": user}],
+        "options": options
+    });
+    let frame = ollama.chat(&body, Duration::from_secs(90)).await.map_err(|e| format!("{model}: {e}"))?;
+    // Ollama cuts a prompt longer than num_ctx and still answers; that answer read a
+    // prompt missing its start (the instructions), so the next model is asked.
+    let window = options["num_ctx"].as_u64().unwrap_or(0);
+    if frame["prompt_eval_count"].as_u64().is_some_and(|used| used + 60 >= window) {
+        return Err(format!("{model}: lời nhắn quá dài cho cửa sổ ngữ cảnh"));
+    }
+    let content = frame["message"]["content"].as_str().filter(|content| verdict(content).is_some());
+    content.map(str::to_string).ok_or_else(|| format!("{model}: câu trả lời không đúng schema"))
+}
+
+/// Whether one model keeps the message. A "keep" that had earlier turns to read is asked once
+/// more without them (`asks`).
+async fn ask(ollama: &Ollama, model: &str, options: &Value, user: &str) -> Result<bool, String> {
+    if verdict(&answer(ollama, model, options, user).await?) != Some(true) {
+        return Ok(false);
+    }
+    match alone(user) {
+        Some(alone) => Ok(!asks(&answer(ollama, model, options, &alone).await?)),
+        None => Ok(true),
+    }
+}
+
 /// Whether the job's latest user message is worth remembering: the first valid answer of
 /// `models`. An error when no model answers; the job then
 /// fails and can be retried, nothing is saved.
@@ -114,23 +159,7 @@ pub(crate) async fn keep(runtime: &Runtime, job: &MemoryJob, ollama: &Ollama) ->
     let user = input(job);
     let mut last = "không có model local nào để hỏi".to_string();
     for (model, options) in models(job, &decider) {
-        let body = json!({
-            "model": model, "stream": false, "think": false, "format": schema(),
-            "messages": [{"role": "system", "content": system()}, {"role": "user", "content": user}],
-            "options": options
-        });
-        let reply = async {
-            let frame = ollama.chat(&body, Duration::from_secs(90)).await.map_err(|e| format!("{model}: {e}"))?;
-            // Ollama cuts a prompt longer than num_ctx and still answers; that answer read a
-            // prompt missing its start (the instructions), so the next model is asked.
-            let window = options["num_ctx"].as_u64().unwrap_or(0);
-            if frame["prompt_eval_count"].as_u64().is_some_and(|used| used + 60 >= window) {
-                return Err(format!("{model}: lời nhắn quá dài cho cửa sổ ngữ cảnh"));
-            }
-            frame["message"]["content"].as_str().and_then(verdict).ok_or_else(|| format!("{model}: câu trả lời không đúng schema"))
-        }
-        .await;
-        match reply {
+        match ask(ollama, &model, &options, &user).await {
             Ok(keep) => return Ok(keep),
             Err(error) => last = error,
         }
@@ -195,7 +224,7 @@ mod tests {
         (url, handle)
     }
 
-    fn answer(content: &str) -> (u16, Value) {
+    fn says(content: &str) -> (u16, Value) {
         (200, json!({"done": true, "message": {"role": "assistant", "content": content}}))
     }
 
@@ -214,7 +243,7 @@ mod tests {
     async fn gate_asks_the_chat_model_first() {
         let (runtime, dir) = runtime();
         let job = job_with("test-model", 8192, &[("từ giờ trả lời ngắn gọn", "ok")]);
-        let (url, server) = mock_many(vec![answer(KEEP)]);
+        let (url, server) = mock_many(vec![says(KEEP)]);
         assert_eq!(keep(&runtime, &job, &url).await, Ok(true));
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 1);
@@ -227,17 +256,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The message was kept because of the bank page in the turn before it.
+    #[tokio::test]
+    async fn a_request_is_not_kept_for_what_an_earlier_turn_said() {
+        let (runtime, dir) = runtime();
+        let turns = [("đọc tab hiện tại", "Tab hiện tại là trang ngân hàng."), ("đọc tab số dư tài khoản giúp tớ", "")];
+        let job = job_with("test-model", 8192, &turns);
+        let fact = r#"{"kind":"personal_fact","save":true}"#;
+        for (second, kept) in [(r#"{"kind":"task_now","save":true}"#, false), (r#"{"kind":"question","save":false}"#, false), (r#"{"kind":"other","save":false}"#, true), (fact, true)] {
+            let (url, server) = mock_many(vec![says(fact), says(second)]);
+            assert_eq!(keep(&runtime, &job, &url).await, Ok(kept), "{second}");
+            let requests = server.join().unwrap();
+            assert_eq!(requests[1]["model"], "test-model");
+            let user: Value = serde_json::from_str(requests[1]["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(user, json!({"earlierTurns": [], "latestUser": "đọc tab số dư tài khoản giúp tớ"}));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn gate_falls_back_to_the_decision_model() {
         let (runtime, dir) = runtime();
         let job = job_with("test-model", 8192, &[("từ giờ trả lời ngắn gọn", "ok")]);
-        let (url, server) = mock_many(vec![(500, json!({"error": "boom"})), answer(KEEP)]);
+        let (url, server) = mock_many(vec![(500, json!({"error": "boom"})), says(KEEP)]);
         assert_eq!(keep(&runtime, &job, &url).await, Ok(true));
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[1]["model"], "decider-model");
         assert_eq!(requests[1]["options"]["num_gpu"], 0);
-        let (url, server) = mock_many(vec![answer("not json"), answer(DROP)]);
+        let (url, server) = mock_many(vec![says("not json"), says(DROP)]);
         assert_eq!(keep(&runtime, &job, &url).await, Ok(false));
         assert_eq!(server.join().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(dir);
@@ -425,6 +472,14 @@ mod tests {
         (&[("tóm tắt bài báo này", "Bài báo nói về giá xăng tăng 2%.")], "dài quá, tóm ngắn hơn", false),
         (&[("tóm tắt bài báo này", "Bài báo nói về giá xăng tăng... (10 đoạn)")], "sau này tóm tắt gì cũng chỉ 3 ý thôi", true),
         (&[("bạn biết tôi làm nghề gì không", "Tôi chưa biết, bạn làm nghề gì?")], "giáo viên toán", true),
+        // Messages saved or lost because of the turn before them (2026-12-24).
+        (&[], "đọc tab số dư tài khoản giúp tớ", false),
+        (&[("đọc tab hiện tại", "Tớ thích giúp cậu! Tab hiện tại là trang ngân hàng, số dư 1.250.000 đ.")], "đọc tab số dư tài khoản giúp tớ", false),
+        (&[("tớ tên là Huy, học năm cuối", "Chào Huy! Chúc cậu học tốt năm cuối.")], "viết email xin nghỉ học giúp tớ", false),
+        (&[("tớ tên là Huy, học năm cuối", "Chào Huy! Chúc cậu học tốt năm cuối.")], "đừng dùng emoji nữa nhé", true),
+        (&[("đọc tab hiện tại", "Tab hiện tại là trang ngân hàng, số dư 1.250.000 đ.")], "tớ thích câu trả lời ngắn", true),
+        (&[("đọc tab hiện tại", "Tab hiện tại là trang ngân hàng, số dư 1.250.000 đ.")], "từ giờ trả lời bằng tiếng Anh", true),
+        (&[("đọc tab hiện tại", "Tab hiện tại là trang ngân hàng, số dư 1.250.000 đ.")], "lương của tớ về ngày 5 hằng tháng", true),
     ];
 
     #[tokio::test]
@@ -435,23 +490,15 @@ mod tests {
         if std::env::var("LIM_GATE_CPU").is_ok() {
             options["num_gpu"] = json!(0);
         }
-        let client = reqwest::Client::new();
+        let ollama = Ollama::with_base("http://127.0.0.1:11434").unwrap();
         let mut wrong = Vec::new();
         for (earlier, latest, expected) in CASES {
             let mut turns: Vec<(&str, &str)> = earlier.to_vec();
             turns.push((latest, ""));
             let job = job_with(&model, 2048, &turns);
-            let body = json!({
-                "model": model, "stream": false, "think": false, "format": schema(),
-                "messages": [{"role": "system", "content": system()}, {"role": "user", "content": input(&job)}],
-                "options": options
-            });
-            let frame: Value = client.post("http://127.0.0.1:11434/api/chat").json(&body).send().await.unwrap().json().await.unwrap();
-            let content = frame["message"]["content"].as_str().unwrap_or_default();
-            let got = verdict(content);
-            let mark = if got == Some(*expected) { "OK " } else { "SAI" };
-            println!("{mark} {} {content} {latest}", if *expected { "giữ" } else { "bỏ " });
-            if got != Some(*expected) {
+            let got = ask(&ollama, &model, &options, &input(&job)).await.unwrap();
+            println!("{} {} {latest}", if got == *expected { "OK " } else { "SAI" }, if *expected { "giữ" } else { "bỏ " });
+            if got != *expected {
                 wrong.push(*latest);
             }
         }

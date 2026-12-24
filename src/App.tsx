@@ -63,7 +63,7 @@ import {
   Languages,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { newSession, readState, STORAGE_KEY } from "./state";
+import { newSession, readState, storedState, STORAGE_KEY } from "./state";
 import type { Note, Page, SessionConfig, State } from "./state";
 import { locale, t, tr, language, setLanguage } from "./i18n";
 
@@ -562,9 +562,10 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = state.preferences.theme;
-    if (loaded.error) return;
+    // Until the app's own store answered, this may be the only copy of chats from an old version.
+    if (loaded.error || !ready) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(storedState(state, native)));
       localStorage.setItem("lim-minimal-style-v1", "1");
       setStorageError("");
     } catch {
@@ -572,7 +573,7 @@ export default function App() {
         t("Không lưu được dữ liệu cục bộ. Hãy giải phóng dung lượng hoặc cho phép lưu trữ; giữ cửa sổ mở để tránh mất thay đổi."),
       );
     }
-  }, [state, loaded.error]);
+  }, [state, loaded.error, ready]);
   useEffect(() => {
     messageEnd.current?.scrollIntoView({ behavior: "instant", block: "end" });
   }, [session.id, session.messages, page]);
@@ -810,7 +811,7 @@ export default function App() {
             return base;
           }),
         }) }));
-        if (event.error) setRuntimeError(event.error);
+        if (event.error) setRuntimeError(tr(event.error));
         if (["completed", "truncated", "cancelled", "failed"].includes(event.type)) {
           ended = true;
           setStreamMeta((c) => { const next = { ...c }; delete next[sessionId]; return next; });

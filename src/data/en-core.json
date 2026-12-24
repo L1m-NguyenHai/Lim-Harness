@@ -1,4 +1,5 @@
 {
+ "Chưa mã hoá được DB, dữ liệu vẫn nguyên. Đóng app và CLI đang mở rồi thử lại: {0}": "The database could not be encrypted; your data is unchanged. Close the app and the CLI, then try again: {0}",
  "Tra web, mở trang trong trình duyệt của app, dùng tệp trong thư mục đã chọn và tool của plugin.": "Searches the web, opens pages in the app's browser, uses files in the chosen folder and plugin tools.",
  "Trò chuyện. Chỉ có giờ trên máy, và tìm web khi bật Tìm web.": "Conversation. Only knows this machine's clock, and searches the web when Web search is on.",
  "Đọc, sửa tệp và chạy lệnh trong thư mục dự án. Sửa tệp và chạy lệnh đều hỏi trước.": "Reads and edits files and runs commands in the project folder. Edits and commands always ask first.",

@@ -25,8 +25,12 @@ pub const CODE_REMINDER: &str = "(Nhắc từ hệ thống) Bạn chưa dùng c�
 /// A note under the answer naming the steps the user denied, so a model's "đã sửa" is not taken
 /// as done (qwen3.5:4b on 10/12 claimed a denied edit had been made and tested).
 pub fn denied_note(steps: &[serde_json::Value]) -> Option<String> {
-    let denied: Vec<&str> = steps.iter().filter(|s| s["status"] == "denied").filter_map(|s| s["title"].as_str()).collect();
-    (!denied.is_empty()).then(|| format!("\n\n> ⚠️ Chưa thực hiện vì bạn đã từ chối: {}.", denied.join("; ")))
+    let titles = |expired: bool| -> Vec<&str> {
+        steps.iter().filter(|s| s["status"] == "denied" && (s["expired"] == true) == expired).filter_map(|s| s["title"].as_str()).collect()
+    };
+    let note = |why: &str, titles: Vec<&str>| (!titles.is_empty()).then(|| format!("\n\n> ⚠️ Chưa thực hiện vì {why}: {}.", titles.join("; ")));
+    let notes: String = [note("bạn đã từ chối", titles(false)), note("hết thời gian chờ bạn cho phép", titles(true))].into_iter().flatten().collect();
+    (!notes.is_empty()).then_some(notes)
 }
 
 /// The code agent wrote a program into its answer (see guards/code_in_files.rs).
@@ -42,6 +46,7 @@ pub fn code_continuation(steps: &[serde_json::Value], root: &std::path::Path) ->
             let title = s["title"].as_str()?;
             Some(match s["status"].as_str() {
                 Some("done") => format!("- {title}"),
+                Some("denied") if s["expired"] == true => format!("- (chưa được cho phép) {title}"),
                 Some("denied") => format!("- (bị từ chối) {title}"),
                 _ => format!("- (lỗi) {title}"),
             })

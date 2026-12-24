@@ -107,9 +107,18 @@ async fn person_allows(runtime: &Runtime, run: &str, entry: &mut Value, mut show
     let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
     drop(pending);
     entry.as_object_mut().map(|o| o.remove("approvalId"));
+    if answer.is_err() {
+        entry["expired"] = json!(true);
+    }
     Ok(matches!(answer, Ok(Ok(true))))
 }
 
+/// What the model is told about a step that was not allowed.
+fn denied(entry: &Value) -> &'static str {
+    if entry["expired"] == true { EXPIRED } else { DENIED }
+}
+
+const EXPIRED: &str = "Hết thời gian chờ mà người dùng chưa cho phép, nên thao tác này chưa chạy. Không thử lại; hãy trả lời với thông tin hiện có và nói rõ việc nào chưa làm.";
 const DENIED: &str = "Người dùng đã từ chối thao tác này. Không thử lại; hãy trả lời với thông tin hiện có hoặc hỏi người dùng.";
 
 /// Ok(true): stopped at the output limit (the answer can be continued); Ok(false): finished.
@@ -221,7 +230,7 @@ async fn tab_steps(runtime: &Runtime, client: &reqwest::Client, agent: &AgentInf
     let (status, result) = if let Some(error) = blocked {
         ("error", format!("Lỗi: {error}"))
     } else if effect == Effect::Ask && !person_allows(runtime, run, &mut step, &mut show).await? {
-        ("denied", DENIED.to_string())
+        ("denied", denied(&step).to_string())
     } else {
         step["status"] = json!("running");
         show(&step);
@@ -252,9 +261,10 @@ fn asks_more(question: &str) -> bool {
 fn tab_answer(step: &Value, first: bool, turn_asks: bool) -> Option<String> {
     let tool = step["tool"].as_str().filter(|t| t.starts_with("tab_"))?;
     let what = step["title"].as_str().unwrap_or_default();
+    let why = if step["expired"] == true { "Hết thời gian chờ bạn cho phép" } else { "Bạn không cho phép" };
     match step["status"].as_str()? {
-        "denied" if tool == "tab_open" => Some(format!("Bạn không cho phép nên tôi chưa mở trang này ({what}).")),
-        "denied" => Some(format!("Bạn không cho phép nên tôi chưa đọc tab này ({what}) và chưa thể trả lời từ nội dung của nó.")),
+        "denied" if tool == "tab_open" => Some(format!("{why} nên tôi chưa mở trang này ({what}).")),
+        "denied" => Some(format!("{why} nên tôi chưa đọc tab này ({what}) và chưa thể trả lời từ nội dung của nó.")),
         // Opening was all that was asked; granite4:3b answered with the list of steps left.
         "done" if first && tool == "tab_open" && !turn_asks => Some("Đã mở trang trong trình duyệt của bạn.".into()),
         "error" if first => Some(step["output"].as_str().unwrap_or_default().trim_start_matches("Lỗi: ").to_string()),
@@ -735,7 +745,7 @@ pub(crate) async fn run_turn(
                     crate::plugins::record_denied(&tool, &args, session);
                 }
                 turn.force_answer = true;
-                ("denied", DENIED.to_string())
+                ("denied", denied(&entry).to_string())
             } else {
                 entry["status"] = json!("running");
                 turn.emit(json!({"type":"agent_step","step":entry}));
@@ -889,6 +899,10 @@ mod tests {
         let note = crate::agent::denied_note(&steps).expect("note");
         assert!(note.contains("Sửa tệp: calc.py") && note.contains("Chạy lệnh: python -m unittest") && note.contains("từ chối"), "{note}");
         assert!(crate::agent::denied_note(&steps[..1]).is_none());
+        // Nobody answered the card in time: that is not a refusal.
+        let expired = json!({"tool": "edit", "status": "denied", "expired": true, "title": "Sửa tệp: calc.py"});
+        let note = crate::agent::denied_note(&[expired]).expect("note");
+        assert!(note.contains("hết thời gian chờ") && !note.contains("từ chối"), "{note}");
     }
 
     /// Ollama ends the stream when a model's tool call does not parse (qwen3.5:4b on 10/12:

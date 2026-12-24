@@ -116,10 +116,11 @@ pub fn local_only() -> bool {
             return *on;
         }
     }
-    let on = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
-        .is_some_and(|s| s.local_only);
+    // No file means off; a file that cannot be read counts as on, so nothing leaves by accident.
+    let on = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<Settings>(&bytes).map_or(true, |s| s.local_only),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    };
     *cache = Some((path, Instant::now(), on));
     on
 }
@@ -247,6 +248,10 @@ mod tests {
         assert!(error.contains("chỉ chạy trên máy") && error.contains("gpt-oss:120b-cloud"), "{error}");
         set_local_only(false).unwrap();
         assert!(allow(Purpose::Model, "gpt-oss:120b-cloud", "chat").is_ok());
+        std::fs::write(dir.join("network.json"), "{").unwrap();
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        assert!(local_only(), "a damaged setting is not off");
+        set_local_only(false).unwrap();
 
         let log = recent(10);
         assert_eq!(log.len(), 2);

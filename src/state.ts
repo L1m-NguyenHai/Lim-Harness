@@ -24,6 +24,8 @@ export type AgentStep = {
   approvalId?: string;
   /** While an MCP tool waits: every argument it gets, and a warning about private values. */
   review?: { args: string; warning: string | null };
+  /** Denied because nobody answered the approval in time. */
+  expired?: boolean;
 };
 export type Message = {
   id: string;
@@ -93,6 +95,11 @@ export function initialState(): State {
     activities: [],
     preferences: { theme: "dark", provider: "", model: "" },
   };
+}
+/** What is kept in the browser's plain storage. In the app, chats live only in its encrypted
+ *  database: a copy here stays readable on disk, and came back after "delete all data". */
+export function storedState(state: State, native: boolean): State {
+  return native ? { ...state, sessions: [{ ...newSession(), id: state.active }] } : state;
 }
 export function readState(): { state: State; error: string } {
   try {

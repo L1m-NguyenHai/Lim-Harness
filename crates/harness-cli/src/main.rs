@@ -454,7 +454,8 @@ impl Interactive {
                             let text = safe_terminal(&text);
                             output.push_str(&text);
                             if written.elapsed() >= Duration::from_millis(750) {
-                                self.store.checkpoint(&id, &output)?;
+                                // The answer is written whole at the end; a missed copy is not a failure.
+                                let _ = self.store.checkpoint(&id, &output);
                                 written = Instant::now();
                             }
                             if ui.send(Update::Delta(text)).await.is_err() { break (Exit::Quit, "interrupted", None); }
@@ -471,8 +472,10 @@ impl Interactive {
                             let _ = ui.send(Update::Metrics { context_tokens, tokens_per_sec }).await;
                         }
                         Some(Event::Masked(report, sent)) => {
-                            self.store.save_sent(&id, &sent)?;
-                            self.store.log_privacy(&self.model, &report)?;
+                            // Not `?`: that would leave the turn marked as running, and the session busy.
+                            if let Err(error) = self.store.save_sent(&id, &sent).and_then(|()| self.store.log_privacy(&self.model, &report)) {
+                                break (Exit::Finished, "error", Some(error));
+                            }
                             if report.total() > 0 {
                                 let label = format!("Đã che trước khi gửi: {}", report.summary());
                                 if !steps.contains(&label) { steps.push(label.clone()); }

@@ -4,3 +4,4 @@
 pub mod memory;
 pub mod recall;
 pub mod vault;
+pub mod words;

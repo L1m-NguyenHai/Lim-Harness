@@ -1,4 +1,5 @@
 // Moved from src-tauri/src/vault.rs (Obsidian vault search and the memory context block).
+use crate::words::Query;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, Metadata},
@@ -62,43 +63,12 @@ fn is_link(metadata: &Metadata) -> bool {
     false
 }
 
-fn tokens(query: &str) -> Vec<String> {
-    let normalized = crate::memory::normalize(query);
-    let mut words: Vec<String> = normalized
-        .chars()
-        .take(2_000)
-        .collect::<String>()
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| {
-            word.chars().count() >= 2
-                && ![
-                    "the", "and", "for", "with", "this", "that", "của", "cho", "với", "trong",
-                    "một", "các", "hãy", "được", "những",
-                ]
-                .contains(word)
-        })
-        .take(32)
-        .map(str::to_owned)
-        .collect();
-    words.sort();
-    words.dedup();
-    words.truncate(16);
-    words
-}
-
-fn excerpt(content: &str, words: &[String]) -> String {
+fn excerpt(content: &str, words: &Query) -> String {
     let lines: Vec<&str> = content.lines().collect();
     let best = lines
         .iter()
         .enumerate()
-        .max_by_key(|(_, line)| {
-            let lower = crate::memory::normalize(line);
-            words
-                .iter()
-                .filter(|word| lower.contains(word.as_str()))
-                .count()
-        })
+        .max_by_key(|(_, line)| words.count(line))
         .map(|(index, _)| index)
         .unwrap_or(0);
     lines[best.saturating_sub(1)..lines.len().min(best + 5)]
@@ -110,7 +80,7 @@ fn excerpt(content: &str, words: &[String]) -> String {
 
 pub fn search_vault(path: &str, query: &str, limit: usize) -> Result<VaultSearchResult, String> {
     let root = PathBuf::from(validate_vault_path(path)?);
-    let words = tokens(query);
+    let words = Query::new(query);
     let mut result = VaultSearchResult {
         hits: Vec::new(),
         scanned_files: 0,
@@ -229,14 +199,7 @@ pub fn search_vault(path: &str, query: &str, limit: usize) -> Result<VaultSearch
                 .chars()
                 .take(160)
                 .collect::<String>();
-            let lower = crate::memory::normalize(&content);
-            let lower_path = crate::memory::normalize(&relative);
-            let score: usize = words
-                .iter()
-                .map(|word| {
-                    usize::from(lower.contains(word)) + 3 * usize::from(lower_path.contains(word))
-                })
-                .sum();
+            let score = words.count(&content) + 3 * words.count(&relative);
             if score > 0 {
                 ranked.push((
                     score,

@@ -47,7 +47,7 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
         {history.length > 0 && <ol className="agent-steps" aria-label={t("Các bước công cụ")}>
           {history.map((step) => {
             const Icon = icons[step.tool] ?? SquareTerminal;
-            const label = <><Icon className="agent-step-icon" size={14} aria-hidden="true" /><span className="activity-step-title">{tr(step.title)}</span><span className={step.status === "done" ? "sr-only" : "agent-step-status"}>{statusLabels[step.status]}</span></>;
+            const label = <><Icon className="agent-step-icon" size={14} aria-hidden="true" /><span className="activity-step-title">{tr(step.title)}</span><span className={step.status === "done" ? "sr-only" : "agent-step-status"}>{step.expired ? t("Hết thời gian chờ") : statusLabels[step.status]}</span></>;
             return <li key={step.id} className={`agent-step ${step.status}`}>
               {step.output
                 ? <details className="agent-step-output"><summary className="activity-step-row">{label}<ChevronDown className="activity-caret" size={12} aria-hidden="true" /></summary><pre>{step.output}</pre></details>

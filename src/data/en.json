@@ -40,6 +40,7 @@
  "Chờ cho phép": "Waiting for approval",
  "Xong": "Done",
  "Đã từ chối": "Denied",
+ "Hết thời gian chờ": "Timed out",
  "Lỗi": "Error",
  "{0} bước suy nghĩ": "{0} thinking steps",
  "{0} bước công cụ": "{0} tool steps",

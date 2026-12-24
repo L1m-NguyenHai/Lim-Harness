@@ -267,7 +267,7 @@ impl PluginHost {
     fn save_state(&self, state: &registry::State) -> Result<(), String> {
         std::fs::create_dir_all(self.plugins_dir()).map_err(|e| e.to_string())?;
         let text = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-        std::fs::write(self.plugins_dir().join("state.json"), text).map_err(|e| e.to_string())
+        registry::write_file(&self.plugins_dir().join("state.json"), &text).map_err(|e| e.to_string())
     }
 
     fn valid_id(id: &str) -> Result<(), String> {
@@ -578,7 +578,7 @@ impl PluginHost {
         };
         let dir = self.data_dir(id);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("config.json"), serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?)
+        registry::write_file(&dir.join("config.json"), &serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())
     }
 
@@ -637,7 +637,7 @@ impl PluginHost {
         let mut picked: Map<String, Value> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         picked.insert(key.into(), Value::String(path.display().to_string()));
         std::fs::create_dir_all(self.data_dir(id)).map_err(|e| format!("Không lưu được lựa chọn: {e}"))?;
-        std::fs::write(&file, serde_json::to_vec_pretty(&picked).unwrap_or_default()).map_err(|e| format!("Không lưu được lựa chọn: {e}"))
+        registry::write_file(&file, &serde_json::to_vec_pretty(&picked).unwrap_or_default()).map_err(|e| format!("Không lưu được lựa chọn: {e}"))
     }
 
     /// The file the person picked for a panel's `key`, if any.
