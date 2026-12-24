@@ -1044,5 +1044,15 @@
  "Muốn hỏi là model tự tìm tab: trong tiện ích, bật Cho model xin đọc tab. App vẫn hỏi cậu trước khi đọc hoặc mở một tab; trang ngân hàng, đăng nhập và mật khẩu luôn bị chặn.": "To have the model find tabs by itself, turn on Let the model ask to read tabs in the extension. The app still asks before it reads or opens a tab; bank, sign-in and password sites are always blocked.",
  "Trang luôn cho đọc": "Sites always allowed",
  "Luôn cho đọc:": "Always allowed:",
- "Bỏ {0} khỏi danh sách luôn cho đọc": "Remove {0} from the sites always allowed"
+ "Bỏ {0} khỏi danh sách luôn cho đọc": "Remove {0} from the sites always allowed",
+ "dự án": "project",
+ "Tệp agent hoặc skill của dự án bị lỗi — ": "This project's agent or skill files have errors — ",
+ "Dự án có {0} agent và {1} skill, chưa được dùng — ": "This project has agents ({0}) and skills ({1}) that are not used yet — ",
+ "Agent hoặc skill của dự án đã thay đổi, tạm không dùng — ": "This project's agents or skills have changed and are paused — ",
+ "Đang dùng {0} agent và {1} skill của dự án — ": "Using this project's agents ({0}) and skills ({1}) — ",
+ "Không dùng agent và skill của dự án — ": "Not using this project's agents and skills — ",
+ "Agent và skill của dự án": "Project agents and skills",
+ "Các tệp này đi kèm thư mục dự án. Hãy mở từng mục để đọc, và chỉ cho dùng nếu bạn tin người viết. Agent chỉ thu hẹp quyền của Chat, Agent hoặc Code; ghi tệp và chạy lệnh vẫn hỏi bạn như trước.": "These files come with the project folder. Open each one to read it, and allow them only if you trust who wrote them. An agent can only narrow what Chat, Agent or Code may do; writing files and running commands still ask you first.",
+ "Không dùng được:": "Not usable:",
+ "Context hiện tại chỉ đủ chỗ giới thiệu {0}/{1} skill cho model. Tăng context, bớt skill hoặc viết mô tả ngắn hơn.": "The current context only has room to tell the model about {0} of {1} skills. Increase the context, remove skills or shorten their descriptions."
 }

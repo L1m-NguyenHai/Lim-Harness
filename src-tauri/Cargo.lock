@@ -1588,12 +1588,14 @@ name = "harness-plugins"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "harness-core",
  "harness-privacy",
  "reqwest 0.12.28",
  "rquickjs",
  "rustls",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2",
  "tungstenite",
  "url",

@@ -207,7 +207,7 @@ Agent chỉ được **thu hẹp** base, không được nới rộng:
 - `id` phải bắt đầu bằng `<id>_`, giống tên tool. Mỗi plugin có tối đa 8 agent.
 - Plugin chỉ có agent vẫn cần `entry`. Một `main.js` rỗng là đủ.
 - Agent của plugin hiện trong ô chọn khi plugin đang bật. Tắt hoặc gỡ plugin thì phiên đang dùng agent đó quay về Chat, Agent hoặc Code theo base.
-- Ba agent của app (`chat`, `agent`, `code`) cũng là tệp cùng định dạng, nằm trong `src-tauri/agents/`.
+- Ba agent của app (`chat`, `agent`, `code`) cũng là tệp cùng định dạng, nằm trong `src-tauri/agents/`. Một dự án cũng có thể mang theo agent: [project-skills.md](project-skills.md).
 
 ### Model quyết định (`decision`)
 

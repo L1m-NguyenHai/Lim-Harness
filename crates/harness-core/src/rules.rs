@@ -5,33 +5,13 @@
 //! a model until the person has allowed that text for that folder; the choice is kept with a
 //! hash of the text, and an edited file is asked about again. The rules only add instructions:
 //! which tools run, and what needs approval, does not depend on them.
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+pub use crate::trust::State;
+use crate::trust::{self, Trust};
+use std::path::Path;
 
 pub const FILE: &str = "AGENTS.md";
-/// A longer file is refused: nobody would read it before allowing it.
-const MAX_FILE: u64 = 64 * 1024;
 /// Below this many bytes a cut-off file says nothing useful.
 const MIN_PART: usize = 200;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    /// Never decided for this folder.
-    New,
-    /// Allowed before, but the text is different now.
-    Changed,
-    Allowed,
-    /// The person said no; stays so when the file changes.
-    Refused,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rules {
@@ -41,75 +21,19 @@ pub struct Rules {
     pub state: State,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Choice {
-    digest: String,
-    allowed: bool,
-}
-
-/// `project-rules.json`: folder → choice.
-#[derive(Default, Serialize, Deserialize)]
-struct Choices {
-    #[serde(default)]
-    folders: BTreeMap<String, Choice>,
-}
-
-static WRITE: Mutex<()> = Mutex::new(());
-
-fn store() -> PathBuf {
-    harness_privacy::network::dir().join("project-rules.json")
-}
-
-fn choices(store: &Path) -> Choices {
-    fs::read(store).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
-}
-
-fn key(root: &Path) -> String {
-    root.to_string_lossy().trim_start_matches(r"\\?\").to_string()
-}
-
-/// Characters that do not show on screen could hide instructions from the person allowing them.
-fn visible(c: char) -> bool {
-    !(c.is_control() && !matches!(c, '\n' | '\t'))
-        && !matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+fn store() -> Trust {
+    Trust::named("project-rules.json")
 }
 
 fn load(root: &Path) -> Result<Option<(String, String)>, String> {
-    // Same checks as the read tools: inside the folder, not through a link.
-    let path = root.join(FILE);
-    match fs::symlink_metadata(&path) {
-        Err(_) => return Ok(None),
-        Ok(meta) if meta.is_dir() => return Ok(None),
-        Ok(_) => {}
-    }
-    let path = crate::workspace::workspace_path(root, "read_file", FILE)?;
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(MAX_FILE + 1).read_to_end(&mut bytes))
-        .map_err(|_| format!("Không đọc được {FILE}."))?;
-    if bytes.len() as u64 > MAX_FILE {
-        return Err(format!("{FILE} dài quá 64 KB nên không được dùng."));
-    }
-    let raw = String::from_utf8(bytes).map_err(|_| format!("{FILE} không phải văn bản UTF-8 nên không được dùng."))?;
-    let text: String = raw.chars().filter(|c| visible(*c)).collect();
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    let digest = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    Ok(Some((text, digest)))
+    Ok(trust::read_text(root, FILE)?.map(|text| {
+        let digest = trust::digest(&text);
+        (text, digest)
+    }))
 }
 
-fn read_with(store: &Path, root: &Path) -> Result<Option<Rules>, String> {
-    let Some((text, digest)) = load(root)? else { return Ok(None) };
-    let state = match choices(store).folders.get(&key(root)) {
-        None => State::New,
-        Some(choice) if !choice.allowed => State::Refused,
-        Some(choice) if choice.digest == digest => State::Allowed,
-        Some(_) => State::Changed,
-    };
-    Ok(Some(Rules { text, digest, state }))
+fn read_with(store: &Trust, root: &Path) -> Result<Option<Rules>, String> {
+    Ok(load(root)?.map(|(text, digest)| Rules { state: store.state(root, &digest), text, digest }))
 }
 
 /// The rules of `root` (from `workspace::workspace_root`) and what the person decided on them.
@@ -117,21 +41,12 @@ pub fn read(root: &Path) -> Result<Option<Rules>, String> {
     read_with(&store(), root)
 }
 
-fn decide_with(store: &Path, root: &Path, digest: &str, allowed: bool) -> Result<(), String> {
+fn decide_with(store: &Trust, root: &Path, digest: &str, allowed: bool) -> Result<(), String> {
     let now = load(root)?.map(|(_, digest)| digest);
     if allowed && now.as_deref() != Some(digest) {
         return Err(format!("{FILE} vừa thay đổi. Hãy xem lại nội dung mới trước khi cho dùng."));
     }
-    let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = choices(store);
-    all.folders.insert(key(root), Choice { digest: digest.to_string(), allowed });
-    let failed = |e: std::io::Error| format!("Không lưu được lựa chọn: {e}");
-    if let Some(dir) = store.parent() {
-        fs::create_dir_all(dir).map_err(failed)?;
-    }
-    let temp = store.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-    fs::write(&temp, serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?).map_err(failed)?;
-    fs::rename(&temp, store).map_err(failed)
+    store.save(root, digest, allowed)
 }
 
 /// Keeps the person's choice. `digest` is the text they were shown: allowing fails when the
@@ -179,6 +94,7 @@ pub fn prompt_for(root: &Path, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, path::PathBuf};
 
     struct Folder(PathBuf);
     impl Folder {
@@ -190,8 +106,8 @@ mod tests {
         fn root(&self) -> PathBuf {
             self.0.join("project")
         }
-        fn store(&self) -> PathBuf {
-            self.0.join("state").join("project-rules.json")
+        fn store(&self) -> Trust {
+            Trust(self.0.join("state").join("project-rules.json"))
         }
         fn write(&self, text: &str) {
             fs::write(self.root().join(FILE), text).unwrap();
@@ -239,7 +155,7 @@ mod tests {
         assert_eq!(folder.read().unwrap().text, "Viết ngắn\nXong");
         folder.write(" \n");
         assert_eq!(folder.read(), None);
-        folder.write(&"a".repeat(MAX_FILE as usize + 1));
+        folder.write(&"a".repeat(trust::MAX_FILE as usize + 1));
         assert!(read_with(&folder.store(), &folder.root()).unwrap_err().contains("64 KB"));
         fs::write(folder.root().join(FILE), [0xff, 0xfe, 0x00]).unwrap();
         assert!(read_with(&folder.store(), &folder.root()).unwrap_err().contains("UTF-8"));

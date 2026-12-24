@@ -159,6 +159,8 @@ pub fn run() {
             runtime::message_limit,
             runtime::project_rules_state,
             runtime::project_rules_decide,
+            runtime::project_extras_state,
+            runtime::project_extras_decide,
             runtime::set_vault,
             vault_setup::initialize_memory_vault,
             vault_setup::open_memory_obsidian,

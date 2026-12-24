@@ -6,9 +6,9 @@
 //! most: which tools exist, the permission rules, how the engine runs. A plugin's agent only
 //! narrows that: a subset of the tools, stricter rules, fewer rounds and its own instructions
 //! added to the base's. The mode select next to the input picks one per session.
-use super::permission::{self, Effect, Rule};
+use super::permission::{self, rules, strictest, Effect, Rule};
 use crate::storage::InferenceSettings;
-use harness_plugins::manifest::{Agent as Pack, AgentRule};
+use harness_plugins::{manifest::Agent as Pack, project};
 use serde_json::{json, Value};
 use std::{sync::OnceLock, time::Duration};
 
@@ -28,6 +28,8 @@ pub struct AgentInfo {
     pub base: &'static str,
     /// The plugin that declares this agent; `None` for the app's own.
     pub plugin: Option<String>,
+    /// Whether it comes with the project folder (`.openharness/agents`, harness_plugins::project).
+    pub project: bool,
     /// Whether the small-model guards (agent/guards) run, and the turn is prepared with the
     /// decision, the clock and the recent context.
     pub guards: bool,
@@ -58,19 +60,6 @@ fn base_name(base: &str) -> &'static str {
     }
 }
 
-fn rules(list: &[AgentRule]) -> Vec<Rule> {
-    list.iter()
-        .map(|r| {
-            let effect = match r.effect.as_str() {
-                "allow" => Effect::Allow,
-                "deny" => Effect::Deny,
-                _ => Effect::Ask,
-            };
-            permission::rule(&r.action, &r.resource, effect)
-        })
-        .collect()
-}
-
 fn builtin() -> &'static [AgentInfo] {
     static AGENTS: OnceLock<Vec<AgentInfo>> = OnceLock::new();
     AGENTS.get_or_init(|| {
@@ -86,6 +75,7 @@ fn builtin() -> &'static [AgentInfo] {
                     description: pack.description.clone(),
                     base,
                     plugin: None,
+                    project: false,
                     guards: pack.guards.unwrap_or(base == "agent"),
                     rules: rules(&pack.permission),
                     extra: Vec::new(),
@@ -122,6 +112,13 @@ pub fn from_plugin(plugin: &str, pack: &Pack) -> AgentInfo {
     }
 }
 
+/// The agents of the project folder, once the person has allowed them. The same as a plugin's:
+/// they can only narrow their base.
+fn from_project(folder: &str) -> Vec<AgentInfo> {
+    let Some(found) = super::workspace_root(folder).ok().and_then(|root| project::allowed(&root)) else { return Vec::new() };
+    found.agents.iter().map(|a| AgentInfo { id: project::agent_id(&a.pack.id), plugin: None, project: true, ..from_plugin("", &a.pack) }).collect()
+}
+
 /// The app's agents, then those of enabled plugins.
 pub fn all() -> Vec<AgentInfo> {
     let mut agents = builtin().to_vec();
@@ -150,26 +147,32 @@ pub fn select(settings: &InferenceSettings) -> AgentInfo {
         if let Some(agent) = find(&settings.agent) {
             return agent;
         }
+        if settings.agent.starts_with(project::AGENT_PREFIX) {
+            if let Some(agent) = from_project(&settings.agent_workspace).into_iter().find(|a| a.id == settings.agent) {
+                return agent;
+            }
+        }
     }
     by_id(if settings.code_mode { "code" } else if settings.agent_mode { "agent" } else { "chat" })
 }
 
-/// The agents for the mode select.
-#[tauri::command]
-pub fn agent_list() -> Vec<Value> {
-    all()
-        .into_iter()
-        .map(|a| json!({"id": a.id, "name": a.name, "description": a.description, "base": a.base, "plugin": a.plugin}))
-        .collect()
+/// A project's agent that is not allowed any more, or not in this folder, stops the turn: going on
+/// with its base would drop the agent's own refusals without a word.
+pub fn check_project(settings: &InferenceSettings) -> Result<(), String> {
+    if settings.agent.starts_with(project::AGENT_PREFIX) && select(settings).id != settings.agent {
+        return Err("Agent của dự án chưa được cho dùng, vừa thay đổi hoặc không có trong thư mục này. Xem lại agent của dự án hoặc chọn chế độ khác.".into());
+    }
+    Ok(())
 }
 
-fn strictest(a: Effect, b: Effect) -> Effect {
-    let rank = |e: Effect| match e {
-        Effect::Allow => 0,
-        Effect::Ask => 1,
-        Effect::Deny => 2,
-    };
-    if rank(a) >= rank(b) { a } else { b }
+/// The agents for the mode select; those of a project only while its `folder` is selected.
+#[tauri::command]
+pub fn agent_list(folder: String) -> Vec<Value> {
+    all()
+        .into_iter()
+        .chain(from_project(&folder))
+        .map(|a| json!({"id": a.id, "name": a.name, "description": a.description, "base": a.base, "plugin": a.plugin, "project": a.project}))
+        .collect()
 }
 
 impl AgentInfo {

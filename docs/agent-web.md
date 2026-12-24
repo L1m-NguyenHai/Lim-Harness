@@ -60,7 +60,7 @@ Ollama không nhận kích thước context trong lời gọi quyết định, c
 
 ## Quy tắc dự án
 
-Agent và Code làm theo `AGENTS.md` trong thư mục làm việc, sau khi bạn xem và cho dùng: [project-rules.md](project-rules.md).
+Agent và Code làm theo `AGENTS.md` trong thư mục làm việc, sau khi bạn xem và cho dùng: [project-rules.md](project-rules.md). Dự án cũng có thể mang theo agent và skill riêng: [project-skills.md](project-skills.md).
 
 ## Trình duyệt trong app
 

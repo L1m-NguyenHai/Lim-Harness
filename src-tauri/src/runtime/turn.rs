@@ -534,6 +534,7 @@ async fn generate_with(
     }
     let (summary, until) = runtime.store.session_summary(session)?;
     let mut system = system_with_summary(&settings.system_prompt, summary.as_deref());
+    crate::agent::agents::check_project(settings)?;
     let agent = crate::agent::agents::select(settings);
     // An online model gets the project's rules in the system prompt. A small local one skipped
     // some of them there, behind the tools; right after the question it follows them.
@@ -675,7 +676,8 @@ async fn generate_with(
         return Err(format!("Model {model} chưa hỗ trợ gọi công cụ. Chọn Chat để tiếp tục, hoặc chọn model hỗ trợ Agent."));
     }
     if tools_capable {
-        let tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some(), crate::webext::tabs::wish(question_without_attachment(text)).is_some());
+        let mut tools = agent.tools(settings.web_search, !settings.agent_workspace.is_empty(), crate::webext::shared().is_some(), crate::webext::tabs::wish(question_without_attachment(text)).is_some());
+        offer_skills(settings, &mut tools);
         if let Some(note) = continuation {
             history.push(json!({"role":"assistant","content":"(Câu trả lời trước dừng vì hết giới hạn output.)"}));
             history.push(json!({"role":"user","content":note}));

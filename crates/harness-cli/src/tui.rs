@@ -91,7 +91,7 @@ pub enum Tone {
 /// One row of a panel (`/memory`, `/privacy`) printed in the chat.
 pub type Row = Vec<(Tone, String)>;
 
-const SLASH: [(&str, &str); 11] = [
+const SLASH: [(&str, &str); 13] = [
     ("/new", "Tạo phiên"),
     ("/sessions", "Mở lại phiên"),
     ("/connect", "Kết nối ChatGPT, OpenCode Zen, OpenRouter…"),
@@ -100,6 +100,8 @@ const SLASH: [(&str, &str); 11] = [
     ("/memory", "Xem hoặc thu hồi ghi nhớ"),
     ("/privacy", "Xem những gì đã rời máy, bật chỉ chạy trên máy"),
     ("/rules", "Xem AGENTS.md của dự án, cho dùng hoặc bỏ"),
+    ("/project", "Xem agent và skill của dự án, cho dùng hoặc bỏ"),
+    ("/agent", "Chọn agent của dự án"),
     ("/mode", "Đổi chế độ Plan / Build"),
     ("/plugins", "Thêm, bật/tắt hoặc gỡ plugin"),
     ("/theme", "Nền tối, sáng hoặc theo terminal"),
@@ -147,6 +149,10 @@ pub enum Command {
     Privacy(Option<bool>),
     /// `/rules`: print the project's AGENTS.md, after allowing or refusing it when a value is given.
     Rules(Option<bool>),
+    /// `/project`: the same for the project's agents and skills.
+    Project(Option<bool>),
+    /// `/agent`: list the project's agents, or pick one ("off": none).
+    Agent(Option<String>),
     /// `/theme`: keep the chosen background ("auto", "dark", "light").
     SetTheme(String),
     Quit,
@@ -788,6 +794,15 @@ impl UiState {
                 self.notice = "Dùng /rules, /rules on hoặc /rules off.".into();
                 false
             }
+            "/project" => self.dispatch(commands, Command::Project(None)),
+            "/project on" => self.dispatch(commands, Command::Project(Some(true))),
+            "/project off" => self.dispatch(commands, Command::Project(Some(false))),
+            other if other.starts_with("/project ") => {
+                self.notice = "Dùng /project, /project on hoặc /project off.".into();
+                false
+            }
+            "/agent" => self.dispatch(commands, Command::Agent(None)),
+            other if other.starts_with("/agent ") => self.dispatch(commands, Command::Agent(Some(other["/agent ".len()..].trim().into()))),
             "/privacy" => self.dispatch(commands, Command::Privacy(None)),
             "/privacy local-only on" => self.dispatch(commands, Command::Privacy(Some(true))),
             "/privacy local-only off" => self.dispatch(commands, Command::Privacy(Some(false))),
@@ -1755,7 +1770,7 @@ impl UiState {
 }
 
 fn palette_items(query: &str, listeners: &[(String, String)]) -> Vec<Choice> {
-    const ITEMS: [(&str, &str); 13] = [
+    const ITEMS: [(&str, &str); 15] = [
         ("/new", "Phiên mới"),
         ("/sessions", "Mở lại phiên"),
         ("/connect", "Kết nối ChatGPT, OpenCode Zen…"),
@@ -1764,6 +1779,8 @@ fn palette_items(query: &str, listeners: &[(String, String)]) -> Vec<Choice> {
         ("/memory", "Bộ nhớ · xem ghi nhớ"),
         ("/privacy", "Riêng tư · những gì đã rời máy"),
         ("/rules", "Quy tắc dự án · AGENTS.md"),
+        ("/project", "Agent và skill của dự án"),
+        ("/agent", "Chọn agent của dự án"),
         ("/mode plan", "Chuyển sang Plan · chỉ đọc"),
         ("/mode build", "Chuyển sang Build · sửa, chạy kiểm tra"),
         ("/plugins", "Plugin · thêm, bật/tắt, gỡ"),

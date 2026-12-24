@@ -10,6 +10,8 @@ pub mod http;
 pub mod kit;
 pub mod manifest;
 pub mod oauth;
+pub mod permission;
+pub mod project;
 pub mod registry;
 mod runtime;
 pub mod secrets;

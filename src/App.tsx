@@ -27,6 +27,7 @@ import { NerSettings } from "./NerSettings";
 import { ImageReview } from "./ImageReview";
 import type { ImageReading } from "./ImageReview";
 import { NetworkSettings } from "./NetworkSettings";
+import { ProjectExtras } from "./ProjectExtras";
 import { ProjectRules } from "./ProjectRules";
 import { BrowserLinkSettings, SharedPageChip, useSharedPage } from "./BrowserLink";
 import { BrowserPanel } from "./BrowserPanel";
@@ -162,7 +163,7 @@ export default function App() {
   const [panelRevision, setPanelRevision] = useState(0);
   const onPluginCount = useCallback((count: number) => { setPluginCount(count); setPanelRevision((r) => r + 1); }, []);
   const openPanel = useCallback((id: string) => setPanelModes((current) => ({ ...current, [id]: "open" })), []);
-  // The mode select: the app's agents and those of enabled plugins (listed again when plugins change).
+  // The mode select: the app's agents, those of enabled plugins and those of the project folder (listed again when they change).
   const [agents, setAgents] = useState<AgentOption[]>(builtinAgents);
   const [loaded] = useState(() => {
     const loaded = readState();
@@ -228,10 +229,6 @@ export default function App() {
   const [inferenceOpen, setInferenceOpen] = useState(() => { try { return localStorage.getItem(inferencePanelPreference) === "true"; } catch { return false; } });
   const [browserOpen, setBrowserOpen] = useState(() => { try { return localStorage.getItem("lim-browser-open") === "true"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("lim-browser-open", String(browserOpen)); } catch { /* preference only */ } }, [browserOpen]);
-  useEffect(() => {
-    if (!native || !ready) return;
-    core.agents().then(setAgents).catch(() => setAgents(builtinAgents));
-  }, [ready, pluginCount]);
   // Chat, browser and run settings don't all fit on a narrow window: show one side panel.
   const narrow = () => window.innerWidth < 1500;
   function showBrowser() { if (narrow()) setInferenceOpen(false); setBrowserOpen(true); }
@@ -275,6 +272,14 @@ export default function App() {
   // Code rounds may use all the context left, and keep at least half the window for it (agents.rs fit).
   const codeTurns = effective.codeMode && !cloudModel;
   // The agent of this session: the one picked, else what the switches choose (sessions saved before agent packs).
+  const [projectChanges, setProjectChanges] = useState(0);
+  const onProjectChange = useCallback(() => setProjectChanges((n) => n + 1), []);
+  useEffect(() => {
+    if (!native || !ready) return;
+    let live = true;
+    core.agents(effective.agentWorkspace).then((list) => { if (live) setAgents(list); }).catch(() => { if (live) setAgents(builtinAgents); });
+    return () => { live = false; };
+  }, [ready, pluginCount, effective.agentWorkspace, projectChanges]);
   const pickedAgent = effective.agent && agents.some((agent) => agent.id === effective.agent)
     ? effective.agent : effective.codeMode ? "code" : effective.agentMode ? "agent" : "chat";
   const outputReserve = codeTurns ? Math.max(effective.numPredict, Math.floor(effective.contextSize / 2)) : effective.numPredict;
@@ -313,7 +318,7 @@ export default function App() {
     const { contextSize: size } = JSON.parse(effectiveKey) as SessionConfig;
     core.messageLimit(panelSettings, size).then(({ bytes, room }) => { if (live) setNativeLimit({ key: effectiveKey, bytes, room }); }).catch(() => {});
     return () => { live = false; };
-  }, [effectiveKey, panelSettings, rulesChanges]);
+  }, [effectiveKey, panelSettings, rulesChanges, projectChanges]);
   function applySessionConfig(id: string, config: SessionConfig) {
     setState((c) => ({ ...c, sessions: c.sessions.map((s) => s.id === id ? { ...s, config } : s) }));
   }
@@ -1363,7 +1368,7 @@ export default function App() {
                             if (picked) void saveTools({ agent: picked.id, agentMode: picked.base === "agent", codeMode: picked.base === "code" });
                           }}>
                           {agents.map((agent) => <option key={agent.id} value={agent.id} title={tr(agent.description ?? "") || undefined}>
-                            {agent.plugin ? `${tr(agent.name)} · plugin` : agent.name}</option>)}
+                            {agent.project ? `${agent.name} · ${t("dự án")}` : agent.plugin ? `${tr(agent.name)} · plugin` : agent.name}</option>)}
                         </select>
                         <button type="button" className={`module-button web-toggle ${effective.webSearch ? "on" : ""}`}
                           aria-pressed={effective.webSearch} aria-label={t("Tìm web")}
@@ -1405,6 +1410,8 @@ export default function App() {
                   </div>}
                   {native && ready && !cloudModel && (effective.agentMode || effective.codeMode) && effective.agentWorkspace && <ProjectRules
                     key={`rules:${effective.agentWorkspace}`} settings={panelSettings} contextSize={effective.contextSize} busy={busy} onChanged={() => setRulesChanges((n) => n + 1)} />}
+                  {native && ready && !cloudModel && effective.agentWorkspace && <ProjectExtras
+                    key={`extras:${effective.agentWorkspace}`} settings={panelSettings} contextSize={effective.contextSize} busy={busy} onChanged={onProjectChange} />}
                   {native && ready && composerNote && <div className="composer-hint">{composerNote}</div>}
                 </div>
               </>

@@ -29,8 +29,8 @@ export type VaultSearchResult = {
   truncated: boolean;
 };
 export type InferenceSettings = { systemPrompt: string; temperature: number; topP: number; topK: number; repeatPenalty: number; numPredict: number; seed: number | null; autoCompact: boolean; agentMode: boolean; codeMode: boolean; webSearch: boolean; agentWorkspace: string; agent: string };
-/** An agent of the mode select (src-tauri/src/agent/agents.rs): the app's own or a plugin's. */
-export type AgentOption = { id: string; name: string; description: string; base: "chat" | "agent" | "code"; plugin: string | null };
+/** An agent of the mode select (src-tauri/src/agent/agents.rs): the app's own, a plugin's or the project folder's. */
+export type AgentOption = { id: string; name: string; description: string; base: "chat" | "agent" | "code"; plugin: string | null; project?: boolean };
 /** The app's own agents, until the native side lists them with the plugins' agents. */
 export const builtinAgents: AgentOption[] = [
   { id: "chat", name: "Chat", description: "", base: "chat", plugin: null },
@@ -85,7 +85,7 @@ export const core = {
   /** Text of a PDF/DOCX file attached in the composer (src-tauri/src/documents.rs). */
   extractDocument: (bytes: Uint8Array, kind: "pdf" | "docx") =>
     invoke<string>("extract_document", bytes, { headers: { "x-document-kind": kind } }),
-  agents: () => invoke<AgentOption[]>("agent_list"),
+  agents: (folder: string) => invoke<AgentOption[]>("agent_list", { folder }),
   models: () => invoke<string[]>("list_models"),
   runningModels: () => invoke<string[]>("list_running_models"),
   chatGptModels: () => invoke<ChatGptModel[]>("chatgpt_models"),
