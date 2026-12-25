@@ -1,0 +1,390 @@
+// Uses the built client in a real, hidden browser against the scripted server, and takes
+// screenshots. The browser gets its own empty profile and is closed at the end.
+//   npm run build:mobile
+//   node mobile/check-browser.mjs "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" OUTPUT_FOLDER
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { serveBuilt } from "./dev-server.mjs";
+
+const [, , browser, output] = process.argv;
+if (!browser || !output) throw new Error("Give the browser's path and a folder for the screenshots.");
+await mkdir(output, { recursive: true });
+const work = await mkdtemp(join(tmpdir(), "oh-check-"));
+const web = join(work, "web");
+await cp(fileURLToPath(new URL("../dist-mobile/", import.meta.url)), web, { recursive: true });
+let server = await serveBuilt({ port: 0, dir: `${web}/`, delay: 20 });
+const { port } = server.address();
+const home = `http://localhost:${port}`;
+const child = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(work, "profile")}`, "--no-first-run", "--hide-scrollbars", "--disable-gpu", "--disable-features=CalculateNativeWinOcclusion",
+  "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+try {
+  const address = await new Promise((resolve, reject) => {
+    let log = "";
+    child.stderr.on("data", (data) => { log += data; const found = /ws:\/\/\S+/.exec(log); if (found) resolve(found[0]); });
+    child.on("exit", () => reject(new Error(log)));
+  });
+  const [target] = (await (await fetch(`http://${new URL(address).host}/json`)).json()).filter((item) => item.type === "page");
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve) => { socket.onopen = resolve; });
+  const waiting = new Map(), complaints = [], requests = [];
+  let count = 0;
+  socket.onmessage = ({ data }) => {
+    const { id, result, error, method, params } = JSON.parse(data);
+    if (id) { const { resolve, reject } = waiting.get(id); waiting.delete(id); error ? reject(new Error(error.message)) : resolve(result); }
+    if (method === "Runtime.exceptionThrown") complaints.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    if (method === "Log.entryAdded" && params.entry.source !== "network" && params.entry.level !== "verbose") complaints.push(params.entry.text);
+    if (method === "Runtime.consoleAPICalled" && params.type === "error") complaints.push(params.args.map((arg) => arg.value ?? arg.description).join(" "));
+    if (method === "Network.requestWillBeSent") requests.push(params.request.url);
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => { waiting.set(++count, { resolve, reject }); socket.send(JSON.stringify({ id: count, method, params })); });
+  const run = async (code) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: code, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (exceptionDetails) throw new Error(`${code}\n${exceptionDetails.exception?.description}`);
+    return result.value;
+  };
+  const until = async (code, what = code, ms = 15000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await run(code).catch(() => false)) return;
+    await shot("failure");
+    throw new Error(`never happened: ${what}\n${await run("document.body.innerText")}\n${complaints.join("\n")}`);
+  };
+  const shot = async (name) => { await sleep(350); await writeFile(join(output, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
+  const q = (selector) => `[...document.querySelectorAll(${JSON.stringify(selector)})].filter((e) => e.offsetParent || e.closest("dialog"))`;
+  const click = async (selector, text = "") => {
+    const found = `${q(selector)}.find((e) => (e.innerText + " " + (e.ariaLabel ?? "")).includes(${JSON.stringify(text)}) && !e.disabled)`;
+    await until(`!!${found}`, `${selector} "${text}"`);
+    const box = await run(`(() => { const e = ${found}; e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
+  };
+  const type = async (selector, text) => { await until(`!!${q(selector)}[0]`, selector); await run(`${q(selector)}[0].focus(), ${q(selector)}[0].select?.()`); await send("Input.insertText", { text }); };
+  const see = (text, ms) => until(`document.body.innerText.includes(${JSON.stringify(text)})`, `text "${text}"`, ms);
+  const has = (text) => run(`document.body.innerText.includes(${JSON.stringify(text)})`);
+  const size = async (width, height, mobile) => {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
+    await send("Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: mobile ? 5 : 1 });
+  };
+  const scheme = (value) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+  const agent = (await send("Browser.getVersion")).userAgent.replace("Headless", "");
+  const language = (value) => send("Emulation.setUserAgentOverride", { userAgent: agent, acceptLanguage: value });
+  const ask = async (text) => { await type(".composer textarea", text); await click(".send"); };
+  const finished = () => until(`!document.querySelector(".send.stop")`, "the answer ends", 40000);
+  const lastAnswer = () => run(`[...document.querySelectorAll(".message.assistant .markdown")].at(-1)?.innerText ?? ""`);
+  /** Nothing wider than the screen, and everything pressable is large enough for a finger. */
+  const layout = async (where) => {
+    assert.equal(await run("document.documentElement.scrollWidth > innerWidth"), false, `${where}: too wide`);
+    const small = await run(`${q("button, .screen a:not(.markdown a, .sources a), select, summary, input:not([type=file])")}
+      .filter((e) => !e.closest(".unseen") && !e.classList.contains("unseen"))
+      .map((e) => [e.outerHTML.slice(0, 90), e.getBoundingClientRect()]).filter(([, r]) => r.height < 43.5 || r.width < 43.5).map(([h, r]) => h + " " + r.width + "x" + r.height)`);
+    assert.deepEqual(small, [], `${where}: small targets`);
+    const tiny = await run(`${q("input:not([type=file], .unseen), select, textarea")}.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).length`);
+    assert.equal(tiny, 0, `${where}: Safari would zoom`);
+  };
+  const began = Date.now();
+  const step = (text) => console.log(`- ${text} (${Math.round((Date.now() - began) / 1000)} s)`);
+
+  for (const domain of ["Page", "Runtime", "Log", "Network"]) await send(`${domain}.enable`);
+  await size(390, 844, true);
+  await scheme("light");
+  await language("vi-VN,vi,en");
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // Hidden Edge slows an unattended page to one frame a second; this keeps it at full speed.
+  const front = setInterval(() => send("Page.bringToFront").catch(() => {}), 500);
+  await send("Page.navigate", { url: home });
+
+  step("sign in: wrong password, then right; the notice");
+  await see("Tên đăng nhập");
+  await shot("01-login-vi-light");
+  await layout("sign in");
+  await type("input[name=name]", "lan");
+  await type("input[name=password]", "wrong-password");
+  await click("button.primary");
+  await see("Tên hoặc mật khẩu không đúng");
+  await type("input[name=name]", "wait");
+  await click("button.primary");
+  await see("thử lại sau 2 phút");
+  await type("input[name=name]", "lan");
+  await type("input[name=password]", "test-password-1");
+  await click("button.primary");
+  await see("Hội thoại được lưu ở đâu");
+  await shot("02-notice-vi-light");
+  await layout("notice");
+  await click("dialog .primary");
+  await see("Tóm tắt biên bản");
+  await shot("03-list-vi-light");
+  await layout("list");
+
+  step("saved chat, unsafe markdown");
+  await click(".chats a", "Đăng nhập bằng mã");
+  await see("Mã một lần (OTP)");
+  await layout("chat");
+  await run(`document.querySelector(".pane-main .scroll").scrollTop = 0`);
+  await shot("04-chat-vi-light");
+  assert.equal(await run(`[...document.querySelectorAll(".markdown a, .sources a")].every((a) => /^https?:/.test(a.href) && a.rel === "noopener noreferrer" && a.target === "_blank")`), true);
+  await click("a.back");
+  await click(".chats a", "Nội dung không an toàn");
+  await see("Ảnh từ web không được tải: biểu đồ");
+  await shot("05-unsafe-vi-light");
+  assert.equal(await run(`!window.hacked && !document.querySelector(".markdown img, .markdown script, .markdown a")`), true);
+  await click("a.back");
+
+  step("new chat: queue, search steps, streaming, leaving and coming back");
+  await click("a.new-chat");
+  await see("Bạn muốn hỏi gì?");
+  await shot("06-new-vi-light");
+  await click(".web");
+  await see("ra ngoài mạng công ty");
+  await ask("/queue /search Mã một lần là gì?");
+  await see("Đang chờ, còn 2 người trước");
+  await shot("07-queued-vi-light");
+  await layout("queued");
+  await see("sắp tới lượt bạn");
+  await see("Đang tìm trên web…");
+  assert.equal(await run(`document.querySelector(".web").getAttribute("aria-pressed")`), "true", "web search stays on after the first message");
+  await shot("08-searching-vi-light");
+  await until(`document.querySelector("[aria-busy] .markdown")?.innerText.length > 120`);
+  await shot("09-streaming-vi-light");
+  await send("Page.reload");
+  await until(`document.querySelector("[aria-busy] .markdown")?.innerText.length > 120`, "resumes after a reload");
+  await finished();
+  const whole = await lastAnswer();
+  assert.match(whole, /trang của NIST\.$/);
+  assert.equal(whole.match(/Mã một lần \(OTP\)/g).length, 1, "no doubled text");
+  assert.equal(await run(`document.querySelectorAll(".message").length`), 2);
+
+  step("connection cut again and again, network off, stop, failed answer");
+  await ask("/drop thử mất kết nối");
+  await sleep(300);
+  await finished();
+  assert.equal(await lastAnswer(), whole, "same text after many cuts");
+  await ask("/slow /long mất mạng");
+  await until(`document.querySelector("[aria-busy] .markdown")?.innerText.length > 5`, "slow answer", 20000);
+  await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  server.closeAllConnections();
+  await see("Mất kết nối, đang nối lại");
+  await shot("10-offline-vi-light");
+  await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await until(`document.querySelector("[aria-busy] .markdown")?.innerText.length > 60`, "goes on when the network is back", 20000);
+  await click(".send.stop");
+  await see("Đã dừng");
+  await finished();
+  await ask("/fail hỏng");
+  await see("Máy chạy model không trả lời");
+  await shot("11-failed-vi-light");
+  await click(".after button", "Soạn lại câu hỏi");
+  await until(`document.querySelector(".composer textarea").value === "/fail hỏng"`);
+
+  step("refused messages keep the text; a lost reply is not sent twice");
+  await ask("/429 đợi");
+  await see("Hãy thử lại sau 20 giây");
+  assert.equal(await run(`document.querySelector(".composer textarea").value`), "/429 đợi");
+  const questions = () => run(`document.querySelectorAll(".message.user").length`);
+  const before = await questions();
+  await ask("/lost /long mất phản hồi");
+  await until(`document.querySelectorAll(".message.user").length === ${before + 1}`);
+  await until(`document.querySelector(".composer textarea").value === ""`);
+  await finished();
+  assert.equal(await questions(), before + 1);
+  await run(`document.querySelector(".pane-main .scroll").scrollTop = 200`);
+  await until(`!!document.querySelector(".to-end")`);
+  await click(".to-end");
+  await until(`!document.querySelector(".to-end")`);
+
+  step("photos");
+  await click("button.icon", "Thêm ảnh");
+  await see("bỏ thông tin vị trí");
+  await shot("12-photo-sheet-vi-light");
+  await layout("photo sheet");
+  const png = await run(`(async () => { const c = document.createElement("canvas"); c.width = 3000; c.height = 2000; const x = c.getContext("2d");
+    const g = x.createLinearGradient(0, 0, 3000, 2000); g.addColorStop(0, "#4650d2"); g.addColorStop(1, "#eb7028"); x.fillStyle = g; x.fillRect(0, 0, 3000, 2000);
+    return c.toDataURL("image/jpeg").split(",")[1]; })()`);
+  // An EXIF block, as cameras write it, right after the start of the file.
+  const plain = Buffer.from(png, "base64"), exif = Buffer.from("Exif\0\0MM\0*\0\0\0\x08\0\0GPS-SECRET", "latin1"), head = Buffer.alloc(4);
+  head.writeUInt16BE(0xffe1); head.writeUInt16BE(exif.length + 2, 2);
+  await writeFile(join(work, "photo.jpg"), Buffer.concat([plain.subarray(0, 2), head, exif, plain.subarray(2)]));
+  await writeFile(join(work, "broken.jpg"), "not a photo");
+  const { root } = await send("DOM.getDocument");
+  const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "input[type=file][multiple]" });
+  await send("DOM.setFileInputFiles", { nodeId, files: [join(work, "photo.jpg"), join(work, "broken.jpg")] });
+  await see("Không đọc được ảnh này");
+  await until(`document.querySelectorAll(".held canvas").length === 1`);
+  await run(`window.sentBody = null; { const real = fetch; window.fetch = (url, options) => { if (String(url).endsWith("/messages")) window.sentBody = options.body; return real(url, options); }; }`);
+  await run(`{ const s = document.querySelector(".tools select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "granite4:3b"); s.dispatchEvent(new Event("change", { bubbles: true })); }`);
+  await see("Model đang chọn không đọc được ảnh");
+  await run(`{ const s = document.querySelector(".tools select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "qwen3-vl:8b"); s.dispatchEvent(new Event("change", { bubbles: true })); }`);
+  await type(".composer textarea", "Ảnh này có gì?");
+  await shot("13-photo-held-vi-light");
+  await layout("photo held");
+  await click(".send");
+  await until(`!!document.querySelector(".message.user canvas")`);
+  const photo = await run(`(async () => { const b = JSON.parse(sentBody).images[0]; const raw = atob(b.data); const m = await createImageBitmap(new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))])); return { type: b.type, exif: raw.includes("Exif") || raw.includes("GPS-SECRET"), width: m.width, height: m.height }; })()`);
+  assert.deepEqual(photo, { type: "image/jpeg", exif: false, width: 1600, height: 1067 });
+  await finished();
+
+  step("small screen left by the keyboard");
+  await size(390, 480, true);
+  await run(`document.querySelector(".composer textarea").focus()`);
+  await type(".composer textarea", "Dòng một\nDòng hai\nDòng ba\nDòng bốn");
+  await shot("14-keyboard-vi-light");
+  assert.ok(await run(`document.querySelector(".send").getBoundingClientRect().bottom <= innerHeight`), "the send button stays in view");
+  await size(390, 844, true);
+
+  step("session ends: the text is kept, for the same person only");
+  await ask("/401 câu viết dở");
+  await see("Phiên đăng nhập đã kết thúc");
+  await shot("15-ended-vi-light");
+  const login = async (name, password) => { await type("input[name=name]", name); await type("input[name=password]", password); await click("button.primary"); };
+  await login("lan", "test-password-1");
+  await until(`document.querySelector(".composer textarea")?.value === "/401 câu viết dở"`, "the draft is back");
+  const stored = await run("JSON.stringify(localStorage)");
+  assert.deepEqual(Object.keys(JSON.parse(stored)).sort(), ["oh-drafts", "oh-notice"]);
+
+  step("account: keys, password, devices, both themes and languages");
+  await click("a.back");
+  await click("a[href='#/account']");
+  await see("Thiết bị đang đăng nhập");
+  await layout("account");
+  await shot("16-account-vi-light");
+  await click(".row.action", "Tạo khóa");
+  await type("dialog input", "Máy ở nhà");
+  await click("dialog button.primary");
+  await see("Khóa chỉ hiện một lần");
+  const key = await run(`[...document.querySelectorAll("dialog input")].map((e) => e.value)`);
+  assert.equal(key[0], `${home}/v1`);
+  assert.match(key[1], /^oh_/);
+  await send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await click("dialog .shown:nth-of-type(2) button", "Sao chép");
+  await until(`document.querySelector("dialog").innerText.includes("Đã chép")`);
+  await shot("17-key-vi-light");
+  await layout("key");
+  await click("dialog .primary");
+  await see("Máy ở nhà");
+  assert.equal(await run(`document.documentElement.innerHTML.includes(${JSON.stringify(key[1])})`), false, "the key is gone from the page");
+  assert.equal(await run(`JSON.stringify(localStorage).includes("oh_fake")`), false);
+  await click("li button", "Đăng xuất: iPad");
+  await click("dialog .danger");
+  await until(`!document.body.innerText.includes("iPad, Safari")`);
+  await type("input[name=old]", "not-my-password");
+  await type("input[name=new]", "test-password-2");
+  await click(".padded .secondary");
+  await see("Mật khẩu hiện tại không đúng");
+  await type("input[name=old]", "test-password-1");
+  await click(".padded .secondary");
+  await see("Đã đổi mật khẩu");
+  await run(`{ const s = document.querySelectorAll(".account select")[1]; s.value = "dark"; s.dispatchEvent(new Event("change", { bubbles: true })); }`);
+  await run(`{ const s = document.querySelectorAll(".account select")[0]; s.value = "en"; s.dispatchEvent(new Event("change", { bubbles: true })); }`);
+  await see("Signed-in devices");
+  await run(`document.querySelector(".pane-main .scroll").scrollTop = 0`);
+  await shot("18-account-en-dark");
+  await run(`document.querySelector(".pane-main .scroll").scrollTop = 1e6`);
+  await shot("19-account-end-en-dark");
+  await click("a.back");
+  await shot("20-list-en-dark");
+  await click(".chats a", "Đăng nhập bằng mã");
+  await see("Mã một lần (OTP)");
+  await shot("21-chat-en-dark");
+  await click(".pane-main button.icon", "Options for");
+  await shot("22-options-en-dark");
+  await layout("options");
+  await type("dialog input", "OTP");
+  await click("dialog .primary");
+  await until(`document.querySelector(".pane-main h1").innerText === "OTP"`);
+
+  step("app shell without a network; nothing of the chats is stored");
+  await until(`navigator.serviceWorker.getRegistration().then((r) => !!r?.active)`);
+  const kept = await run(`(async () => { const all = []; for (const n of await caches.keys()) for (const r of await (await caches.open(n)).keys()) all.push(new URL(r.url).pathname); return all; })()`);
+  assert.ok(kept.includes("/") && kept.every((path) => !path.startsWith("/api") && !path.startsWith("/v1")), String(kept));
+  await send("Page.reload");
+  await see("Mã một lần (OTP)");
+  assert.equal(await run("!!navigator.serviceWorker.controller"), true);
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  await send("Page.reload");
+  await see("Can't reach the server");
+  await shot("23-unreachable-en-dark");
+  await layout("unreachable");
+
+  step("a new version is offered, then used after Reload");
+  await writeFile(join(web, "sw.js"), (await readFile(join(web, "sw.js"), "utf8")).replace(/VERSION = "\w+"/, 'VERSION = "next"'));
+  server = await serveBuilt({ port, dir: `${web}/`, delay: 20 });
+  await send("Page.reload");
+  await see("A new version is ready");
+  await shot("24-update-en-dark");
+  await layout("update");
+  await click(".update button");
+  await until(`caches.keys().then((names) => names.join() === "open-harness-next")`, "only the new version is kept");
+  await until(`!document.querySelector(".update") && document.body.innerText.includes("Sign in")`);
+
+  step("join with a code in English, dark");
+  await click("button.quiet", "I have a join code");
+  await type("input[name=code]", "WRONG");
+  await type("input[name=password]", "short");
+  await click("button.primary");
+  await see("10 to 128");
+  await type("input[name=password]", "another-password");
+  await click("button.primary");
+  await see("wrong, used or expired");
+  await shot("25-join-en-dark");
+  await type("input[name=code]", "TEST-CODE-0001");
+  await click("button.primary");
+  await see("Your user name is minh");
+  await click("dialog .primary");
+  await see("No chats yet");
+
+  step("wide screen, as lan");
+  await size(1200, 800, false);
+  await run(`fetch("/api/logout", { method: "POST", headers: { "X-Open-Harness": "1" } })`);
+  await run(`localStorage.clear(); location.hash = "#/"`);
+  await send("Page.reload");
+  await see("Tên đăng nhập");
+  await login("lan", "test-password-1");
+  await click("dialog .primary");
+  await see("Tóm tắt biên bản");
+  await shot("26-wide-start-vi-light");
+  await click(".chats a", "Đăng nhập bằng mã");
+  await see("Mã một lần (OTP)");
+  await shot("27-wide-chat-vi-light");
+  await scheme("dark");
+  await shot("28-wide-chat-vi-dark");
+  await type(".composer textarea", "/slow Câu nữa");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await see("Đang suy nghĩ…");
+  await shot("29-wide-running-vi-dark");
+  await click(".send.stop");
+  await finished();
+  await click("a[href='#/account']");
+  await shot("30-wide-account-vi-dark");
+  await click(".row.action", "Xóa mọi hội thoại");
+  await type("dialog input", "wrong-password");
+  await click("dialog .danger");
+  await see("Mật khẩu không đúng");
+  await shot("31-wide-wipe-vi-dark");
+  await type("dialog input", "test-password-1");
+  await click("dialog .danger");
+  await see("Đã xóa mọi hội thoại");
+  await see("Chưa có hội thoại nào");
+  await click(".account > .secondary");
+  await click("dialog .danger");
+  await see("Tên đăng nhập");
+  assert.equal(await run("localStorage.length"), 0);
+
+  const outside = requests.filter((url) => !url.startsWith(home) && !url.startsWith("data:"));
+  assert.deepEqual(outside, [], "no request leaves the server's address");
+  assert.deepEqual(complaints, [], "nothing in the console: no error, no blocked script or style");
+  assert.equal(await has("undefined"), false);
+  console.log(`Browser checks passed. Screenshots: ${output}`);
+  clearInterval(front);
+  const closed = new Promise((resolve) => child.on("exit", resolve));
+  void send("Browser.close");
+  await closed;
+} finally {
+  child.kill();
+  server.closeAllConnections();
+  server.close();
+  await sleep(300);
+  await rm(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch((error) => console.error(`Left behind: ${work} (${error.code})`));
+}

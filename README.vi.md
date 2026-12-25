@@ -139,6 +139,26 @@ open-harness mcp                      # chia sẻ bộ nhớ cho agent khác qua
 
 Chế độ **Plan** chỉ đọc; **Build** sửa tệp và chạy tác vụ sau khi bạn duyệt. Build CLI bằng `.\scripts\build-cli.ps1`. [Hướng dẫn CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
+## Máy chủ và điện thoại
+
+Công ty có thể chạy model trên một máy để mọi người cùng dùng. Điện thoại có client chat riêng, dạng trang web hoặc app Android nhỏ. App desktop và CLI nối vào bằng khoá truy cập cá nhân; tệp, lệnh và việc duyệt vẫn ở trên máy của từng người.
+
+```powershell
+cargo build --release --manifest-path crates/harness-server/Cargo.toml
+npm run build:mobile                  # client điện thoại, vào dist-mobile
+$server = ".\crates\harness-server\target\release\open-harness-server.exe"
+& $server check                       # máy chủ model có chạy được không?
+& $server user add lan                # in mã tham gia dùng một lần
+& $server serve --web dist-mobile --listen 0.0.0.0:8740 --cert cert.pem --key key.pem
+```
+
+Mỗi người có một cơ sở dữ liệu mã hoá riêng, và lượt trả lời được chia theo người. Với `qwen3.5:9b` trên RTX 5070, mười người cùng lúc hỏi một câu cần trả lời ba câu đều có câu trả lời trong vòng 10 giây.
+
+> [!IMPORTANT]
+> Chat từ điện thoại được lưu trên máy chủ. Người vận hành máy chủ có thể đọc được về mặt kỹ thuật, và client nói rõ điều này với người dùng.
+
+Model chạy bằng Ollama, hoặc bằng vLLM khi đông người hơn; phần vLLM mới đối chiếu với tài liệu và mã nguồn của vLLM, chưa chạy với vLLM thật. [Hướng dẫn máy chủ](docs/server.md) · [Client điện thoại](docs/mobile.md) · [Phát hành](docs/releasing.md)
+
 ## Kiến trúc
 
 ```mermaid
@@ -157,7 +177,10 @@ flowchart LR
 | --- | --- |
 | `src/` | Giao diện React và bản dịch |
 | `src-tauri/` | App desktop: hội thoại, agent, công cụ, trình duyệt, panel plugin |
-| `crates/` | CLI và các crate dùng chung: `core` (model, Cookbook), `memory`, `plugins` (hộp cách ly QuickJS), `privacy`, `store` (SQLCipher) |
+| `crates/` | CLI và các crate dùng chung: `core` (model, Cookbook), `memory`, `plugins` (hộp cách ly QuickJS), `privacy`, `store` (SQLCipher), `server` |
+| `mobile/`, `android/` | Client điện thoại và app Android bọc ngoài |
+| `site/` | Trang tải về |
+| `deploy/vllm/` | Cấu hình Docker cho vLLM |
 | `plugins/` | Plugin đi kèm |
 | `extension/` | Tiện ích cho Chrome và Edge |
 | `sdk/plugin/` | Mẫu, kiểu và JSON Schema cho người viết plugin |
@@ -183,7 +206,7 @@ Mỗi crate có lockfile riêng và được test riêng. Test `src-tauri` cần
 
 ## Giới hạn
 
-- Chỉ chạy trên Windows, bản build chưa ký số.
+- App desktop và CLI chỉ chạy trên Windows, bản build chưa ký số. Máy chủ dự kiến chạy được cả trên Linux nhưng chưa build thử ở đó.
 - Model nhỏ có thể trả lời sai hoặc bỏ qua chỉ dẫn. App hiện từng bước công cụ và cảnh báo khi câu trả lời không có nguồn web.
 - Ảnh không bao giờ được gửi tới model online. Model trên máy đọc ảnh, bạn xem lại phần chữ, rồi chỉ phần chữ đã che được gửi. Model gói ChatGPT chưa nhận ảnh.
 - Mất khoá trong Windows Credential Manager là mất hội thoại đã lưu.

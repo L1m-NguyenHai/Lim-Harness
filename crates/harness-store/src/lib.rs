@@ -9,6 +9,8 @@
 //! - Test binaries (`<crate>-<hash>`, see `test_binary`) use a random key of their own and never touch the
 //!   Credential Manager.
 //!
+//! - Not on Windows, the key is a file: `database.key` in `user_dir`.
+//!
 //! Lost key, lost data: the key is not stored anywhere else.
 pub mod chats;
 pub use rusqlite;
@@ -25,7 +27,7 @@ const KEY_NAME: &str = "OpenHarness/DatabaseKey";
 
 /// Opens (creating if needed) an encrypted database, converting a plain one first.
 pub fn open(path: &Path) -> Result<Connection, String> {
-    let key = key()?;
+    let key = key(is_encrypted(path))?;
     // A conversion that stopped between its two renames left only the plain file, moved aside.
     let moved = sibling(path, ".plain");
     if moved.exists() && !path.exists() {
@@ -58,7 +60,7 @@ pub fn open_read_only(path: &Path) -> Result<Connection, String> {
     if !is_encrypted(path) {
         return Connection::open_with_flags(path, flags).map_err(error);
     }
-    let connection = keyed(Connection::open_with_flags(path, flags).map_err(error)?, &key()?)?;
+    let connection = keyed(Connection::open_with_flags(path, flags).map_err(error)?, &key(true)?)?;
     if readable(&connection) {
         Ok(connection)
     } else {
@@ -152,13 +154,14 @@ fn overwrite(file: &Path) {
     }
 }
 
-/// The key as 64 hex digits, read once per process.
-fn key() -> Result<String, String> {
+/// The key as 64 hex digits, read once per process. `needed`: an encrypted database is there
+/// already, so only the key it was written with is of use.
+fn key(needed: bool) -> Result<String, String> {
     static KEY: OnceLock<String> = OnceLock::new();
     if let Some(key) = KEY.get() {
         return Ok(key.clone());
     }
-    let key = if test_binary() { random_key()? } else { stored_key()? };
+    let key = if test_binary() { random_key()? } else { stored_key(needed)? };
     Ok(KEY.get_or_init(|| key).clone())
 }
 
@@ -183,12 +186,19 @@ fn valid(key: &str) -> bool {
 
 /// The stored key, created on first use. A lock file keeps the app and the CLI, starting at the
 /// same moment, from creating two different keys.
-fn stored_key() -> Result<String, String> {
+fn stored_key(needed: bool) -> Result<String, String> {
     if let Some(key) = secret::get(KEY_NAME)?.filter(|k| valid(k)) {
         return Ok(key);
     }
-    let dir = lock_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được {}: {e}", dir.display()))?;
+    // A new key would only hide that the old one is lost, and be used for new databases.
+    #[cfg(not(windows))]
+    if needed {
+        return Err(secret::missing());
+    }
+    #[cfg(windows)]
+    let _ = needed;
+    let dir = user_dir()?;
+    private_dir(&dir).map_err(|e| format!("Không tạo được {}: {e}", dir.display()))?;
     let lock = dir.join("database-key.lock");
     let started = Instant::now();
     loop {
@@ -211,8 +221,33 @@ fn stored_key() -> Result<String, String> {
     result
 }
 
-fn lock_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("OpenHarness")
+/// Where Open Harness keeps this user's files.
+#[cfg(windows)]
+pub fn user_dir() -> Result<PathBuf, String> {
+    Ok(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("OpenHarness"))
+}
+
+/// Where Open Harness keeps this user's files: `$XDG_DATA_HOME` or `~/.local/share`, never the
+/// temporary folder, which is emptied at a restart.
+#[cfg(not(windows))]
+pub fn user_dir() -> Result<PathBuf, String> {
+    let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    absolute("XDG_DATA_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+        .map(|dir| dir.join("OpenHarness"))
+        .ok_or_else(|| "Không biết lưu khoá mã hoá ở đâu: đặt HOME hoặc XDG_DATA_HOME.".into())
+}
+
+#[cfg(windows)]
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
+#[cfg(not(windows))]
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
 #[cfg(windows)]
@@ -264,23 +299,45 @@ mod secret {
     }
 }
 
-/// Elsewhere: a key file readable by the user only.
+/// Elsewhere: `database.key` in `user_dir`, readable by the user only.
 #[cfg(not(windows))]
 mod secret {
-    use std::path::PathBuf;
+    use std::{io::ErrorKind, io::Write, os::unix::fs::OpenOptionsExt, path::PathBuf};
 
-    fn file() -> PathBuf {
-        super::lock_dir().join("database.key")
+    fn file() -> Result<PathBuf, String> {
+        Ok(super::user_dir()?.join("database.key"))
     }
 
+    /// None only when there is no file: one that cannot be read must not be replaced.
     pub fn get(_: &str) -> Result<Option<String>, String> {
-        Ok(std::fs::read_to_string(file()).ok().map(|s| s.trim().to_string()))
+        let file = file()?;
+        match std::fs::read_to_string(&file) {
+            Ok(text) => Ok(Some(text.trim().to_string())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("Không đọc được khoá mã hoá {}: {e}", file.display())),
+        }
     }
 
+    /// Encrypted data without its key. Older versions kept the key in the temporary folder.
+    pub fn missing() -> String {
+        let file = file().map(|f| f.display().to_string()).unwrap_or_default();
+        let old = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("OpenHarness/database.key");
+        let moved = if old.exists() { format!(" Bản cũ lưu khoá ở {}: chuyển file đó sang chỗ mới.", old.display()) } else { String::new() };
+        format!("Có dữ liệu đã mã hoá nhưng không có khoá hợp lệ ở {file}. Khôi phục khoá từ bản sao lưu; không tạo khoá mới vì sẽ không mở được dữ liệu cũ.{moved}")
+    }
+
+    /// Writes a new file and never over an existing one.
     pub fn set(_: &str, value: &str) -> Result<(), String> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file()).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut out, value.as_bytes()).map_err(|e| e.to_string())
+        let file = file()?;
+        let failed = |e: std::io::Error| format!("Không lưu được khoá mã hoá {}: {e}", file.display());
+        let mut out = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file) {
+            // Another process was faster; the caller reads its key.
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(()),
+            other => other.map_err(failed)?,
+        };
+        out.write_all(value.as_bytes()).and_then(|()| out.sync_all()).map_err(failed)?;
+        // The folder too, or the new name may be lost in a power cut while databases stay.
+        std::fs::File::open(file.parent().unwrap_or(&file)).and_then(|dir| dir.sync_all()).map_err(failed)
     }
 }
 
@@ -302,7 +359,26 @@ mod tests {
     #[test]
     fn tests_never_use_the_stored_key() {
         assert!(test_binary());
-        assert!(valid(&key().unwrap()));
+        assert!(valid(&key(false).unwrap()));
+    }
+
+    /// The only test that sets the variable, and nothing else here reads it.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_key_file_is_private_and_never_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = temp("key");
+        std::env::set_var("XDG_DATA_HOME", &home);
+        let file = home.join("OpenHarness/database.key");
+        assert!(stored_key(true).unwrap_err().contains("database.key"), "encrypted data without a key");
+        assert!(!file.exists(), "and none is made up");
+        let key = stored_key(false).unwrap();
+        assert_eq!(stored_key(true).unwrap(), key);
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&file), mode(file.parent().unwrap())), (0o600, 0o700));
+        std::fs::write(&file, "damaged").unwrap();
+        assert!(stored_key(false).is_err() && stored_key(true).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "damaged");
     }
 
     #[test]

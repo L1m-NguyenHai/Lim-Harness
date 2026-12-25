@@ -13,7 +13,7 @@
 
 <kbd>&nbsp;<b>English</b>&nbsp;</kbd> <a href="README.vi.md"><kbd>&nbsp;Tiếng Việt&nbsp;</kbd></a>
 
-[Quick start](#quick-start) · [Privacy](#privacy) · [Plugins](#plugins) · [CLI](#cli) · [Architecture](#architecture) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Privacy](#privacy) · [Plugins](#plugins) · [CLI](#cli) · [Server and phones](#server-and-phones) · [Architecture](#architecture) · [Documentation](#documentation)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
@@ -140,6 +140,26 @@ open-harness mcp                      # share the memory with other agents over 
 
 **Plan** mode only reads; **Build** mode edits files and runs tasks after you approve. Build the CLI with `.\scripts\build-cli.ps1`. [CLI guide](docs/cli.md) · [MCP](docs/mcp.md)
 
+## Server and phones
+
+A company can run the models on one machine and let everyone use them. Phones get a chat client, as a web page or a small Android app; the desktop app and CLI connect with a personal access key, while files, commands and approvals stay on each person's own machine.
+
+```powershell
+cargo build --release --manifest-path crates/harness-server/Cargo.toml
+npm run build:mobile                  # the phone client, into dist-mobile
+$server = ".\crates\harness-server\target\release\open-harness-server.exe"
+& $server check                       # does the model server work?
+& $server user add lan                # prints a one-time join code
+& $server serve --web dist-mobile --listen 0.0.0.0:8740 --cert cert.pem --key key.pem
+```
+
+Everyone has their own encrypted database, and requests take turns person by person. With `qwen3.5:9b` on an RTX 5070, ten people asking for a three-sentence answer at the same moment were all answered within 10 seconds.
+
+> [!IMPORTANT]
+> Phone chats are stored on the server. Whoever runs it can technically read them, and the client tells people so.
+
+Models run in Ollama, or in vLLM for more people at once; the vLLM setup is checked against its documentation and source, not yet against a running one. [Server guide](docs/server.md) · [Phone client](docs/mobile.md) · [Making a release](docs/releasing.md)
+
 ## Architecture
 
 ```mermaid
@@ -158,7 +178,10 @@ flowchart LR
 | --- | --- |
 | `src/` | React interface and its translations |
 | `src-tauri/` | Desktop app: chats, agent, tools, browser, plugin panels |
-| `crates/` | CLI and shared crates: `core` (models, Cookbook), `memory`, `plugins` (QuickJS sandbox), `privacy`, `store` (SQLCipher) |
+| `crates/` | CLI and shared crates: `core` (models, Cookbook), `memory`, `plugins` (QuickJS sandbox), `privacy`, `store` (SQLCipher), `server` |
+| `mobile/`, `android/` | Phone client, and the Android app around it |
+| `site/` | Download website |
+| `deploy/vllm/` | Docker recipe for vLLM |
 | `plugins/` | Bundled plugins |
 | `extension/` | Chrome and Edge extension |
 | `sdk/plugin/` | Template, types and JSON Schema for plugin authors |
@@ -184,7 +207,7 @@ Each crate has its own lockfile and is tested on its own. The `src-tauri` tests 
 
 ## Limitations
 
-- Windows only, and builds are not signed.
+- The desktop app and CLI are Windows only, and builds are not signed. The server is meant for Linux too but has not been built there yet.
 - Small models can be wrong or skip instructions. The app shows each tool step and warns when an answer has no web source.
 - Images are never sent to online models. A vision model on your machine reads them, you check the text, and only the masked text is sent. ChatGPT plan models do not take images yet.
 - Losing the key in Windows Credential Manager means losing the saved chats.

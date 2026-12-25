@@ -63,7 +63,31 @@ fn max_tokens(request: &Value) -> Option<u64> {
     request["options"]["num_predict"].as_u64()
 }
 
-/// Ollama request -> Chat Completions body.
+/// A picture as Ollama takes it (plain base64) -> the address OpenAI-compatible servers take.
+fn data_url(base64: &str) -> String {
+    let kind = match base64 {
+        b if b.starts_with("iVBOR") => "png",
+        b if b.starts_with("UklGR") => "webp",
+        _ => "jpeg",
+    };
+    format!("data:image/{kind};base64,{base64}")
+}
+
+/// Text, or pictures and then the text.
+fn content(message: &Value) -> Value {
+    let images: Vec<Value> = message["images"].as_array().into_iter().flatten().filter_map(Value::as_str)
+        .map(|image| json!({"type": "image_url", "image_url": {"url": data_url(image)}})).collect();
+    if images.is_empty() {
+        return json!(text(message));
+    }
+    let mut parts = images;
+    if !text(message).trim().is_empty() {
+        parts.push(json!({"type": "text", "text": text(message)}));
+    }
+    json!(parts)
+}
+
+/// Ollama request -> Chat Completions body. `stream_options` is passed on when the caller set it.
 pub fn chat_request(model: &str, request: &Value) -> Value {
     let mut ids = Ids::new();
     let mut messages = Vec::new();
@@ -84,10 +108,13 @@ pub fn chat_request(model: &str, request: &Value) -> Value {
                 messages.push(out);
             }
             "tool" => messages.push(json!({"role": "tool", "tool_call_id": ids.answer(), "content": text(message)})),
-            role => messages.push(json!({"role": role, "content": text(message)})),
+            role => messages.push(json!({"role": role, "content": content(message)})),
         }
     }
     let mut body = json!({"model": model, "messages": messages, "stream": true});
+    if request["stream_options"].is_object() {
+        body["stream_options"] = request["stream_options"].clone();
+    }
     if let Some(tools) = request["tools"].as_array().filter(|tools| !tools.is_empty()) {
         body["tools"] = json!(tools);
     }
@@ -149,6 +176,11 @@ pub struct Decoder {
     calls: Vec<Call>,
     text: bool,
     done: bool,
+    /// Token counts were asked for: they come after the finish reason, in a chunk of their own.
+    counted: bool,
+    /// The finish reason came; only the counts are waited for.
+    ending: bool,
+    usage: Option<(u64, u64)>,
 }
 
 fn content_frame(content: &str) -> Value {
@@ -169,7 +201,13 @@ fn error_text(event: &Value) -> Option<String> {
 
 impl Decoder {
     pub fn new(api: Api) -> Self {
-        Self { api, calls: Vec::new(), text: false, done: false }
+        Self { api, calls: Vec::new(), text: false, done: false, counted: false, ending: false, usage: None }
+    }
+
+    /// For a request with `stream_options.include_usage`: the last frame carries the counts.
+    pub fn counted(mut self, counted: bool) -> Self {
+        self.counted = counted;
+        self
     }
 
     pub fn finished(&self) -> bool {
@@ -186,13 +224,18 @@ impl Decoder {
         if !calls.is_empty() {
             message["tool_calls"] = json!(calls);
         }
-        json!({"message": message, "done": true})
+        let mut frame = json!({"message": message, "done": true});
+        if let Some((prompt, answer)) = self.usage {
+            frame["prompt_eval_count"] = json!(prompt);
+            frame["eval_count"] = json!(answer);
+        }
+        frame
     }
 
     /// The connection closed before the provider said it was done: what came is the answer when
     /// there is some (some servers skip `[DONE]`), else the turn failed.
     pub fn end(&mut self) -> Result<Value, String> {
-        if self.text || !self.calls.is_empty() {
+        if self.text || self.ending || !self.calls.is_empty() {
             Ok(self.finish())
         } else {
             self.done = true;
@@ -222,6 +265,14 @@ impl Decoder {
             return vec![Err(format!("Nhà cung cấp báo lỗi: {}", error_text(event).unwrap_or_else(|| "không rõ".into())))];
         }
         let mut out = Vec::new();
+        if self.counted {
+            if let (Some(prompt), Some(answer)) = (event["usage"]["prompt_tokens"].as_u64(), event["usage"]["completion_tokens"].as_u64()) {
+                self.usage = Some((prompt, answer));
+                if self.ending {
+                    return vec![Ok(self.finish())];
+                }
+            }
+        }
         let choice = &event["choices"][0];
         let delta = &choice["delta"];
         for key in ["reasoning_content", "reasoning"] {
@@ -251,7 +302,11 @@ impl Decoder {
             }
         }
         if choice["finish_reason"].is_string() {
-            out.push(Ok(self.finish()));
+            if self.counted {
+                self.ending = true;
+            } else {
+                out.push(Ok(self.finish()));
+            }
         }
         out
     }
@@ -336,7 +391,8 @@ pub async fn stream(
         return Err(http_error(status, &body));
     }
     let reader = BufReader::new(StreamReader::new(response.bytes_stream().map_err(io::Error::other)));
-    let state = (reader, Decoder::new(api), VecDeque::<Result<Value, String>>::new(), 0usize, false);
+    let decoder = Decoder::new(api).counted(body["stream_options"]["include_usage"] == true);
+    let state = (reader, decoder, VecDeque::<Result<Value, String>>::new(), 0usize, false);
     Ok(stream::unfold(Some(state), move |state| async move {
         let (mut reader, mut decoder, mut queue, mut total, mut ended) = state?;
         loop {
@@ -459,6 +515,39 @@ mod tests {
         assert_eq!(last["done"], true);
         assert_eq!(last["message"]["tool_calls"][0]["function"], json!({"name": "read_file", "arguments": {"path": "a.rs"}}));
         assert_eq!(frames.iter().filter(|f| f["done"] == true).count(), 1, "[DONE] after finish adds nothing");
+    }
+
+    #[test]
+    fn counts_are_waited_for_only_when_asked() {
+        let read = |lines: &[&str], counted: bool| {
+            let mut d = Decoder::new(Api::ChatCompletions).counted(counted);
+            let mut frames: Vec<Value> = lines.iter().flat_map(|line| d.data(line)).map(Result::unwrap).collect();
+            if !d.finished() {
+                frames.push(d.end().unwrap());
+            }
+            assert_eq!(frames.iter().filter(|f| f["done"] == true).count(), 1);
+            frames.last().unwrap().clone()
+        };
+        let finish = r#"{"choices":[{"delta":{"content":"","reasoning_content":null},"finish_reason":"length"}]}"#;
+        let usage = r#"{"choices":[],"usage":{"prompt_tokens":12,"total_tokens":46,"completion_tokens":34,"completion_tokens_details":{"reasoning_tokens":0}}}"#;
+        let last = read(&[finish, usage, "[DONE]"], true);
+        assert_eq!((&last["prompt_eval_count"], &last["eval_count"]), (&json!(12), &json!(34)));
+        // Servers that ignore the option, and callers that did not ask.
+        for (lines, counted) in [(&[finish, "[DONE]"][..], true), (&[finish][..], true), (&[finish, usage, "[DONE]"][..], false)] {
+            assert!(read(lines, counted).get("eval_count").is_none());
+        }
+    }
+
+    #[test]
+    fn pictures_become_data_urls() {
+        let body = chat_request("m", &json!({"stream_options": {"include_usage": true}, "messages": [
+            {"role": "system", "content": "s"}, {"role": "user", "content": "what?", "images": ["iVBORw0", "/9j/4AA"]}, {"role": "user", "content": "", "images": ["UklGRg"]}]}));
+        let url = |n: usize, part: usize| body["messages"][n]["content"][part]["image_url"]["url"].as_str().unwrap();
+        assert_eq!((url(1, 0), url(1, 1), url(2, 0)), ("data:image/png;base64,iVBORw0", "data:image/jpeg;base64,/9j/4AA", "data:image/webp;base64,UklGRg"));
+        assert_eq!((&body["messages"][0]["content"], &body["messages"][1]["content"][2]), (&json!("s"), &json!({"type": "text", "text": "what?"})));
+        assert_eq!(body["messages"][2]["content"].as_array().unwrap().len(), 1);
+        assert_eq!(body["stream_options"]["include_usage"], true);
+        assert!(chat_request("m", &json!({"messages": []})).get("stream_options").is_none());
     }
 
     #[test]

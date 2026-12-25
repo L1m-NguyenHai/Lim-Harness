@@ -1,4 +1,4 @@
-# Installs a private SearXNG for Lim Harness agent mode into <repo>\.local (gitignored),
+# Installs a private SearXNG for agent mode into <repo>\.local (gitignored) or -Directory,
 # without Docker or WSL. The app starts it on demand at http://127.0.0.1:8888.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-searxng.ps1          # install / update
@@ -11,10 +11,9 @@
 #   fails; this install has no Valkey), so a small stand-in is added to the venv.
 # - Use a regular Python 3.10+ (python.org), not the Microsoft Store build: Store Python
 #   redirects venvs under AppData.
-param([switch]$Start)
+param([switch]$Start, [string]$Directory)
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$local = Join-Path $repoRoot '.local'
+$local = if ($Directory) { $Directory } else { Join-Path (Split-Path -Parent $PSScriptRoot) '.local' }
 $src = Join-Path $local 'searxng-src'
 $venv = Join-Path $local 'searxng-venv'
 $settings = Join-Path $local 'searxng-settings.yml'

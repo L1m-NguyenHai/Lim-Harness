@@ -338,3 +338,7 @@ open-harness plugins install .\artifacts\plugins\echo.zip
 ~~~
 
 Plugin dựng sẵn nằm trong `plugins/` của repo và được nhúng vào app. App không tự cài chúng; khi người dùng đã cài, app cập nhật chúng khi phiên bản trong app đổi. Plugin đã gỡ không tự cài lại.
+
+### Trang plugin trên website
+
+Mục Plugin trên [trang web](../site/index.html) (bản tiếng Việt ở `site/vi/`) liệt kê các plugin đi kèm: làm gì, cần gì, kết nối tới đâu, có hỏi duyệt không. Tên, mô tả, phiên bản và địa chỉ lấy từ `plugins/<id>/plugin.json`; bản tiếng Anh lấy từ `src/data/en-core.json`. Khi thêm, bớt hoặc đổi phiên bản plugin: sửa `PLUGIN_NOTES` trong `scripts/build-site.mjs` nếu cần, chép icon vào `site/assets/icons/<id>.svg`, rồi chạy `npm run build:site` và `npm run test:site`. Plugin nằm sẵn trong app nên trang không có tệp .zip để tải riêng. Xem [website.md](website.md).

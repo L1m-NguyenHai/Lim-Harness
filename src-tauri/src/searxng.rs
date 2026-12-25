@@ -1,4 +1,4 @@
-//! Lifecycle of the local SearXNG installed by scripts/setup-searxng.ps1 in `<repo>/.local`:
+//! Lifecycle of the local SearXNG installed by scripts/setup-searxng.ps1 (see `local_dir`):
 //! started when the app starts, stopped when the app exits.
 //!
 //! On Windows the processes run inside a Job Object with KILL_ON_JOB_CLOSE. The app holds the
@@ -23,9 +23,16 @@ struct Managed {
 }
 static STATE: Mutex<Option<Managed>> = Mutex::new(None);
 
+/// The dev app runs from source: src-tauri/.. is the repository.
+#[cfg(debug_assertions)]
 fn local_dir() -> PathBuf {
-    // The dev app runs from source: src-tauri/.. is the repository.
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(".local")
+}
+/// An installed app has no repository: the person's own data folder, never the build machine's path.
+#[cfg(not(debug_assertions))]
+fn local_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("OpenHarness").join("search")
 }
 fn venv_python() -> PathBuf {
     local_dir().join(if cfg!(windows) { "searxng-venv/Scripts/python.exe" } else { "searxng-venv/bin/python" })
@@ -154,7 +161,7 @@ pub async fn start_searxng() -> Result<(), String> {
     Err("SearXNG chưa phản hồi ở cổng 8888. Bấm Kiểm tra lại sau ít giây.".into())
 }
 
-/// Runs scripts/setup-searxng.ps1 (the same script as the manual setup), streaming its output
+/// Runs scripts/setup-searxng.ps1 (built in; the same script as the manual setup), streaming its output
 /// as `{"type":"log","line":…}`, then starts SearXNG with the app's lifecycle (not the script's
 /// -Start, whose process would outlive the app). Ends with `done` or `failed`.
 #[tauri::command]
@@ -187,14 +194,18 @@ fn install_blocking(on_event: &tauri::ipc::Channel<serde_json::Value>) -> Result
     if !usable_python() {
         return fail("Chưa có Python 3.10+ từ python.org (bản Microsoft Store không dùng được). Cài Python rồi bấm cài lại.".into());
     }
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("setup-searxng.ps1");
-    if !script.exists() {
-        return fail(format!("Không tìm thấy {}", script.display()));
+    // Part of the program, so an installed app has it too.
+    let local = local_dir();
+    let script = local.join("setup-searxng.ps1");
+    if let Err(error) = std::fs::create_dir_all(&local).and_then(|()| std::fs::write(&script, include_str!("../../scripts/setup-searxng.ps1"))) {
+        return fail(format!("Không ghi được {}: {error}", script.display()));
     }
     send(serde_json::json!({"type": "log", "line": "Đang tải mã nguồn SearXNG và cài thư viện Python (có thể mất vài phút)…"}));
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&script)
+        .arg("-Directory")
+        .arg(&local)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

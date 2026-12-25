@@ -1,0 +1,49 @@
+# vLLM for Open Harness Server. Needs Linux (or WSL 2), Docker with the NVIDIA Container Toolkit,
+# and an NVIDIA GPU. See "vLLM" in docs/server.md.
+#
+#   cp .env.example .env        # then put a key of your own in it
+#   docker compose up -d
+#   docker compose logs -f      # ready when it says "Application startup complete."
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.35.0
+    restart: unless-stopped
+    ipc: host
+    # Only this machine: vLLM's key does not guard every path. Open Harness Server is what people reach.
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      VLLM_API_KEY: ${VLLM_API_KEY:?copy .env.example to .env and set VLLM_API_KEY}
+      # Only for models that ask you to accept terms on Hugging Face.
+      HF_TOKEN: ${HF_TOKEN:-}
+      VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"
+    volumes:
+      - models:/root/.cache/huggingface
+      - compiled:/root/.cache/vllm
+    command:
+      # Text and pictures, tools, reasoning; for one GPU with 16 GB.
+      - Qwen/Qwen3.5-4B
+      # The window. Smaller takes less memory; the desktop app and CLI want at least this much.
+      - --max-model-len
+      - "32768"
+      # Tools. The parser belongs to the model: hermes for Qwen3, gemma4 for Gemma 4...
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - qwen3_coder
+      # Keeps the reasoning out of the answer. Also belongs to the model.
+      - --reasoning-parser
+      - qwen3
+      # Pictures come inside the request; vLLM never fetches one from an address.
+      - --allowed-media-domains
+      - none.invalid
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  models:
+  compiled:
