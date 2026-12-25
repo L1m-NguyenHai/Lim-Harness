@@ -1,6 +1,6 @@
 # Website tải về
 
-Mã ở `site/`: một trang gồm phần tải về, plugin, riêng tư và cách cài, có bản tiếng Anh (`site/`) và tiếng Việt (`site/vi/`). Bản tải và plugin dùng chung một kiểu dòng (`item()` trong script). Đây là HTML tĩnh, link tương đối, không gọi gì ra ngoài, nên chạy được trên GitHub Pages dưới `/Lim-Harness/` hoặc mở thẳng từ thư mục.
+Mã ở `site/`: một trang gồm phần tải về, plugin, riêng tư và cách cài, có bản tiếng Anh (`site/`) và tiếng Việt (`site/vi/`). Bản tải và plugin dùng chung một kiểu ô (`item()` trong script). Đây là HTML tĩnh, link tương đối, không gọi gì ra ngoài, nên chạy được trên GitHub Pages dưới `/Lim-Harness/` hoặc mở thẳng từ thư mục.
 
 ```powershell
 npm run build:site    # sinh lại HTML
@@ -41,6 +41,8 @@ Ghi phiên bản và các tệp **đã có thật** trong bản phát hành vào
 ## Ngôn ngữ, phông chữ, hình
 
 - Trang gốc là tiếng Anh. Trình duyệt tiếng Việt được chuyển sang `vi/`; lựa chọn của người đọc được nhớ trong `localStorage`. Tắt JavaScript thì vẫn đọc, tải và đổi ngôn ngữ được, chỉ không tự chuyển và không có nút chép.
-- Phông Geist và Geist Mono lấy từ `@fontsource-variable`, giấy phép SIL OFL 1.1 ở `site/assets/fonts/LICENSE-*.txt`.
-- Hình app cắt từ ảnh chụp thật trong `docs/images/`. Icon của Desktop, Terminal, Mobile và Server vẽ trong script, cùng kiểu với icon plugin.
+- Phông Geist, Geist Mono và Archivo (tiêu đề) lấy từ `@fontsource-variable`, giấy phép SIL OFL 1.1 ở `site/assets/fonts/LICENSE-*.txt`.
+- Ảnh trong ô Desktop cắt từ ảnh chụp thật trong `docs/images/`. Ô Terminal vẽ lại bằng HTML theo `crates/harness-cli/src/tui.rs`. Ô Mobile là **hình minh hoạ**. Icon của bốn bản tải vẽ trong script; màu ô plugin lấy từ icon plugin.
+- Hình động đầu trang vẽ bằng canvas trong `site/assets/site.js`: vòng liền là máy của bạn, dữ liệu riêng tư đổi thành nhãn khi chạm vòng, bật "Chỉ chạy trên máy" thì dừng lại ở đó. Người đọc bật "giảm chuyển động" thấy hình đứng yên.
+- Ngôn ngữ thiết kế (khung kẻ mảnh, góc vuông, chữ rộng, thước cuộn) tham khảo từ getartcraft.com; không dùng mã, chữ hay hình của họ.
 - Vạch liền là nội dung ở trên máy, vạch đứt là nội dung gửi online, giống ký hiệu trong CLI.

@@ -84,7 +84,7 @@ const words = (html) => [
   ...strip(html.slice(html.indexOf("<body"))).split(/<[^>]*>/),
   ...[...html.matchAll(/\s(?:aria-label|alt|content)="([^"]*)"/g)].map((m) => m[1]),
 ].map((s) => s.replace(/&nbsp;/g, " ").trim()).filter(Boolean);
-const same = /^(https?:|width=|light dark|summary_|0912 |SIL OFL|website$|Open Harness)|^[\w .-]+\.(exe|zip|apk|gz|txt)$|^qwen3:8b|^api ⎇|^@@|^[+-]const/;
+const same = /^(https?:|width=|light dark|summary_|0912 |SIL OFL|Windows, Linux|website$|Open Harness)|^[\w .-]+\.(exe|zip|apk|gz|txt)$|^qwen3:8b|^api ⎇|^@@|^[+-]const/;
 for (const [en, vi] of [["index.html", "vi/index.html"]]) {
   check(shape(built[en]) === shape(built[vi]), `${en} and ${vi} have different elements`);
   check([...ids(built[en])].join() === [...ids(built[vi])].join(), `${en} and ${vi} have different ids`);
