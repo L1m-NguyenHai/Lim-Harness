@@ -1,6 +1,6 @@
 # Website tải về
 
-Mã ở `site/`: trang tải về và trang plugin, mỗi trang có bản tiếng Anh (`site/`, `site/plugins/`) và tiếng Việt (`site/vi/`, `site/vi/plugins/`). Đây là HTML tĩnh, link tương đối, không gọi gì ra ngoài, nên chạy được trên GitHub Pages dưới `/Lim-Harness/` hoặc mở thẳng từ thư mục.
+Mã ở `site/`: một trang gồm phần tải về, plugin, riêng tư và cách cài, có bản tiếng Anh (`site/`) và tiếng Việt (`site/vi/`). Bản tải và plugin dùng chung một kiểu dòng (`item()` trong script). Đây là HTML tĩnh, link tương đối, không gọi gì ra ngoài, nên chạy được trên GitHub Pages dưới `/Lim-Harness/` hoặc mở thẳng từ thư mục.
 
 ```powershell
 npm run build:site    # sinh lại HTML
@@ -42,5 +42,5 @@ Ghi phiên bản và các tệp **đã có thật** trong bản phát hành vào
 
 - Trang gốc là tiếng Anh. Trình duyệt tiếng Việt được chuyển sang `vi/`; lựa chọn của người đọc được nhớ trong `localStorage`. Tắt JavaScript thì vẫn đọc, tải và đổi ngôn ngữ được, chỉ không tự chuyển và không có nút chép.
 - Phông Geist và Geist Mono lấy từ `@fontsource-variable`, giấy phép SIL OFL 1.1 ở `site/assets/fonts/LICENSE-*.txt`.
-- Hình app và thẻ Desktop cắt từ ảnh chụp thật trong `docs/images/`. Thẻ Terminal vẽ lại bằng HTML theo `crates/harness-cli/src/tui.rs`. Thẻ Mobile là **hình minh hoạ** theo [server.md](server.md); thay bằng ảnh chụp thật khi giao diện điện thoại xong.
+- Hình app cắt từ ảnh chụp thật trong `docs/images/`. Icon của Desktop, Terminal, Mobile và Server vẽ trong script, cùng kiểu với icon plugin.
 - Vạch liền là nội dung ở trên máy, vạch đứt là nội dung gửi online, giống ký hiệu trong CLI.

@@ -85,7 +85,7 @@ const words = (html) => [
   ...[...html.matchAll(/\s(?:aria-label|alt|content)="([^"]*)"/g)].map((m) => m[1]),
 ].map((s) => s.replace(/&nbsp;/g, " ").trim()).filter(Boolean);
 const same = /^(https?:|width=|light dark|summary_|0912 |SIL OFL|website$|Open Harness)|^[\w .-]+\.(exe|zip|apk|gz|txt)$|^qwen3:8b|^api ⎇|^@@|^[+-]const/;
-for (const [en, vi] of [["index.html", "vi/index.html"], ["plugins/index.html", "vi/plugins/index.html"]]) {
+for (const [en, vi] of [["index.html", "vi/index.html"]]) {
   check(shape(built[en]) === shape(built[vi]), `${en} and ${vi} have different elements`);
   check([...ids(built[en])].join() === [...ids(built[vi])].join(), `${en} and ${vi} have different ids`);
   const english = words(built[en]);
@@ -101,7 +101,7 @@ for (const release of states) {
     const linked = new Set([...html.matchAll(/href="([^"]*\/releases\/(?:latest\/)?download\/[^"]*)"/g)].map((m) => m[1]));
     const listed = new Set([...release.assets.keys()].map(downloadUrl));
     for (const url of linked) check(listed.has(url), `${path}: links ${url}, which is not released`);
-    if (!path.includes("plugins")) for (const url of listed) check(linked.has(url), `${path}: released but not linked: ${url}`);
+    for (const url of listed) check(linked.has(url), `${path}: released but not linked: ${url}`);
   }
 }
 

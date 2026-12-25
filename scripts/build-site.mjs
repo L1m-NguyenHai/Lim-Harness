@@ -1,4 +1,4 @@
-// Builds the public website in site/: the download page and the plugin page, in English and Vietnamese.
+// Builds the public website in site/: one page with the downloads and the plugins, in English and Vietnamese.
 // Plain static HTML with relative links, so it works on GitHub Pages under a sub-path or from a folder.
 //
 //   node scripts/build-site.mjs      (needs no npm packages)
@@ -41,12 +41,15 @@ export function readReleases(data = json("site/releases.json")) {
 /* ---- Small drawings ---- */
 
 const LOGO = `<svg class="logo" viewBox="0 0 32 32" fill="none" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="var(--logo)"><path d="M12 3.7a12.9 12.9 0 1 0 8 0"/><path d="M5.5 8.5C8.6 6 12 7.6 12 11.4v1.3c0 2.4 1.6 3.3 4 3.3s4 .9 4 3.3v1.3c0 3.8 3.4 5.4 6.5 2.9"/><path d="M26.5 8.5C23.4 6 20 7.6 20 11.4v1.3c0 2.4-1.6 3.3-4 3.3s-4 .9-4 3.3v1.3c0 3.8-3.4 5.4-6.5 2.9"/></g><path d="M12 19.3c0-2.4 1.6-3.3 4-3.3s4-.9 4-3.3" stroke="var(--warm)"/></svg>`;
+// Drawn like the plugin icons in plugins/*/icon.svg.
+const icon = (fill, lines) => `<svg class="icon" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="${fill}"/><g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${lines}</g></svg>`;
+const ICONS = {
+  desktop: icon("#4650d2", '<rect x="6" y="7.500" width="20" height="13" rx="2"/><path d="M12 25h8M16 20.500V25"/>'),
+  terminal: icon("#24262c", '<path d="m8 11 5 5-5 5M16 21.500h8"/>'),
+  mobile: icon("#b8500f", '<rect x="10" y="5.500" width="12" height="21" rx="2.500"/><path d="M15 22.500h2"/>'),
+  server: icon("#0b7a75", '<rect x="6.500" y="6.500" width="19" height="8" rx="2"/><rect x="6.500" y="17.500" width="19" height="8" rx="2"/><path d="M11 10.500h.01M11 21.500h.01M16 10.500h5M16 21.500h5"/>'),
+};
 const CARET = `<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="m2.500 4.500 3.500 3.500 3.500-3.500" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>`;
-
-// "Mầm" waiting for an approval, from crates/harness-cli/src/tui/mascot.rs.
-const MASCOT = [" o   o   o ", "oo bbbbb oo", " obbbbbbbo ", "  bbwbwbb  ", "  booooob  ", "  sbbbbbs  ", "   sssss   "];
-const PIXEL = { b: "#66adfa", s: "#376eb1", o: "#ffa368", w: "#e2f3ff" };
-const mascot = `<svg class="mascot" viewBox="0 0 11 7" shape-rendering="crispEdges" aria-hidden="true">${MASCOT.flatMap((row, y) => [...row].map((c, x) => (PIXEL[c] ? `<rect x="${x}" y="${y}" width="1" height="1" fill="${PIXEL[c]}"/>` : ""))).join("")}</svg>`;
 
 const phone = (x, y) => `<g transform="translate(${x} ${y})"><rect width="38" height="70" rx="8" class="dev"/><rect x="7" y="13" width="18" height="6" rx="3" class="q"/><path d="M7 28h24M7 35h24M7 42h15" class="a"/><path d="M15 62h8" class="a"/></g>`;
 const laptop = (x, y) => `<g transform="translate(${x} ${y})"><rect x="9" width="82" height="54" rx="6" class="dev"/><path d="M0 60h100" class="base"/><path d="M27 1v52" class="edge"/><rect x="58" y="10" width="24" height="6" rx="3" class="q"/><path d="M35 26h46M35 33h46M35 40h28" class="a"/></g>`;
@@ -76,17 +79,14 @@ function network(t, wide) {
 /* ---- Page frame ---- */
 
 const other = { en: "vi", vi: "en" };
-const pagePath = (lang, page) => `${lang === "vi" ? "vi/" : ""}${page ? `${page}/` : ""}`;
+const folder = (lang) => (lang === "vi" ? "vi/" : "");
 
-function frame({ lang, t, page, title, description, body }) {
-  const depth = pagePath(lang, page).split("/").length - 1;
-  const base = "../".repeat(depth);
-  const href = (l, p) => `${base}${pagePath(l, p)}index.html`;
-  const home = page ? href(lang, "") : "";
-  const canonical = PAGES + pagePath(lang, page);
+function frame({ lang, t, title, description, body }) {
+  const base = lang === "vi" ? "../" : "";
+  const canonical = PAGES + folder(lang);
   // English is the root page; a Vietnamese browser goes to vi/ unless the reader chose English.
   const redirect = lang === "en"
-    ? `<script>try{var l=localStorage.getItem("oh-lang")}catch(e){}if(!/[?&]lang=en/.test(location.search)&&(l||navigator.language||"").slice(0,2)==="vi")location.replace("${href("vi", page)}"+location.hash)</script>\n`
+    ? `<script>try{var l=localStorage.getItem("oh-lang")}catch(e){}if(!/[?&]lang=en/.test(location.search)&&(l||navigator.language||"").slice(0,2)==="vi")location.replace("vi/index.html"+location.hash)</script>\n`
     : "";
   return `<!DOCTYPE html>
 <html lang="${lang}">
@@ -99,9 +99,9 @@ ${redirect}<title>${esc(title)}</title>
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141518" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="${canonical}">
-<link rel="alternate" hreflang="en" href="${PAGES + pagePath("en", page)}">
-<link rel="alternate" hreflang="vi" href="${PAGES + pagePath("vi", page)}">
-<link rel="alternate" hreflang="x-default" href="${PAGES + pagePath("en", page)}">
+<link rel="alternate" hreflang="en" href="${PAGES}">
+<link rel="alternate" hreflang="vi" href="${PAGES + folder("vi")}">
+<link rel="alternate" hreflang="x-default" href="${PAGES}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Open Harness">
 <meta property="og:title" content="${esc(title)}">
@@ -121,18 +121,18 @@ ${redirect}<title>${esc(title)}</title>
 <body>
 <a class="skip" href="#main">${t("Skip to content", "Tới nội dung chính")}</a>
 <header class="top wrap">
-  <a class="brand" href="${page ? home : "#main"}"${page ? "" : ' aria-current="page"'}>${LOGO}<span>Open Harness</span></a>
+  <a class="brand" href="#main">${LOGO}<span>Open Harness</span></a>
   <nav aria-label="${t("Main", "Chính")}">
-    <a href="${home}#download">${t("Download", "Tải về")}</a>
-    <a href="${home}#privacy">${t("Privacy", "Riêng tư")}</a>
-    <a href="${home}#install">${t("Install", "Cài đặt")}</a>
-    <a href="${page === "plugins" ? "#main" : href(lang, "plugins")}"${page === "plugins" ? ' aria-current="page"' : ""}>${t("Plugins", "Plugin")}</a>
+    <a href="#download">${t("Download", "Tải về")}</a>
+    <a href="#plugins">${t("Plugins", "Plugin")}</a>
+    <a href="#privacy">${t("Privacy", "Riêng tư")}</a>
+    <a href="#install">${t("Install", "Cài đặt")}</a>
     <a href="${REPO}">GitHub</a>
   </nav>
-  <a class="lang" href="${href(other[lang], page)}?lang=${other[lang]}" hreflang="${other[lang]}" lang="${other[lang]}" data-lang="${other[lang]}">${t("Tiếng Việt", "English")}</a>
+  <a class="lang" href="${base}${folder(other[lang])}index.html?lang=${other[lang]}" hreflang="${other[lang]}" lang="${other[lang]}" data-lang="${other[lang]}">${t("Tiếng Việt", "English")}</a>
 </header>
 <main id="main" tabindex="-1">
-${body({ base, href })}
+${body(base)}
 </main>
 <footer class="foot">
   <div class="wrap">
@@ -155,6 +155,17 @@ ${body({ base, href })}
 
 const code = (text) => `<div class="code"><pre tabindex="0"><code>${esc(text)}</code></pre></div>`;
 
+/** One row: icon, name, what it does, facts, links. Downloads and plugins look the same. */
+const item = ({ id, art, name, note = "", text, facts, links }) => `<article class="item" id="${id}">
+      ${art}
+      <div>
+        <h3>${name}${note}</h3>
+        <p>${text}</p>
+        <dl>${facts.map(([dt, dd]) => `<div><dt>${dt}</dt><dd>${dd}</dd></div>`).join("")}</dl>
+        ${links}
+      </div>
+    </article>`;
+
 /* ---- Downloads ---- */
 
 /** The button and its menu. A file that is not published is never linked: the button says so and leads to the source. */
@@ -175,61 +186,50 @@ function download(t, release, { files, build, buildLabel, install, name }) {
 }
 
 function home(lang, t, release) {
-  const picture = (alt) => ({ base }) => `<picture><source media="(prefers-color-scheme: dark)" srcset="${base}assets/img/app-dark-${lang}.webp"><img src="${base}assets/img/app-${lang}.webp" width="1800" height="1013" loading="lazy" alt="${alt}"></picture>`;
   const fromSource = t("build from source", "build từ mã nguồn");
   const readDocs = t("read the docs", "đọc tài liệu");
   const quickStart = `${blob(t("README.md", "README.vi.md"))}#${t("quick-start", "bắt-đầu-nhanh")}`;
 
-  return ({ base, href }) => {
-    const desktop = `<div class="shot shot-desktop" role="img" aria-label="${t("The desktop app: an answer from a model on this machine, and the Diagrams window with the flowchart it drew.", "App desktop: câu trả lời của model chạy trên máy, và cửa sổ Sơ đồ với lưu đồ model vừa vẽ.")}">
-        <img class="chat" src="${base}assets/img/card-chat-${lang}.webp" width="1000" height="721" alt="">
-        <img class="diagram" src="${base}assets/img/card-diagram-${lang}.webp" width="640" height="853" alt="">
-      </div>`;
-
-    // The CLI's own words are Vietnamese in both languages, as in crates/harness-cli/src/tui.rs.
-    const terminal = `<div class="shot shot-term" role="img" aria-label="${t("The command line tool: it read a file, proposes a one-line change and waits for Y or N.", "Công cụ dòng lệnh: đã đọc một tệp, đề xuất sửa một dòng và chờ bấm Y hoặc N.")}"><div aria-hidden="true">
-        <p class="bar"><span><i class="blue">◆</i> <b>Open Harness</b></span><span class="mute">api ⎇ main</span></p>
-        <p class="said"><b>${t("How many times can someone get the password wrong?", "Nhập sai mật khẩu tối đa mấy lần?")}</b></p>
-        <p class="mute step" lang="vi">↳ Đọc src/auth/limit.rs</p>
-        <p class="ans">${t("Five times, set by", "Năm lần, đặt ở")} <i class="teal">MAX_TRIES</i>.</p>
-        <p class="ans"><i class="blue">◆</i> <span class="mute">qwen3:8b · Build</span></p>
-        <p class="said"><b>${t("Make it three", "Đổi thành ba lần")}</b></p>
-        <div class="ask"><p lang="vi"><b>Sửa src/auth/limit.rs</b></p><p class="mute">@@ -4,2 +4,2 @@</p><p class="red">-const MAX_TRIES: u32 = 5;</p><p class="green">+const MAX_TRIES: u32 = 3;</p></div>
-        ${mascot}
-        <p class="ask keys" lang="vi"><b class="orange">Y</b> duyệt&nbsp;&nbsp; <b class="orange">N</b> từ chối</p>
-      </div></div>`;
-
-    const mobile = `<div class="shot shot-phone" role="img" aria-label="${t("The phone client: a short reply from the company server, and a second question waiting in the queue.", "Trên điện thoại: câu trả lời ngắn từ máy chủ công ty, và câu hỏi thứ hai đang chờ trong hàng đợi.")}"><div class="phone" aria-hidden="true">
-        <p class="ph-top">${LOGO}<span>${t("Moving the meeting", "Dời lịch họp")}</span></p>
-        <p class="me">${t("Tell Minh the meeting moves to 3 pm, same room.", "Nhắn Minh cuộc họp dời sang 3 giờ chiều, phòng cũ.")}</p>
-        <p class="it">${t("Hi Minh, our meeting moves to 3 pm today. The room stays the same.", "Chào Minh, cuộc họp hôm nay dời sang 3 giờ chiều, vẫn ở phòng cũ nhé.")}</p>
-        <p class="me">${t("A bit more formal", "Trang trọng hơn chút")}</p>
-        <p class="wait"><i></i>${t("Waiting, 1 ahead of you", "Đang chờ, còn 1 người phía trước")}</p>
-        <p class="type">${t("Message", "Nhắn tin")}</p>
-      </div></div>`;
-
-    const cards = [
+  return (base) => {
+    const products = [
       {
-        id: "desktop", art: desktop, title: "Desktop",
-        text: t("For Windows 10 and 11. Chats, works with your files and the web, and picks models that fit your PC.", "Cho Windows 10 và 11. Trò chuyện, làm việc với tệp và web, gợi ý model vừa với máy bạn."),
-        get: { files: [{ name: "OpenHarness-Setup-x64.exe", label: t("for Windows (.exe)", "cho Windows (.exe)") }], build: quickStart, buildLabel: fromSource },
+        id: "desktop", name: "Desktop",
+        text: t("Chats, works with your files and the web, and picks models that fit your PC.", "Trò chuyện, làm việc với tệp và web, gợi ý model vừa với máy bạn."),
+        runs: t("Windows 10 and 11.", "Windows 10 và 11."),
+        needs: t("Ollama, which runs the models.", "Ollama, phần mềm chạy model."),
+        files: [{ name: "OpenHarness-Setup-x64.exe", label: t("for Windows (.exe)", "cho Windows (.exe)") }], build: quickStart, buildLabel: fromSource,
       },
       {
-        id: "terminal", art: terminal, title: "Terminal",
-        text: t("A CLI for Windows. Reads your project, and shows every edit or command before you approve it.", "CLI cho Windows. Đọc dự án của bạn, và cho xem từng chỗ sửa hay từng lệnh để bạn duyệt trước."),
-        get: { files: [{ name: "open-harness-cli-windows-x64.zip", label: t("for Windows (.zip)", "cho Windows (.zip)") }], build: `${blob("docs/cli.md")}#build-zip`, buildLabel: fromSource },
+        id: "terminal", name: "Terminal",
+        text: t("Reads your project from the command line, and shows every edit or command before you approve it.", "Đọc dự án ngay từ dòng lệnh, và cho xem từng chỗ sửa hay từng lệnh để bạn duyệt trước."),
+        runs: "Windows.",
+        needs: t("Ollama and one model.", "Ollama và một model."),
+        files: [{ name: "open-harness-cli-windows-x64.zip", label: t("for Windows (.zip)", "cho Windows (.zip)") }], build: `${blob("docs/cli.md")}#build-zip`, buildLabel: fromSource,
       },
       {
-        id: "mobile", art: mobile, title: "Mobile",
-        text: t("For companies running the server. Android has an app; on iPhone, add the server's page to the Home Screen.", "Cho công ty có chạy máy chủ. Android có app; iPhone thêm trang của máy chủ vào Màn hình chính."),
-        get: { files: [{ name: "OpenHarness-Android.apk", label: t("for Android (.apk)", "cho Android (.apk)") }], build: blob("docs/server.md"), buildLabel: readDocs },
+        id: "mobile", name: "Mobile",
+        text: t("Chats with the models on your company's server from a phone.", "Trò chuyện từ điện thoại với model trên máy chủ của công ty."),
+        runs: t("Android app. On iPhone, a page on the Home Screen.", "App Android. Trên iPhone là trang web thêm vào Màn hình chính."),
+        needs: t("A company server and a join code.", "Máy chủ của công ty và mã tham gia."),
+        files: [{ name: "OpenHarness-Android.apk", label: t("for Android (.apk)", "cho Android (.apk)") }], build: blob("docs/server.md"), buildLabel: readDocs,
       },
-    ].map((c) => `<article class="card" id="${c.id}">
-      ${c.art}
-      <h2>${c.title}</h2>
-      <p>${c.text}</p>
-      ${download(t, release, { ...c.get, install: `install-${c.id}`, name: c.title })}
-    </article>`).join("\n    ");
+      {
+        id: "server", name: "Server",
+        text: t("For a company. One machine runs the models, and everyone else connects from a laptop or a phone.", "Cho công ty. Một máy chạy model, mọi người kết nối vào từ laptop hoặc điện thoại."),
+        runs: t("Windows or Linux.", "Windows hoặc Linux."),
+        needs: t("Ollama or vLLM, and an HTTPS certificate.", "Ollama hoặc vLLM, và chứng chỉ HTTPS."),
+        files: [{ name: "open-harness-server-windows-x64.zip", label: t("for Windows (.zip)", "cho Windows (.zip)") }, { name: "open-harness-server-linux-x64.tar.gz", label: t("for Linux (.tar.gz)", "cho Linux (.tar.gz)") }], build: blob("docs/server.md"), buildLabel: readDocs,
+      },
+    ].map((p) => item({
+      id: p.id, art: ICONS[p.id], name: p.name, text: p.text,
+      note: release.version ? ` <span class="ver">${esc(release.version)}</span>` : "",
+      facts: [
+        [t("Runs on", "Chạy trên"), p.runs],
+        [t("You need", "Cần có"), p.needs],
+        [t("File", "Tệp"), p.files.map((f) => `<code>${f.name}</code>`).join("<br>")],
+      ],
+      links: download(t, release, { ...p, install: `install-${p.id}` }),
+    })).join("\n    ");
 
     const status = release.version
       ? `${t("Current version:", "Bản hiện tại:")} ${esc(release.version)}. <a href="${REPO}/releases">${t("See what changed", "Xem thay đổi")}</a>`
@@ -244,44 +244,35 @@ function home(lang, t, release) {
       [t("What masking can miss", "Bộ lọc có thể bỏ sót"), `${t("Names of people and organisations are masked only when you turn on name recognition, and it can miss some.", "Tên người và tổ chức chỉ được che khi bạn bật nhận diện tên, và vẫn có thể sót.")} <a href="${blob("docs/leak-eval.md")}">${t("Our leak test lists the cases that got through", "Bài đo rò rỉ liệt kê các trường hợp đã lọt")}</a>.`],
     ].map(([h, p]) => `<div><dt>${h}</dt><dd>${p}</dd></div>`).join("");
 
-    const icons = plugins(lang).map((p) => `<li><a href="${href(lang, "plugins")}#${p.id}"><img src="${base}assets/icons/${p.id}.svg" width="40" height="40" alt="" loading="lazy"><span>${esc(p.name)}</span></a></li>`).join("");
-
     const hash = release.assets.get("OpenHarness-Setup-x64.exe")?.sha256;
     return `<section class="hero wrap" aria-labelledby="headline">
-  <p class="new"><b>${t("New", "Mới")}</b> <a href="#server">${t("One server that runs the models for a whole company", "Một máy chủ chạy model cho cả công ty")}</a></p>
-  <h1 id="headline">${t("AI on a <br>machine you own", "AI chạy trên <br>máy của bạn")}</h1>
-  <p class="lead">${t("Open Harness chats, works with your files and code, and searches the web, using models on your PC or on your company's server. Pick an online model instead and it masks emails, phone numbers and card numbers before anything is sent.", "Open Harness trò chuyện, làm việc với tệp và mã nguồn, tra web bằng model chạy trên máy bạn hoặc trên máy chủ của công ty. Nếu bạn chọn model online, email, số điện thoại và số thẻ được che trước khi gửi đi.")}</p>
-  <p class="status">${status}</p>
-</section>
-
-<section id="download" class="wrap" aria-label="${t("Downloads", "Tải về")}">
-  <div class="cards">
-    ${cards}
+  <div>
+    <h1 id="headline">${t("AI on a machine you own", "AI chạy trên máy của bạn")}</h1>
+    <p class="lead">${t("Open Harness chats, works with your files and code, and searches the web, using models on your PC or on your company's server. Pick an online model instead and it masks emails, phone numbers and card numbers before anything is sent.", "Open Harness trò chuyện, làm việc với tệp và mã nguồn, tra web bằng model chạy trên máy bạn hoặc trên máy chủ của công ty. Nếu bạn chọn model online, email, số điện thoại và số thẻ được che trước khi gửi đi.")}</p>
+    <p class="status">${status}</p>
   </div>
-  <article class="server" id="server">
-    <div class="shot shot-net" role="img" aria-label="${t("Phones and laptops connect to one server inside the company. The server holds the models, the queue, the accounts and the phone chats. Files, commands and plugins stay on each laptop.", "Điện thoại và laptop kết nối tới một máy chủ trong công ty. Máy chủ giữ model, hàng đợi, tài khoản và chat từ điện thoại. Tệp, lệnh và plugin ở lại trên từng laptop.")}">${network(t, true)}${network(t, false)}</div>
-    <div class="server-text">
-      <div>
-        <h2>Server</h2>
-        <p>${t("For a company. One Windows or Linux machine runs the models, and everyone else connects from a laptop or a phone.", "Cho công ty. Một máy Windows hoặc Linux chạy model, mọi người kết nối vào từ laptop hoặc điện thoại.")}</p>
-        ${download(t, release, { files: [{ name: "open-harness-server-windows-x64.zip", label: t("for Windows (.zip)", "cho Windows (.zip)") }, { name: "open-harness-server-linux-x64.tar.gz", label: t("for Linux (.tar.gz)", "cho Linux (.tar.gz)") }], build: blob("docs/server.md"), buildLabel: readDocs, install: "install-server", name: "Server" })}
-      </div>
-      <div class="tell">
-        <h3>${t("What to tell the people who use it", "Điều cần nói rõ với người dùng")}</h3>
-        <ul>
-          <li>${t("Phone chats are kept on the server. They are encrypted on disk, but whoever runs the server can technically read them.", "Chat từ điện thoại được lưu trên máy chủ. Dữ liệu trên ổ đĩa có mã hoá, nhưng người vận hành máy chủ vẫn có thể đọc được về mặt kỹ thuật.")}</li>
-          <li>${t("The activity log records who, when, which model and how many tokens. It does not record questions or answers.", "Nhật ký hoạt động ghi ai, lúc nào, model nào và bao nhiêu token. Không ghi câu hỏi hay câu trả lời.")}</li>
-          <li>${t("The server does not call hosted models such as ChatGPT. Web search goes out only for a message where it is turned on.", "Máy chủ không gọi model thuê ngoài như ChatGPT. Tìm web chỉ chạy với tin nhắn có bật tìm web.")}</li>
-        </ul>
-      </div>
-    </div>
-  </article>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="${base}assets/img/app-dark-${lang}.webp"><img src="${base}assets/img/app-${lang}.webp" width="1800" height="1013" alt="${t("The desktop app: a chat with a model on this machine, with the diagram it drew next to the answer", "App desktop: chat với model chạy trên máy, sơ đồ model vẽ nằm cạnh câu trả lời")}"></picture>
 </section>
 
-<figure class="app wrap">
-  ${picture(t("The desktop app: a chat with a model on this machine, with the diagram it drew next to the answer", "App desktop: chat với model chạy trên máy, sơ đồ model vẽ nằm cạnh câu trả lời"))({ base })}
-  <figcaption>${t("The desktop app, answering with a model on the same PC.", "App desktop, trả lời bằng model chạy ngay trên máy đó.")}</figcaption>
-</figure>
+<section id="download" class="wrap block" aria-labelledby="download-h">
+  <h2 id="download-h">${t("Download", "Tải về")}</h2>
+  <div class="items">
+    ${products}
+  </div>
+  <details class="fold" id="server-how"><summary><h3>${t("How the company server works, and who can see what", "Máy chủ công ty hoạt động thế nào, ai xem được gì")}</h3>${CARET}</summary>
+    <div class="net-box" role="img" aria-label="${t("Phones and laptops connect to one server inside the company. The server holds the models, the queue, the accounts and the phone chats. Files, commands and plugins stay on each laptop.", "Điện thoại và laptop kết nối tới một máy chủ trong công ty. Máy chủ giữ model, hàng đợi, tài khoản và chat từ điện thoại. Tệp, lệnh và plugin ở lại trên từng laptop.")}">${network(t, true)}${network(t, false)}</div>
+  <div class="tell">
+    <h4>${t("What to tell the people who use it", "Điều cần nói rõ với người dùng")}</h4>
+    <ul>
+      <li>${t("Phone chats are kept on the server. They are encrypted on disk, but whoever runs the server can technically read them.", "Chat từ điện thoại được lưu trên máy chủ. Dữ liệu trên ổ đĩa có mã hoá, nhưng người vận hành máy chủ vẫn có thể đọc được về mặt kỹ thuật.")}</li>
+      <li>${t("The activity log records who, when, which model and how many tokens. It does not record questions or answers.", "Nhật ký hoạt động ghi ai, lúc nào, model nào và bao nhiêu token. Không ghi câu hỏi hay câu trả lời.")}</li>
+      <li>${t("The server does not call hosted models such as ChatGPT. Web search goes out only for a message where it is turned on.", "Máy chủ không gọi model thuê ngoài như ChatGPT. Tìm web chỉ chạy với tin nhắn có bật tìm web.")}</li>
+    </ul>
+  </div>
+  </details>
+</section>
+
+${pluginSection(lang, t, base)}
 
 <section id="privacy" class="wrap block" aria-labelledby="privacy-h">
   <h2 id="privacy-h">${t("What leaves your machine", "Thứ gì rời khỏi máy bạn")}</h2>
@@ -297,18 +288,11 @@ function home(lang, t, release) {
   <dl class="facts">${facts}</dl>
 </section>
 
-<section id="plugins" class="wrap block" aria-labelledby="plugins-h">
-  <h2 id="plugins-h">${t("Add only what you need", "Cần gì thêm nấy")}</h2>
-  <p class="intro">${t("Eleven plugins come with the app and none installs itself. Plugin code runs in a sandbox, reaches only the addresses it declares, cannot read your files, and asks before it writes or sends.", "Mười một plugin đi kèm app và không plugin nào tự cài. Mã plugin chạy trong hộp cách ly, chỉ gọi được địa chỉ đã khai báo, không đọc được tệp của bạn, và phải hỏi trước khi ghi hoặc gửi.")}</p>
-  <ul class="icons">${icons}</ul>
-  <p><a class="btn ghost" href="${href(lang, "plugins")}">${t("See all plugins", "Xem tất cả plugin")}</a></p>
-</section>
-
 <section id="install" class="wrap block" aria-labelledby="install-h">
   <h2 id="install-h">${t("How to install", "Cách cài")}</h2>
   ${release.version ? "" : `<p class="intro">${t("The steps for downloaded files apply once the first release is out. Until then, build the desktop app and the CLI from source.", "Các bước dùng tệp tải về áp dụng khi có bản phát hành đầu tiên. Trước lúc đó, hãy build app desktop và CLI từ mã nguồn.")}</p>`}
   <div class="guides">
-    <section id="install-desktop" aria-labelledby="gd"><h3 id="gd">Desktop</h3>
+    <details class="fold" id="install-desktop" open><summary><h3>Desktop</h3>${CARET}</summary><div class="steps">
       <ol>
         <li>${t("Install", "Cài")} <a href="https://ollama.com/download/windows">Ollama</a>${t(", which runs the models.", ", phần mềm chạy model.")}</li>
         <li>${t("Run", "Chạy")} <code>OpenHarness-Setup-x64.exe</code>. ${t("The installer is not signed, so Windows SmartScreen may warn you.", "Bộ cài chưa được ký số nên Windows SmartScreen có thể cảnh báo.")} <a href="#checksum">${t("Check the file", "Kiểm tra tệp")}</a> ${t("first, then choose More info, Run anyway.", "trước, rồi chọn More info, Run anyway.")}</li>
@@ -317,8 +301,8 @@ function home(lang, t, release) {
       <h4>${t("From source", "Từ mã nguồn")}</h4>
       <p>${t("You need Node.js, Git, Rust, Visual Studio Build Tools and Strawberry Perl. The script tells you what is missing.", "Cần Node.js, Git, Rust, Visual Studio Build Tools và Strawberry Perl. Script sẽ báo máy còn thiếu gì.")}</p>
       ${code(`git clone ${REPO}.git\ncd Lim-Harness\npowershell -NoProfile -ExecutionPolicy Bypass -File .\\start.ps1`)}
-    </section>
-    <section id="install-terminal" aria-labelledby="gt"><h3 id="gt">Terminal</h3>
+    </div></details>
+    <details class="fold" id="install-terminal"><summary><h3>Terminal</h3>${CARET}</summary><div class="steps">
       <ol>
         <li>${t("Install", "Cài")} <a href="https://ollama.com/download/windows">Ollama</a> ${t("and download a model.", "và tải một model.")}</li>
         <li>${t("Unzip", "Giải nén")} <code>open-harness-cli-windows-x64.zip</code> ${t("and add the folder to your PATH.", "rồi thêm thư mục đó vào PATH.")}</li>
@@ -328,8 +312,8 @@ function home(lang, t, release) {
       <p>${t("The CLI's menus are in Vietnamese for now. You can chat in any language your model knows.", "Menu của CLI hiện chỉ có tiếng Việt. Bạn chat bằng ngôn ngữ nào model hiểu cũng được.")}</p>
       <h4>${t("From source", "Từ mã nguồn")}</h4>
       ${code("powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\build-cli.ps1")}
-    </section>
-    <section id="install-mobile" aria-labelledby="gm"><h3 id="gm">Mobile</h3>
+    </div></details>
+    <details class="fold" id="install-mobile"><summary><h3>Mobile</h3>${CARET}</summary><div class="steps">
       <p>${t("Your company needs a running server. Ask whoever runs it for the address and a join code.", "Công ty bạn cần có máy chủ đang chạy. Hỏi người quản trị địa chỉ và mã tham gia.")}</p>
       <h4>Android</h4>
       <ol>
@@ -342,8 +326,8 @@ function home(lang, t, release) {
         <li>${t("Tap Share, then Add to Home Screen.", "Bấm Chia sẻ, rồi Thêm vào MH chính.")}</li>
         <li>${t("Open it from the Home Screen and enter the join code.", "Mở từ Màn hình chính và nhập mã tham gia.")}</li>
       </ol>
-    </section>
-    <section id="install-server" aria-labelledby="gs"><h3 id="gs">Server</h3>
+    </div></details>
+    <details class="fold" id="install-server"><summary><h3>Server</h3>${CARET}</summary><div class="steps">
       <ol>
         <li>${t("Set up Ollama or vLLM on the company's own network, then unpack the server.", "Cài Ollama hoặc vLLM trong mạng của công ty, rồi giải nén máy chủ.")}</li>
         <li>${t("Start it with a certificate. Without one it only accepts connections from the same machine, unless a proxy in front handles HTTPS.", "Chạy kèm chứng chỉ. Không có chứng chỉ thì chỉ nhận kết nối từ chính máy đó, trừ khi có proxy phía trước lo HTTPS.")}</li>
@@ -351,7 +335,7 @@ function home(lang, t, release) {
       </ol>
       ${code("open-harness-server serve --listen 0.0.0.0:8740 --cert cert.pem --key key.pem\nopen-harness-server user add lan")}
       <p>${t("On laptops, add the server in the desktop app or CLI as an OpenAI-compatible server on another machine, with a personal access key.", "Trên laptop, thêm máy chủ vào app desktop hoặc CLI dưới dạng máy chủ kiểu OpenAI ở máy khác, kèm khoá truy cập cá nhân.")} <a href="${blob("docs/server.md")}">${t("Server guide", "Tài liệu máy chủ")}</a></p>
-    </section>
+    </div></details>
   </div>
   <section id="checksum" class="sum" aria-labelledby="gc">
     <div><h3 id="gc">${t("Check a downloaded file", "Kiểm tra tệp đã tải")}</h3>
@@ -398,48 +382,41 @@ export function plugins(lang) {
   });
 }
 
-function pluginPage(lang, t) {
+function pluginSection(lang, t, base) {
   const all = plugins(lang);
-  const card = (base) => (p) => `<article class="plugin" id="${p.id}">
-      <img src="${base}assets/icons/${p.id}.svg" width="48" height="48" alt="">
-      <div>
-        <h3>${esc(p.name)} <span class="ver">${p.version}</span></h3>
-        <p>${esc(p.text)}</p>
-        <dl>
-          <div><dt>${t("You need", "Cần có")}</dt><dd>${p.note[lang] ?? t("Nothing else.", "Không cần gì thêm.")}</dd></div>
-          <div><dt>${t("Connects to", "Kết nối tới")}</dt><dd>${p.hosts.length ? p.hosts.map((h) => `<code>${esc(h)}</code>`).join(" ") : t("No outside address.", "Không địa chỉ nào bên ngoài.")}</dd></div>
-          <div><dt>${t("Approval", "Duyệt")}</dt><dd>${p.writes ? t("Asks before it writes or sends for Agent.", "Hỏi bạn trước khi ghi hoặc gửi thay Agent.") : p.tools ? t("Only reads.", "Chỉ đọc.") : t("Adds no tools that write or send.", "Không thêm công cụ ghi hay gửi.")}</dd></div>
-          <div><dt>${t("Works in", "Dùng trong")}</dt><dd>${p.note.desktop ? t("Desktop app.", "App desktop.") : t("Desktop app and CLI.", "App desktop và CLI.")}</dd></div>
-        </dl>
-        <p class="links">${p.note.desktop ? "" : `<code class="cmd">open-harness plugins restore ${p.id}</code>`}<a href="${REPO}/tree/main/plugins/${p.id}">${t("Source code", "Mã nguồn")}<span class="vh"> ${esc(p.name)}</span></a></p>
-      </div>
-    </article>`;
-  return ({ base, href }) => `<section class="hero small wrap" aria-labelledby="headline">
-  <h1 id="headline">${t("Plugins", "Plugin")}</h1>
-  <p class="lead">${t("These eleven come inside Open Harness, so there is nothing to download here. Open the Plugins window, pick one and choose Install. You can turn it off or remove it at any time.", "Mười một plugin này nằm sẵn trong Open Harness nên không phải tải riêng. Mở cửa sổ Plugin, chọn một plugin rồi bấm Cài. Bạn tắt hoặc gỡ lúc nào cũng được.")}</p>
-  <p><a class="btn" href="${href(lang, "")}#download">${t("Get Open Harness", "Tải Open Harness")}</a></p>
-</section>
-<section class="wrap block tight" aria-labelledby="base-h">
-  <h2 id="base-h">${t("Base", "Cơ bản")}</h2>
+  const rows = (category) => all.filter((p) => p.category === category).map((p) => item({
+    id: p.id,
+    art: `<img class="icon" src="${base}assets/icons/${p.id}.svg" width="40" height="40" alt="">`,
+    name: esc(p.name), note: ` <span class="ver">${p.version}</span>`, text: esc(p.text),
+    facts: [
+      [t("You need", "Cần có"), p.note[lang] ?? t("Nothing else.", "Không cần gì thêm.")],
+      [t("Connects to", "Kết nối tới"), p.hosts.length ? p.hosts.map((h) => `<code>${esc(h)}</code>`).join(" ") : t("No outside address.", "Không địa chỉ nào bên ngoài.")],
+      [t("Approval", "Duyệt"), p.writes ? t("Asks before it writes or sends for Agent.", "Hỏi bạn trước khi ghi hoặc gửi thay Agent.") : p.tools ? t("Only reads.", "Chỉ đọc.") : t("Adds no tools that write or send.", "Không thêm công cụ ghi hay gửi.")],
+      [t("Works in", "Dùng trong"), p.note.desktop ? t("Desktop app.", "App desktop.") : t("Desktop app and CLI.", "App desktop và CLI.")],
+    ],
+    links: `<p class="links">${p.note.desktop ? "" : `<code class="cmd">open-harness plugins restore ${p.id}</code>`}<a href="${REPO}/tree/main/plugins/${p.id}">${t("Source code", "Mã nguồn")}<span class="vh"> ${esc(p.name)}</span></a></p>`,
+  })).join("\n    ");
+  return `<section id="plugins" class="wrap block" aria-labelledby="plugins-h">
+  <h2 id="plugins-h">${t("Plugins", "Plugin")}</h2>
+  <p class="intro">${t("These eleven come inside Open Harness, so there is nothing to download here. Open the Plugins window, pick one and choose Install. You can turn it off or remove it at any time.", "Mười một plugin này nằm sẵn trong Open Harness nên không phải tải riêng. Mở cửa sổ Plugin, chọn một plugin rồi bấm Cài. Bạn tắt hoặc gỡ lúc nào cũng được.")}</p>
+  <h3 class="group">${t("Base", "Cơ bản")}</h3>
   <p class="intro">${t("These need no account. “Install base plugins” in the app adds all six, or run", "Không cần tài khoản. Nút “Cài bộ cơ bản” trong app thêm cả sáu, hoặc chạy")} <code>open-harness plugins base</code>.</p>
-  <div class="plugins">${all.filter((p) => p.category === "base").map(card(base)).join("\n    ")}</div>
-</section>
-<section class="wrap block tight" aria-labelledby="connect-h">
-  <h2 id="connect-h">${t("Connections", "Kết nối")}</h2>
+  <div class="items">
+    ${rows("base")}
+  </div>
+  <h3 class="group">${t("Connections", "Kết nối")}</h3>
   <p class="intro">${t("These use your account at another service.", "Dùng tài khoản của bạn ở dịch vụ khác.")} <a href="${blob("docs/connections.md")}">${t("How to connect each service", "Cách kết nối từng dịch vụ")}</a></p>
-  <div class="plugins">${all.filter((p) => p.category === "connect").map(card(base)).join("\n    ")}</div>
-</section>
-<section class="wrap block" aria-labelledby="limits-h">
-  <h2 id="limits-h">${t("What a plugin can and cannot do", "Plugin được và không được làm gì")}</h2>
+  <div class="items">
+    ${rows("connect")}
+  </div>
+  <h3 class="group">${t("What a plugin can and cannot do", "Plugin được và không được làm gì")}</h3>
   <dl class="facts two">
     <div><dt>${t("It cannot read your files", "Không đọc được tệp của bạn")}</dt><dd>${t("Plugin code runs in a sandbox without access to files, programs or your keys for other plugins.", "Mã plugin chạy trong hộp cách ly, không đụng được tới tệp, chương trình hay khoá của plugin khác.")}</dd></div>
     <div><dt>${t("It connects only where it says", "Chỉ kết nối nơi đã khai báo")}</dt><dd>${t("Every address is listed in the plugin. Requests to any other address are blocked, and each request is logged.", "Mọi địa chỉ đều ghi trong plugin. Yêu cầu tới địa chỉ khác bị chặn, và từng yêu cầu được ghi nhật ký.")}</dd></div>
     <div><dt>${t("It asks before it writes", "Hỏi trước khi ghi")}</dt><dd>${t("When Agent wants to send a message or create something, you see what and where, and choose Allow or Deny.", "Khi Agent muốn gửi tin hay tạo gì đó, bạn thấy rõ gửi gì, đi đâu, rồi chọn Cho phép hoặc Từ chối.")}</dd></div>
     <div><dt>${t("It stops with the local-only switch", "Dừng khi bật chỉ chạy trên máy")}</dt><dd>${t("Turn on Local only and no plugin can reach the network.", "Bật Chỉ chạy trên máy thì không plugin nào ra được mạng.")}</dd></div>
   </dl>
-</section>
-<section id="write" class="wrap block" aria-labelledby="write-h">
-  <h2 id="write-h">${t("Write your own", "Tự viết plugin")}</h2>
+  <h3 class="group" id="write">${t("Write your own", "Tự viết plugin")}</h3>
   <p class="intro">${t("A plugin is a folder with a plugin.json and a JavaScript file. Start from the template, check it, pack it and install the .zip.", "Plugin là một thư mục có plugin.json và một tệp JavaScript. Tạo từ mẫu, kiểm tra, đóng gói rồi cài tệp .zip.")}</p>
   ${code("open-harness plugins new notes\nopen-harness plugins validate notes\nopen-harness plugins pack notes -o notes.zip\nopen-harness plugins install notes.zip")}
   <p><a href="${blob("docs/plugins.md")}">${t("Plugin guide", "Hướng dẫn viết plugin")}</a>${t(" (in Vietnamese)", "")}</p>
@@ -454,17 +431,11 @@ export function render(release = readReleases()) {
       if (typeof en !== "string" || typeof vi !== "string") throw new Error(`Missing translation: ${en ?? vi}`);
       return lang === "en" ? en : vi;
     };
-    out[`${pagePath(lang, "")}index.html`] = frame({
-      lang, t, page: "",
+    out[`${folder(lang)}index.html`] = frame({
+      lang, t,
       title: t("Open Harness: AI on a machine you own", "Open Harness: AI chạy trên máy của bạn"),
-      description: t("Download Open Harness for Windows, the terminal, Android or your company's server. It runs AI models on your own machine and masks personal data before an online request.", "Tải Open Harness cho Windows, terminal, Android hoặc máy chủ công ty. Chạy model AI trên máy của bạn và che thông tin cá nhân trước khi gửi yêu cầu online."),
+      description: t("Download Open Harness for Windows, the terminal, Android or your company's server. It runs AI models on your own machine and masks personal data before an online request. Eleven plugins included.", "Tải Open Harness cho Windows, terminal, Android hoặc máy chủ công ty. Chạy model AI trên máy của bạn và che thông tin cá nhân trước khi gửi yêu cầu online. Có sẵn mười một plugin."),
       body: home(lang, t, release),
-    });
-    out[`${pagePath(lang, "plugins")}index.html`] = frame({
-      lang, t, page: "plugins",
-      title: t("Plugins for Open Harness", "Plugin cho Open Harness"),
-      description: t("The eleven plugins that come with Open Harness: what each one does, what it needs and which addresses it can reach.", "Mười một plugin đi kèm Open Harness: làm được gì, cần gì và kết nối tới địa chỉ nào."),
-      body: pluginPage(lang, t),
     });
   }
   return out;

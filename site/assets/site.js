@@ -1,4 +1,5 @@
-// The pages work without this file. It remembers the language, adds copy buttons and closes open menus.
+// The pages work without this file. It remembers the language, adds copy buttons, closes open menus
+// and unfolds the section a link points to.
 document.querySelector("[data-lang]")?.addEventListener("click", (event) => {
   try { localStorage.setItem("oh-lang", event.currentTarget.dataset.lang); } catch { /* storage is off: ?lang= in the link is enough */ }
 });
@@ -33,4 +34,14 @@ document.addEventListener("keydown", (event) => {
 });
 for (const menu of menus) menu.addEventListener("focusout", (event) => {
   if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+});
+
+const unfold = (hash) => {
+  const fold = hash.length > 1 && document.getElementById(hash.slice(1))?.closest("details.fold");
+  if (fold) fold.open = true;
+};
+unfold(location.hash);
+document.addEventListener("click", (event) => {
+  const link = event.target.closest('a[href^="#"]');
+  if (link) unfold(link.hash);
 });
