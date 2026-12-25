@@ -310,9 +310,11 @@
 
     // ───── Live tests: a local Ollama with qwen3.5:2b (and SearXNG where noted) ─────
 
-    /// One model round with all agent tools: (tool calls, text).
+    /// One model round with the tools the app offers Agent (web on, no folder): (tool calls, text).
     async fn ask(messages: &[Value], temperature: f64) -> (Vec<Value>, String) {
-        let body = json!({"model":"qwen3.5:2b","stream":false,"tools":tool_specs(),"messages":messages,"options":{"temperature":temperature,"num_ctx":8192,"num_predict":2048}});
+        // LIM_AGENT_MODEL tries another model, like the other live tests.
+        let model = std::env::var("LIM_AGENT_MODEL").unwrap_or_else(|_| "qwen3.5:4b".into());
+        let body = json!({"model":model,"stream":false,"tools":crate::agent::turn_tools("agent", true, false),"messages":messages,"options":{"temperature":temperature,"num_ctx":8192,"num_predict":2048}});
         let reply: Value = reqwest::Client::new().post("http://127.0.0.1:11434/api/chat").json(&body).send().await.unwrap().json().await.unwrap();
         (reply["message"]["tool_calls"].as_array().cloned().unwrap_or_default(), reply["message"]["content"].as_str().unwrap_or_default().to_string())
     }
@@ -367,7 +369,7 @@
     }
 
     #[tokio::test]
-    #[ignore = "Requires a running local Ollama with qwen3.5:2b"]
+    #[ignore = "Requires a running local Ollama; LIM_AGENT_MODEL (default qwen3.5:4b)"]
     async fn picks_browser_tools() {
         for (prompt, expected) in [("Mở trang vnexpress.net trên trình duyệt giúp tôi", "browser_open"), ("Mở trình duyệt và tìm kiếm giá vàng hôm nay", "browser_search"), ("Mở tab mới vào trang wikipedia.org", "browser_open")] {
             let (calls, text) = ask(&[json!({"role":"system","content":instructions(true, "")}), json!({"role":"user","content":prompt})], 0.0).await;
@@ -379,7 +381,7 @@
 
     /// A song used to open with a made-up video id; it must come from the search results.
     #[tokio::test]
-    #[ignore = "Requires local Ollama with qwen3.5:2b and SearXNG"]
+    #[ignore = "Requires local Ollama and SearXNG; LIM_AGENT_MODEL (default qwen3.5:4b)"]
     async fn opens_song_from_search_results() {
         for prompt in ["mở bài hoa hải đường của j97 trên youtube đi", "hãy mở bài gội đầu của thắng ngọt trên youtube"] {
             let (opened, seen) = open_something(turn(&[], prompt, "", false), prompt.to_string(), 0.0).await;
@@ -392,7 +394,7 @@
 
     /// The "Baby" session: the previous turn found a song, the user says "hãy mở cho tôi đi".
     #[tokio::test]
-    #[ignore = "Requires a running local Ollama with qwen3.5:2b"]
+    #[ignore = "Requires a running local Ollama; LIM_AGENT_MODEL (default qwen3.5:4b)"]
     async fn follow_up_opens_the_next_song() {
         let previous = message(json!([{"tool": "web_search", "status": "done", "output": "1. DJ Snake ft. Justin Bieber - Let Me Love You (Official Video)\n   https://www.youtube.com/watch?v=_yW-L4jynsM\n2. DJ Snake - Let Me Love You ft. Justin Bieber (Lyrics)\n   https://www.youtube.com/watch?v=SMs0GnYze34"}]));
         let history = [("hãy mở let me love you trên youtube đi", "Video **Let Me Love You** của **DJ Snake**: https://www.youtube.com/watch?v=VQq6gJ70X5k")];
@@ -407,7 +409,7 @@
 
     /// "đổi sang bài call me maybe đi" while Ghost plays: a real, different video (3 tries).
     #[tokio::test]
-    #[ignore = "Requires local Ollama with qwen3.5:2b and SearXNG"]
+    #[ignore = "Requires local Ollama and SearXNG; LIM_AGENT_MODEL (default qwen3.5:4b)"]
     async fn switches_to_another_song() {
         let prompt = "đổi sang bài call me maybe đi";
         let recent = recent_context(&[], "* tab 3: Justin Bieber - Ghost (Official Video) - YouTube — https://www.youtube.com/watch?v=ygtD4MmCWZA", prompt, false);
@@ -425,7 +427,7 @@
 
     /// "thôi mở bài 2002 đi" right after Call Me Maybe: the first call must not mix them (8 tries).
     #[tokio::test]
-    #[ignore = "Requires a running local Ollama with qwen3.5:2b"]
+    #[ignore = "Requires a running local Ollama; LIM_AGENT_MODEL (default qwen3.5:4b)"]
     async fn new_song_is_not_mixed_with_the_previous_one() {
         let prompt = "thôi mở bài 2002 đi";
         let previous = message(json!([{"tool": "web_search", "status": "done", "output": "1. Carly Rae Jepsen - Call Me Maybe - YouTube\n   https://www.youtube.com/watch?v=fWNaR-rxAic"}]));
