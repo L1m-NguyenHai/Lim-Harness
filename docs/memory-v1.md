@@ -44,7 +44,7 @@ Extractor gọi Ollama JSON schema, không streaming, temperature 0, tối đa 1
 
 Ở v1, nội dung tự động được giữ nguyên từ quote user đã xác minh; không dùng bản diễn giải/dịch của model làm dữ liệu gốc. Với tin ngắn, schema ràng buộc quote là toàn bộ lời user để tránh model sửa dấu/hoa/thường. Model vẫn chọn có cần nhớ, loại, tiêu đề và memory cần cập nhật. Có thể sửa gọn thủ công; việc chọn điều đáng nhớ và trả lời từ memory vẫn phụ thuộc chất lượng model.
 
-Model không chắc có thể trả không có thao tác. Nội dung trùng sau chuẩn hóa bị bỏ qua. Quên qua chat cần yêu cầu trực tiếp và khớp rõ một memory; trường hợp mơ hồ báo chọn trong cửa sổ Bộ nhớ. Thao tác thủ công không phụ thuộc khả năng extraction của model.
+Model không chắc có thể trả không có thao tác. Nội dung trùng sau chuẩn hóa bị bỏ qua. Quên qua chat cần yêu cầu trực tiếp và khớp rõ một memory; trường hợp mơ hồ báo chọn trong cửa sổ Bộ nhớ. Khi model định sửa một memory khác chủ đề, Lim tạo memory mới và giữ nguyên memory cũ. Thao tác thủ công không phụ thuộc khả năng extraction của model.
 
 Worker tuần tự, chỉ chạy khi chat/Cookbook không dùng model. Chat/Continue/Cookbook mới hủy inference nền và giữ job để xử lý khi rảnh. JSON/HTTP/timeout/schema lỗi chỉ làm job failed, không làm câu trả lời đã lưu thành failed. Xem/thử lại job trong Bộ nhớ; running trở về pending khi mở app lại.
 
@@ -61,12 +61,13 @@ Search ghi chú thông thường bỏ toàn bộ `LimMemory/`. Recall chỉ gử
 **Xếp hạng theo mức dùng và độ mới (10/12/2026).** Ý tưởng lấy từ vòng "intelligence loop" của [Ruflo](https://github.com/ruvnet/ruflo) (MIT): cộng điểm cho memory hay được dùng, memory không dùng thì phai dần. Mã do Lim tự viết.
 
 - **Điểm liên quan:** điểm từ khoá như trên, cộng thêm điểm embedding khi có model embedding. Điểm embedding đo bằng độ "nổi lên" (lift) của memory: cosine của nó trừ đi trung vị cosine của cả kho.
-- **Khi nào memory được chọn (kho có từ 3 memory):**
-  - Memory không trùng từ khoá nào cần cosine ≥ 0,45 **và** cao hơn trung vị ít nhất 0,1.
-  - Memory trùng từ khoá nhưng nghĩa không cao hơn trung vị ít nhất 0,03 thì bị loại, vì đó là trùng từ ngẫu nhiên. Ví dụ "bằng" trong "2 + 2 bằng bao nhiêu?" và "viết bằng Rust".
-  - Kho dưới 3 memory: dùng ngưỡng cosine tuyệt đối 0,6.
+- **Khi nào memory được chọn:**
+  - Cosine ≥ 0,5 thì được chọn, kho lớn hay nhỏ.
+  - Kho có từ 3 memory: cosine ≥ 0,45 **và** cao hơn trung vị ít nhất 0,1 cũng được chọn.
+  - Kho có từ 3 memory: memory trùng từ khoá nhưng nghĩa không cao hơn trung vị ít nhất 0,03 thì bị loại, vì đó là trùng từ ngẫu nhiên. Ví dụ "bằng" trong "2 + 2 bằng bao nhiêu?" và "viết bằng Rust".
   - Mức dùng và độ mới không bao giờ tự kéo một memory không liên quan vào context.
 - **Vì sao dùng ngưỡng tương đối:** đo thật với `bge-m3` (10/12/2026), memory đúng chỉ có cosine 0,49–0,65, còn câu không liên quan lên tới 0,46. Điểm tuyệt đối của hai nhóm gần như chồng nhau. Nhưng memory đúng cao hơn trung vị 0,12–0,28, còn câu không liên quan chỉ cao hơn tối đa 0,03.
+- **Vì sao thêm ngưỡng 0,5:** kho dưới 3 memory trước đây cần 0,6, nên "Tối nay tôi định ăn tôm hùm, có ổn không?" (0,54) không tìm ra "Tôi bị dị ứng hải sản.". Đo lại 25/12/2026 với hai bộ câu tự viết (16 memory, 63 câu, bộ thứ hai viết sau khi chọn khoảng ngưỡng): kho 1–2 memory tìm đúng từ 2/37 lên 24/37, chọn nhầm từ 0 lên 5/208. Kho 3–8 memory tìm đúng thêm khoảng 10–25 điểm phần trăm, chọn nhầm thêm tối đa khoảng 2 điểm. Nhóm tự viết bộ câu này nên chưa phải đánh giá độc lập.
 - **Hệ số nhân `1 + boost`:**
   - Trích dẫn: `0,2 × ln(1 + cited + 0,25 × recalled)`, tối đa 0,6.
   - Độ mới: `0,3 × 0,5^(ngày/30)`, tính từ lần dùng hoặc lần sửa gần nhất.

@@ -563,7 +563,8 @@ fn secret(text: &str) -> bool {
     .any(|needle| t.contains(needle))
 }
 fn forget_request(text: &str) -> bool {
-    let t = memory::normalize(text);
+    // "Hãy quên: …" asks the same as "Hãy quên …".
+    let t = memory::normalize(text).replace([':', ','], " ");
     if [
         "khong muon quen",
         "dung quen",
@@ -591,9 +592,22 @@ fn forget_request(text: &str) -> bool {
 }
 /// Whether an update's evidence is about the memory it would replace: they share a word that is
 /// not a function word. qwen3.5:4b wrote "bức ảnh này chứa gì" over a note titled "Trước Trump là
-/// ai", which had already taken in "bài này có nội dùng gì" the same way.
+/// ai", which had already taken in "bài này có nội dùng gì" the same way. Words any two notes
+/// about a user share do not count either: it wrote "Tôi thích chơi cầu lông." over "Người dùng
+/// thích ăn phở bò.".
 fn same_subject(quote: &str, target: &memory::MemoryRecord) -> bool {
-    harness_memory::words::Query::new(quote).count(&format!("{} {}", target.title, target.content)) > 0
+    const ABOUT_ANYONE: [&str; 8] = ["thích", "yêu", "ghét", "sở", "người", "dùng", "ăn", "uống"];
+    let subject = quote
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|word| !ABOUT_ANYONE.contains(&word.trim_matches(|c: char| !c.is_alphanumeric())))
+        .collect::<Vec<_>>()
+        .join(" ");
+    harness_memory::words::Query::new(&subject).count(&format!("{} {}", target.title, target.content)) > 0
+}
+/// A title for a note whose model-written title is about something else.
+fn title_from(quote: &str) -> String {
+    quote.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
 }
 /// Title of the example in the extraction prompt (`extract_with`).
 const EXAMPLE_TITLE: &str = "Cách trả lời";
@@ -612,11 +626,27 @@ fn validate_extraction(
     if forget_request(latest) {
         extraction.operations.retain(|op| op.op == "retract");
     }
-    // An update over a note about something else is dropped; an unknown ID still fails below.
-    extraction.operations.retain(|op| {
-        op.op != "update"
-            || op.id.as_deref().and_then(|id| provided.iter().find(|r| r.id == id)).is_none_or(|target| same_subject(&op.quote, target))
+    // An update over a note about something else is a new fact: with one note given, qwen3.5:4b
+    // wrote "Tôi tên Minh." over "thích ăn phở bò". The gate already found the message worth
+    // keeping, so it gets its own note, unless another operation already saves the same words
+    // (a note's content is its quote). An unknown ID still fails below.
+    let (misplaced, mut operations): (Vec<_>, Vec<_>) = extraction.operations.into_iter().partition(|op| {
+        op.op == "update"
+            && op.id.as_deref().and_then(|id| provided.iter().find(|r| r.id == id)).is_some_and(|target| !same_subject(&op.quote, target))
     });
+    for mut op in misplaced {
+        if operations.iter().any(|other| memory::normalize(&other.quote) == memory::normalize(&op.quote)) {
+            continue;
+        }
+        let copied = provided.iter().any(|r| Some(r.id.as_str()) == op.id.as_deref() && memory::normalize(&r.title) == memory::normalize(&op.title));
+        if copied {
+            op.title = title_from(&op.quote);
+        }
+        op.op = "create".into();
+        op.id = None;
+        operations.push(op);
+    }
+    extraction.operations = operations;
     let mut ids = std::collections::HashSet::new();
     for op in &mut extraction.operations {
         if !["create", "update", "retract"].contains(&op.op.as_str())
@@ -660,7 +690,7 @@ fn validate_extraction(
             // Small models copy the title of the prompt's example onto any text, and a title's
             // words weigh most in recall.
             if op.title.trim() == EXAMPLE_TITLE && harness_memory::words::Query::new(EXAMPLE_TITLE).count(&op.quote) == 0 {
-                op.title = op.quote.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+                op.title = title_from(&op.quote);
             }
         }
         if op.op != "create" {
@@ -1625,7 +1655,7 @@ mod tests {
         let runtime = f.runtime();
         let path = runtime.store.setting("vault").unwrap();
         let drink = memory::create(&path, "Đồ uống yêu thích", "preference", "Tôi thích trà xanh", &[], "initial").unwrap().record;
-        let unrelated = memory::create(&path, "Trước Trump là ai", "personal", "đây là ảnh gì", &[], "initial").unwrap().record;
+        let unrelated = memory::create(&path, "Trước Trump là ai", "personal", "đây là ảnh gì", &[], "initial-2").unwrap().record;
         let provided = vec![drink.clone(), unrelated.clone()];
         let update = |job: &MemoryJob, target: &memory::MemoryRecord| {
             let mut op = operation(job);
@@ -1633,15 +1663,40 @@ mod tests {
             op.id = Some(target.id.clone());
             op
         };
-        // A new fact written over an unrelated note is dropped, the job does not fail.
+        // A new fact written over an unrelated note becomes a note of its own.
         let job = enqueue(&runtime, "Tôi là sinh viên năm cuối ngành CNTT", "ok");
-        let kept = validate_extraction(&job, Extraction { operations: vec![update(&job, &unrelated)] }, &provided, &provided).unwrap();
-        assert!(kept.operations.is_empty(), "the update over an unrelated note was kept");
+        let mut over = update(&job, &unrelated);
+        over.title = unrelated.title.clone();
+        let kept = validate_extraction(&job, Extraction { operations: vec![over] }, &provided, &provided).unwrap();
+        assert_eq!(kept.operations.len(), 1, "the new fact was lost");
+        assert_eq!(kept.operations[0].title, "Tôi là sinh viên năm cuối ngành CNTT", "the other note's title was copied");
+        assert_eq!((kept.operations[0].op.as_str(), kept.operations[0].id.as_deref()), ("create", None));
+        assert_eq!(apply(&runtime, &job, kept).unwrap(), 1);
+        let records = memory::list(&path).unwrap().records;
+        assert_eq!(records.len(), 3);
+        assert_eq!(records.iter().find(|r| r.id == unrelated.id).unwrap().content, unrelated.content, "the unrelated note changed");
+        assert!(records.iter().any(|r| r.content == "Tôi là sinh viên năm cuối ngành CNTT"));
+        // The same words already go into the note they are about: no second note with them.
+        let job = enqueue(&runtime, "Tôi tên Minh, thích trà đen", "ok");
+        for operations in [vec![update(&job, &unrelated), update(&job, &drink)], vec![update(&job, &drink), update(&job, &unrelated)]] {
+            let kept = validate_extraction(&job, Extraction { operations }, &provided, &provided).unwrap();
+            assert_eq!(kept.operations.len(), 1, "the same words were saved twice");
+            assert_eq!(kept.operations[0].id.as_deref(), Some(drink.id.as_str()));
+        }
         // The same fact, changed, still updates its memory.
-        let job = enqueue(&runtime, "Tôi thích cà phê sữa", "ok");
+        let job = enqueue(&runtime, "Tôi không thích trà xanh nữa", "ok");
         let kept = validate_extraction(&job, Extraction { operations: vec![update(&job, &drink)] }, &provided, &provided).unwrap();
         assert_eq!(kept.operations.len(), 1);
         assert_eq!(kept.operations[0].id.as_deref(), Some(drink.id.as_str()));
+        // Liking something else does not replace what the user already likes.
+        for text in ["Tôi thích chơi cầu lông.", "Đồ án của tôi dùng Rust"] {
+            let job = enqueue(&runtime, text, "ok");
+            let mut food = drink.clone();
+            food.title = "Món ăn yêu thích".into();
+            food.content = "Người dùng thích ăn phở bò.".into();
+            let kept = validate_extraction(&job, Extraction { operations: vec![update(&job, &food)] }, &[food.clone()], &[food]).unwrap();
+            assert_eq!((kept.operations[0].op.as_str(), kept.operations[0].id.as_deref()), ("create", None), "{text} replaced another note");
+        }
     }
     fn job_assert_latest_user(job: &MemoryJob) {
         assert!(job.messages.iter().filter(|m| m.role == "user").count() <= 3);
@@ -1713,6 +1768,8 @@ mod tests {
         assert!(!forget_request("Đừng quên đồ uống yêu thích"));
         assert!(!forget_request("Tôi không muốn quên đồ uống"));
         assert!(forget_request("Hãy quên Đồ uống yêu thích"));
+        assert!(forget_request("Hãy quên: Tôi thích trà xanh"));
+        assert!(!forget_request("Đừng quên: tôi thích trà xanh"));
         let mut op = operation(&job);
         op.op = "update".into();
         op.id = Some(Uuid::new_v4().to_string());

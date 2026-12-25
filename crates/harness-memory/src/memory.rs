@@ -797,11 +797,12 @@ pub struct Signals {
     pub similarity: HashMap<String, f32>,
     pub now: Option<chrono::DateTime<chrono::Utc>>,
 }
-/// Similarity at which an embedding match counts on its own when there are too few memories
-/// to judge what is typical.
-pub const SEMANTIC_MATCH: f32 = 0.6;
-/// With three or more memories, a match must stand this far above the median similarity and
-/// clear a floor. Measured with bge-m3 on Vietnamese questions (10/12/2026): intended memories
+/// Similarity at which an embedding match counts on its own, whatever the other memories score.
+/// Measured with bge-m3 on 63 Vietnamese questions about 16 memories (25/12/2026): for a store of
+/// one or two, 0.6 found 2 of 37 related pairs, 0.5 finds 24 and lets 5 of 208 unrelated ones in.
+pub const SEMANTIC_MATCH: f32 = 0.5;
+/// With three or more memories, a lower score also counts when it stands this far above the
+/// median similarity and clears a floor. Measured with bge-m3 on Vietnamese questions (10/12/2026): intended memories
 /// stood 0.12–0.28 above the median, unrelated questions at most 0.03; raw scores overlapped.
 pub const SEMANTIC_LIFT: f32 = 0.1;
 pub const SEMANTIC_FLOOR: f32 = 0.45;
@@ -851,9 +852,12 @@ pub const KEYWORD_LIFT: f32 = 0.03;
 fn semantic_score(record: &MemoryRecord, signals: &Signals, keyword: bool) -> Option<f64> {
     let Some(&similarity) = signals.similarity.get(&record.id) else { return Some(0.0) };
     let median = baseline(signals);
+    let own = (similarity - 0.4) * 0.4;
     let (lift, clear) = match median {
+        // A clear match keeps its own score when other clear matches raise the median.
+        Some(median) if similarity >= SEMANTIC_MATCH => (own.max(similarity - median), true),
         Some(median) => (similarity - median, similarity >= SEMANTIC_FLOOR && similarity - median >= SEMANTIC_LIFT),
-        None => ((similarity - 0.4) * 0.4, similarity >= SEMANTIC_MATCH),
+        None => (own, similarity >= SEMANTIC_MATCH),
     };
     if median.is_some() && keyword && !clear && lift < KEYWORD_LIFT {
         return None;
@@ -970,6 +974,27 @@ mod tests {
         let with = |scores: [f32; 5]| Signals { similarity: records.iter().map(|r| r.id.clone()).zip(scores).collect(), ..Default::default() };
         assert_eq!(ids(rank(list.clone(), question, &with([0.49, 0.30, 0.35, 0.38, 0.33]))), [records[0].id.clone()]);
         assert!(rank(list, "Thời tiết hôm nay thế nào?", &with([0.44, 0.32, 0.44, 0.42, 0.39])).records.is_empty());
+    }
+    /// bge-m3 scores measured on 25/12/2026. "Tối nay tôi định ăn tôm hùm, có ổn không?" did not
+    /// find the only note, a seafood allergy, and the model said the meal was fine.
+    #[test]
+    fn a_clear_match_is_found_in_a_store_of_any_size() {
+        let records: Vec<_> = (1..=4).map(|i| record(i, "Ghi chú", &format!("Nội dung {i}"), "2026-12-01T00:00:00Z")).collect();
+        let found = |scores: &[f32]| {
+            let records = records[..scores.len()].to_vec();
+            let similarity = records.iter().map(|r| r.id.clone()).zip(scores.iter().copied()).collect();
+            ids(rank(MemoryList { records, diagnostics: vec![], truncated: false }, "zzz", &Signals { similarity, ..Default::default() }))
+        };
+        let first = [records[0].id.clone()];
+        assert_eq!(found(&[0.54]), first);
+        assert_eq!(found(&[0.50, 0.38]), first);
+        // The other notes are about the user too, so the median is close behind.
+        assert_eq!(found(&[0.54, 0.46, 0.45, 0.40]), first);
+        // Several clear matches put the median among them: none is dropped for not standing out.
+        assert_eq!(found(&[0.55, 0.565, 0.548, 0.451]).len(), 3);
+        // "Mở bài Hello của Adele", "Thời tiết Hà Nội hôm nay thế nào?"
+        assert!(found(&[0.476]).is_empty());
+        assert!(found(&[0.42, 0.38, 0.40, 0.36]).is_empty());
     }
     #[test]
     fn database_store_creates_updates_and_recalls() {
