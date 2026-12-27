@@ -1177,6 +1177,7 @@ mod tests {
             crate::vault::memory_context(&[crate::recall::record_hit(&found.records[0])]);
         assert!(context.contains("The user enjoys green tea."));
         assert!(!context.contains("Evidence-only marker"));
+        assert!(!context.contains("memoryId") && !context.contains(&found.records[0].revision));
         assert!(!context.contains("Tôi thích uống trà xanh"));
         update(
             f.path(),
