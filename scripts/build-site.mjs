@@ -165,10 +165,9 @@ const code = (text) => `<div class="code"><pre tabindex="0"><code>${esc(text)}</
 /** The strip on top of each section. It stays under the header while the section is read. */
 const bar = (name, note) => `<p class="bar"><b>${name}</b><span>${note}</span></p>`;
 
-/** One cell: icon, name, what it does, facts, links. Downloads and plugins look the same; `tint` is the icon's colour. */
-const item = ({ id, tint, tag, side, art, shot = "", name, note = "", text, facts, links }) => `<article class="item" id="${id}" style="--tint:${tint}">
-      <p class="tags"><b>${tag}</b><span>${side}</span></p>
-      ${shot}${art}
+/** One cell: icon, name, what it does, facts, links. `tint` is the icon's colour. A download has a tag strip and a picture on top; a plugin has neither. */
+const item = ({ id, tint, tag, side, art, shot = "", name, note = "", text, facts, links }) => `<article class="item${tag ? "" : " plug"}" id="${id}" style="--tint:${tint}">
+      ${tag ? `<p class="tags"><b>${tag}</b><span>${side}</span></p>\n      ` : ""}${shot}${art}
       <h3>${name}${note}</h3>
       <p>${text}</p>
       <dl>${facts.map(([dt, dd]) => `<div><dt>${dt}</dt><dd>${dd}</dd></div>`).join("")}</dl>
@@ -424,7 +423,7 @@ export function plugins(lang) {
 function pluginSection(lang, t, base) {
   const all = plugins(lang);
   const rows = (category) => all.filter((p) => p.category === category).map((p) => item({
-    id: p.id, tint: p.tint, tag: p.category === "base" ? t("Base", "Cơ bản") : t("Connection", "Kết nối"), side: p.version,
+    id: p.id, tint: p.tint, note: ` <span class="ver">${p.version}</span>`,
     art: `<img class="icon" src="${base}assets/icons/${p.id}.svg" width="40" height="40" alt="">`,
     name: esc(p.name), text: esc(p.text),
     facts: [
