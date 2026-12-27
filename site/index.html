@@ -129,50 +129,44 @@
   <div class="sub"><h3 class="group">Base</h3>
   <p class="intro">These need no account. “Install base plugins” in the app adds all six, or run <code>open-harness plugins base</code>.</p></div>
   <div class="items">
-    <article class="item" id="roles" style="--tint:#6D4AC2">
-      <p class="tags"><b>Base</b><span>1.0.0</span></p>
+    <article class="item plug" id="roles" style="--tint:#6D4AC2">
       <img class="icon" src="assets/icons/roles.svg" width="40" height="40" alt="">
-      <h3>Roles</h3>
+      <h3>Roles <span class="ver">1.0.0</span></h3>
       <p>Adds four modes to the picker next to the message box: Code review (read-only), Translator, Tutor and Editor. Works best with models of 8B or more.</p>
       <dl><div><dt>You need</dt><dd>Nothing else.</dd></div><div><dt>Connects to</dt><dd>No outside address.</dd></div><div><dt>Approval</dt><dd>Adds no tools that write or send.</dd></div><div><dt>Works in</dt><dd>Desktop app.</dd></div></dl>
       <p class="links"><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/roles">Source code<span class="vh"> Roles</span></a></p>
     </article>
-    <article class="item" id="diagram" style="--tint:#0B7A75">
-      <p class="tags"><b>Base</b><span>1.0.0</span></p>
+    <article class="item plug" id="diagram" style="--tint:#0B7A75">
       <img class="icon" src="assets/icons/diagram.svg" width="40" height="40" alt="">
-      <h3>Diagrams</h3>
+      <h3>Diagrams <span class="ver">1.0.0</span></h3>
       <p>Draws the Mermaid diagrams a model writes in its answers: flowchart, sequence, class, ERD, Gantt, mind map… Edit the code, save as SVG or PNG, no network needed.</p>
       <dl><div><dt>You need</dt><dd>Nothing else.</dd></div><div><dt>Connects to</dt><dd>No outside address.</dd></div><div><dt>Approval</dt><dd>Adds no tools that write or send.</dd></div><div><dt>Works in</dt><dd>Desktop app.</dd></div></dl>
       <p class="links"><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/diagram">Source code<span class="vh"> Diagrams</span></a></p>
     </article>
-    <article class="item" id="papers" style="--tint:#9A4A1C">
-      <p class="tags"><b>Base</b><span>1.0.0</span></p>
+    <article class="item plug" id="papers" style="--tint:#9A4A1C">
       <img class="icon" src="assets/icons/papers.svg" width="40" height="40" alt="">
-      <h3>Scientific papers</h3>
+      <h3>Scientific papers <span class="ver">1.0.0</span></h3>
       <p>Finds papers on Crossref and arXiv, looks up DOIs and builds IEEE, APA or BibTeX citations from the record instead of the model's memory.</p>
       <dl><div><dt>You need</dt><dd>Nothing else.</dd></div><div><dt>Connects to</dt><dd><code>api.crossref.org</code> <code>api.datacite.org</code> <code>export.arxiv.org</code></dd></div><div><dt>Approval</dt><dd>Only reads.</dd></div><div><dt>Works in</dt><dd>Desktop app and CLI.</dd></div></dl>
       <p class="links"><code class="cmd">open-harness plugins restore papers</code><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/papers">Source code<span class="vh"> Scientific papers</span></a></p>
     </article>
-    <article class="item" id="github" style="--tint:#24292F">
-      <p class="tags"><b>Base</b><span>1.0.0</span></p>
+    <article class="item plug" id="github" style="--tint:#24292F">
       <img class="icon" src="assets/icons/github.svg" width="40" height="40" alt="">
-      <h3>GitHub</h3>
+      <h3>GitHub <span class="ver">1.0.0</span></h3>
       <p>Reads repositories, files, issues, pull requests and CI results; creates issues and comments once you approve. Public repositories work right away, without an account.</p>
       <dl><div><dt>You need</dt><dd>Nothing for public repositories. A token for private ones and for writing.</dd></div><div><dt>Connects to</dt><dd><code>api.github.com</code></dd></div><div><dt>Approval</dt><dd>Asks before it writes or sends for Agent.</dd></div><div><dt>Works in</dt><dd>Desktop app and CLI.</dd></div></dl>
       <p class="links"><code class="cmd">open-harness plugins restore github</code><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/github">Source code<span class="vh"> GitHub</span></a></p>
     </article>
-    <article class="item" id="kev" style="--tint:#0F766E">
-      <p class="tags"><b>Base</b><span>1.0.0</span></p>
+    <article class="item plug" id="kev" style="--tint:#0F766E">
       <img class="icon" src="assets/icons/kev.svg" width="40" height="40" alt="">
-      <h3>Kev decision model</h3>
+      <h3>Kev decision model <span class="ver">1.0.0</span></h3>
       <p>A decision model on this machine: picks what the Agent does instead of granite4:3b. After installing, download and turn it on in Cookbook → Test room. Needs Ollama 0.40 or later.</p>
       <dl><div><dt>You need</dt><dd>A 2.7 GB model download.</dd></div><div><dt>Connects to</dt><dd>No outside address.</dd></div><div><dt>Approval</dt><dd>Adds no tools that write or send.</dd></div><div><dt>Works in</dt><dd>Desktop app.</dd></div></dl>
       <p class="links"><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/kev">Source code<span class="vh"> Kev decision model</span></a></p>
     </article>
-    <article class="item" id="avatar" style="--tint:#0F766E">
-      <p class="tags"><b>Base</b><span>1.0.1</span></p>
+    <article class="item plug" id="avatar" style="--tint:#0F766E">
       <img class="icon" src="assets/icons/avatar.svg" width="40" height="40" alt="">
-      <h3>Avatar 3D</h3>
+      <h3>Avatar 3D <span class="ver">1.0.1</span></h3>
       <p>A 3D character (VRM) next to the chat: changes expression and gestures with the model's answer and moves its lips while the model writes.</p>
       <dl><div><dt>You need</dt><dd>A .vrm character file.</dd></div><div><dt>Connects to</dt><dd>No outside address.</dd></div><div><dt>Approval</dt><dd>Adds no tools that write or send.</dd></div><div><dt>Works in</dt><dd>Desktop app.</dd></div></dl>
       <p class="links"><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/avatar">Source code<span class="vh"> Avatar 3D</span></a></p>
@@ -181,42 +175,37 @@
   <div class="sub"><h3 class="group">Connections</h3>
   <p class="intro">These use your account at another service. <a href="https://github.com/L1m-NguyenHai/Lim-Harness/blob/main/docs/connections.md">How to connect each service</a></p></div>
   <div class="items">
-    <article class="item" id="jev" style="--tint:#334155">
-      <p class="tags"><b>Connection</b><span>1.0.0</span></p>
+    <article class="item plug" id="jev" style="--tint:#334155">
       <img class="icon" src="assets/icons/jev.svg" width="40" height="40" alt="">
-      <h3>Jev (online)</h3>
+      <h3>Jev (online) <span class="ver">1.0.0</span></h3>
       <p>TypeSafe AI's Jev decision model. Runs online: private details in the request are masked before it goes to api.typesafe.ai. Turn it on in Cookbook → Test room.</p>
       <dl><div><dt>You need</dt><dd>A TypeSafe API key.</dd></div><div><dt>Connects to</dt><dd><code>api.typesafe.ai</code></dd></div><div><dt>Approval</dt><dd>Adds no tools that write or send.</dd></div><div><dt>Works in</dt><dd>Desktop app.</dd></div></dl>
       <p class="links"><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/jev">Source code<span class="vh"> Jev (online)</span></a></p>
     </article>
-    <article class="item" id="discord" style="--tint:#5865F2">
-      <p class="tags"><b>Connection</b><span>2.0.1</span></p>
+    <article class="item plug" id="discord" style="--tint:#5865F2">
       <img class="icon" src="assets/icons/discord.svg" width="40" height="40" alt="">
-      <h3>Discord</h3>
+      <h3>Discord <span class="ver">2.0.1</span></h3>
       <p>Two-way Discord bot: answers mentions and direct messages, with slash commands, buttons and private threads; includes tools to read and send messages.</p>
       <dl><div><dt>You need</dt><dd>A bot token.</dd></div><div><dt>Connects to</dt><dd><code>discord.com</code> <code>gateway.discord.gg</code> <code>*.discord.gg</code></dd></div><div><dt>Approval</dt><dd>Asks before it writes or sends for Agent.</dd></div><div><dt>Works in</dt><dd>Desktop app and CLI.</dd></div></dl>
       <p class="links"><code class="cmd">open-harness plugins restore discord</code><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/discord">Source code<span class="vh"> Discord</span></a></p>
     </article>
-    <article class="item" id="slack" style="--tint:#4A154B">
-      <p class="tags"><b>Connection</b><span>1.1.1</span></p>
+    <article class="item plug" id="slack" style="--tint:#4A154B">
       <img class="icon" src="assets/icons/slack.svg" width="40" height="40" alt="">
-      <h3>Slack</h3>
+      <h3>Slack <span class="ver">1.1.1</span></h3>
       <p>Reads and sends messages in public Slack channels with your account.</p>
       <dl><div><dt>You need</dt><dd>A Slack app.</dd></div><div><dt>Connects to</dt><dd><code>slack.com</code></dd></div><div><dt>Approval</dt><dd>Asks before it writes or sends for Agent.</dd></div><div><dt>Works in</dt><dd>Desktop app and CLI.</dd></div></dl>
       <p class="links"><code class="cmd">open-harness plugins restore slack</code><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/slack">Source code<span class="vh"> Slack</span></a></p>
     </article>
-    <article class="item" id="gdrive" style="--tint:#1A73E8">
-      <p class="tags"><b>Connection</b><span>1.1.1</span></p>
+    <article class="item plug" id="gdrive" style="--tint:#1A73E8">
       <img class="icon" src="assets/icons/gdrive.svg" width="40" height="40" alt="">
-      <h3>Google Drive</h3>
+      <h3>Google Drive <span class="ver">1.1.1</span></h3>
       <p>Reads Google Docs or .md/.txt files you chose, and creates new Markdown files in My Drive.</p>
       <dl><div><dt>You need</dt><dd>A Google OAuth client.</dd></div><div><dt>Connects to</dt><dd><code>www.googleapis.com</code> <code>accounts.google.com</code> <code>oauth2.googleapis.com</code></dd></div><div><dt>Approval</dt><dd>Asks before it writes or sends for Agent.</dd></div><div><dt>Works in</dt><dd>Desktop app and CLI.</dd></div></dl>
       <p class="links"><code class="cmd">open-harness plugins restore gdrive</code><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/gdrive">Source code<span class="vh"> Google Drive</span></a></p>
     </article>
-    <article class="item" id="jira" style="--tint:#0052CC">
-      <p class="tags"><b>Connection</b><span>1.1.1</span></p>
+    <article class="item plug" id="jira" style="--tint:#0052CC">
       <img class="icon" src="assets/icons/jira.svg" width="40" height="40" alt="">
-      <h3>Jira Cloud</h3>
+      <h3>Jira Cloud <span class="ver">1.1.1</span></h3>
       <p>Reads issues and adds comments in Jira Cloud through an OAuth relay you manage.</p>
       <dl><div><dt>You need</dt><dd>An OAuth relay that you run.</dd></div><div><dt>Connects to</dt><dd><code>api.atlassian.com</code></dd></div><div><dt>Approval</dt><dd>Asks before it writes or sends for Agent.</dd></div><div><dt>Works in</dt><dd>Desktop app and CLI.</dd></div></dl>
       <p class="links"><code class="cmd">open-harness plugins restore jira</code><a href="https://github.com/L1m-NguyenHai/Lim-Harness/tree/main/plugins/jira">Source code<span class="vh"> Jira Cloud</span></a></p>

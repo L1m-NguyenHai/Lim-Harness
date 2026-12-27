@@ -94,7 +94,7 @@ function measure() {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   tall = narrow.matches;
   cx = W / 2;
-  if (tall) { R = Math.max(W * 0.62, H * 0.5); cy = H - 104 - R; } else { R = Math.min(Math.max(W * 0.36, 410), 450); cy = H / 2; }
+  if (tall) { R = Math.max(W * 0.62, H * 0.5); cy = H - 104 - R; } else { R = Math.min(Math.max(W * 0.3, 330), 360); cy = H / 2; }
   const css = getComputedStyle(document.documentElement);
   for (const name of ["line", "muted", "strong", "accent", "accent-soft", "warm", "warm-text", "warm-soft", "bg"]) ink[name] = css.getPropertyValue(`--${name}`).trim();
 }

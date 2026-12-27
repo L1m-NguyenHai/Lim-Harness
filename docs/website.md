@@ -1,6 +1,6 @@
 # Website tải về
 
-Mã ở `site/`: một trang gồm phần tải về, plugin, riêng tư và cách cài, có bản tiếng Anh (`site/`) và tiếng Việt (`site/vi/`). Bản tải và plugin dùng chung một kiểu ô (`item()` trong script). Đây là HTML tĩnh, link tương đối, không gọi gì ra ngoài, nên chạy được trên GitHub Pages dưới `/Lim-Harness/` hoặc mở thẳng từ thư mục.
+Mã ở `site/`: một trang gồm phần tải về, plugin, riêng tư và cách cài, có bản tiếng Anh (`site/`) và tiếng Việt (`site/vi/`). Nội dung nằm trong một khung giữa rộng tối đa `--col` (1180px). Bản tải và plugin dùng chung một kiểu ô (`item()` trong script). Đây là HTML tĩnh, link tương đối, không gọi gì ra ngoài, nên chạy được trên GitHub Pages dưới `/Lim-Harness/` hoặc mở thẳng từ thư mục.
 
 ```powershell
 npm run build:site    # sinh lại HTML
