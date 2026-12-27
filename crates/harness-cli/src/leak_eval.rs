@@ -380,3 +380,36 @@ fn markdown(results: &[Vec<Outcome>], ner: bool) -> String {
     out
 }
 
+/// An ordinary memory, as either store saves it, must not stop an ordinary message: its id and
+/// content hash look like keys to the NER model (run with `LEAK_EVAL_NER=1` to include it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recalled_memory_does_not_stop_the_message() {
+    harness_privacy::network::isolate_for_tests();
+    let (shield, _) = shield();
+    let server = FakeModel::start();
+    let root = std::env::temp_dir().join(format!("oh-recall-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let ollama = Ollama::with_base(&server.base).unwrap();
+    let backend = Backend::Ollama(&ollama);
+    let id = "dc1b77a9-454a-4eaf-a0b4-f7b3f79e6ec3";
+    for path in [format!("LimMemory/facts/hop-khach-hang-thu-nam-{id}.md"), format!("lim-db/memories/{id}")] {
+        let hit = harness_memory::vault::VaultHit {
+            path,
+            title: "Họp khách hàng thứ Năm".into(),
+            excerpt: "Công việc / quyết định: Nhóm họp với khách vào 9 giờ sáng thứ Năm, gọi 0912 345 678 để xác nhận.".into(),
+            memory_id: Some(id.into()),
+            revision: Some("7ccf8af94f1bb5115a2999c9d7111d6df8cbc4c615079d292387f6b5d3189e3b".into()),
+        };
+        let turn = Turn { root: &root, model: "gpt-oss:120b-cloud", history: &[], prompt: "Soạn tin xin dời lịch họp sang 9 giờ sáng mai.", files: &[], build: false, tasks: &[], shield: Some((&shield, "recall")), memory: std::slice::from_ref(&hit), rules: "", agent: None };
+        let (tx, mut rx) = mpsc::channel(256);
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let result = generate(&backend, turn, tx).await;
+        let _ = drain.await;
+        result.unwrap();
+        let sent = server.take();
+        assert!(sent.contains("Nhóm họp với khách") && sent.contains("[PHONE_1]"), "{sent}");
+        assert!(!sent.contains("0912 345 678"), "{sent}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
