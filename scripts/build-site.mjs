@@ -13,8 +13,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const site = join(root, "site");
-export const REPO = "https://github.com/L1m-NguyenHai/Lim-Harness";
-export const PAGES = "https://l1m-nguyenhai.github.io/Lim-Harness/";
+export const REPO = "https://github.com/L1m-NguyenHai/Open-Harness";
+export const PAGES = "https://l1m-nguyenhai.github.io/Open-Harness/";
 /** The names the release workflow gives its files. */
 export const ASSETS = [
   "OpenHarness-Setup-x64.exe",
@@ -338,7 +338,7 @@ ${pluginSection(lang, t, base)}
       </ol>
       <h4>${t("From source", "Từ mã nguồn")}</h4>
       <p>${t("You need Node.js, Git, Rust, Visual Studio Build Tools and Strawberry Perl. The script tells you what is missing.", "Cần Node.js, Git, Rust, Visual Studio Build Tools và Strawberry Perl. Script sẽ báo máy còn thiếu gì.")}</p>
-      ${code(`git clone ${REPO}.git\ncd Lim-Harness\npowershell -NoProfile -ExecutionPolicy Bypass -File .\\start.ps1`)}
+      ${code(`git clone ${REPO}.git\ncd Open-Harness\npowershell -NoProfile -ExecutionPolicy Bypass -File .\\start.ps1`)}
     </div></details>
     <details class="fold" id="install-terminal"><summary><h3>Terminal</h3>${CARET}</summary><div class="steps">
       <ol>

@@ -15,8 +15,8 @@ Nguồn cài đặt: [Node.js](https://nodejs.org/), [Git](https://git-scm.com/d
 ## Clone và khởi động
 
 ```powershell
-git clone https://github.com/L1m-NguyenHai/Lim-Harness.git
-cd Lim-Harness
+git clone https://github.com/L1m-NguyenHai/Open-Harness.git
+cd Open-Harness
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
