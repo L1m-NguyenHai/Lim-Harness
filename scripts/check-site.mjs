@@ -63,7 +63,7 @@ for (const page of pages) {
       check(existsSync(target), `${name}: ${path} is not in the repository`);
       if (anchor && existsSync(target)) check([...text(target).matchAll(/^#+ (.+)$/gm)].some((m) => slug(m[1]) === anchor), `${name}: ${path} has no heading #${anchor}`);
     } else if (!/^https?:/.test(url)) {
-      check(!url.startsWith("/"), `${name}: ${url} is not relative, so it breaks under /Lim-Harness/`);
+      check(!url.startsWith("/"), `${name}: ${url} is not relative, so it breaks under /Open-Harness/`);
       const [path, hash] = url.replace(/\?[^#]*/, "").split("#");
       const target = path ? resolve(dirname(page), path) : page;
       check(existsSync(target) && statSync(target).isFile(), `${name}: ${url} does not exist`);

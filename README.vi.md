@@ -6,7 +6,7 @@
 
 **Trợ lý AI ưu tiên quyền riêng tư, chạy ngay trên máy Windows của bạn.**
 
-[![CI](https://github.com/L1m-NguyenHai/Lim-Harness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/L1m-NguyenHai/Lim-Harness/actions/workflows/ci.yml)
+[![CI](https://github.com/L1m-NguyenHai/Open-Harness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/L1m-NguyenHai/Open-Harness/actions/workflows/ci.yml)
 [![giấy phép MIT](https://img.shields.io/badge/license-MIT-4650d2)](LICENSE)
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-4650d2)
 ![Tauri 2, Rust, React](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React-4650d2)
@@ -49,8 +49,8 @@ Bạn cần Windows 10 hoặc 11 cùng với:
 - [Strawberry Perl](https://strawberryperl.com/), để build phần mã hoá database
 
 ```powershell
-git clone https://github.com/L1m-NguyenHai/Lim-Harness.git
-cd Lim-Harness
+git clone https://github.com/L1m-NguyenHai/Open-Harness.git
+cd Open-Harness
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 

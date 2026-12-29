@@ -131,7 +131,7 @@ jobs:
           open-harness --help lists every command. The program is not signed, so Windows may
           warn the first time; check SHA256SUMS.txt from the release page first.
 
-          Guide: https://github.com/L1m-NguyenHai/Lim-Harness/blob/v$VERSION/docs/cli.md
+          Guide: https://github.com/L1m-NguyenHai/Open-Harness/blob/v$VERSION/docs/cli.md
           EOF
           if grep -aqi 'vcruntime140' "$dir/open-harness.exe"; then
             echo "::error::the CLI needs the Visual C++ redistributable"
@@ -221,7 +221,7 @@ jobs:
           Whoever runs this server can technically read the chats kept on it. Tell the people
           who use it.
 
-          Guide: https://github.com/L1m-NguyenHai/Lim-Harness/blob/v$VERSION/docs/server.md
+          Guide: https://github.com/L1m-NguyenHai/Open-Harness/blob/v$VERSION/docs/server.md
           EOF
           if [[ $RUNNER_OS == Windows ]] && grep -aqi 'vcruntime140' "$dir/${{ matrix.exe }}"; then
             echo "::error::the server needs the Visual C++ redistributable"
