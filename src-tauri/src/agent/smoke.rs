@@ -53,6 +53,12 @@ pub fn agent_smoke(runtime: Arc<Runtime>, output: std::path::PathBuf) {
                 loop {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     let pending: Vec<String> = runtime.approvals.lock().map(|a| a.keys().cloned().collect()).unwrap_or_default();
+                    // Nobody is there to answer a question.
+                    if let Ok(mut questions) = runtime.questions.lock() {
+                        for (_, sender) in questions.drain() {
+                            let _ = sender.send(None);
+                        }
+                    }
                     for id in pending {
                         if let Some(sender) = runtime.approvals.lock().ok().and_then(|mut a| a.remove(&id)) {
                             let _ = sender.send(approve);

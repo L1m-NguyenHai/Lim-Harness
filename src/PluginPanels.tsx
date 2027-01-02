@@ -10,9 +10,10 @@ import type { PanelInfo } from "./panel-bridge";
 // `sandbox="allow-scripts"` so it has an opaque origin and no Tauri IPC. Messages both ways go
 // through postMessage; the app checks that a message comes from that panel's own frame.
 //
-// App → panel: {type: "harness:hello", id, theme}, {type: "harness:theme", theme},
+// App → panel: {type: "harness:hello", id, theme, language, file?}, {type: "harness:theme", theme},
 //   {type: "harness:turn", phase: "start" | "delta" | "end", text?}, {type: "harness:cue", cue},
 //   {type: "harness:file", key, data: ArrayBuffer | null, error?},
+//   ({type: "harness:clip"…} and {type: "harness:loaded"…}: see Characters.tsx),
 //   {type: "harness:code", language, code}, {type: "harness:saved", name, saved, error?}.
 // Panel → app: {type: "harness:ready"}, {type: "harness:pickFile", key, extensions},
 //   {type: "harness:loadFile", key}, {type: "harness:saveFile", name, data: base64}.
@@ -21,10 +22,12 @@ type Props = {
   panels: PanelInfo[];
   modes: Record<string, WindowMode>;
   theme: string;
+  /** The model file each panel plays: the chosen character's, else the panel's own. */
+  files: Record<string, string | undefined>;
   onMode: (id: string, mode: WindowMode) => void;
 };
 
-function Panel({ panel, mode, theme, zIndex, offset, onMode }: { panel: PanelInfo; mode: WindowMode; theme: string; zIndex: number; offset: number; onMode: (mode: WindowMode) => void }) {
+function Panel({ panel, mode, theme, file, zIndex, offset, onMode }: { panel: PanelInfo; mode: WindowMode; theme: string; file?: string; zIndex: number; offset: number; onMode: (mode: WindowMode) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
   const saving = useRef(false);
@@ -72,7 +75,7 @@ function Panel({ panel, mode, theme, zIndex, offset, onMode }: { panel: PanelInf
       if (!message || typeof message.type !== "string") return;
       if (message.type === "harness:ready") {
         ready.current = true;
-        post({ type: "harness:hello", id: panel.id, theme, language });
+        post({ type: "harness:hello", id: panel.id, theme, language, file });
         sendCode();
       } else if (message.type === "harness:pickFile" && typeof message.key === "string" && Array.isArray(message.extensions)) {
         const extensions = message.extensions.filter((item): item is string => typeof item === "string");
@@ -85,7 +88,7 @@ function Panel({ panel, mode, theme, zIndex, offset, onMode }: { panel: PanelInf
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [panel.id, theme]);
+  }, [panel.id, theme, file]);
 
   useEffect(() => subscribe((event) => {
     if (event.type === "cue") post({ type: "harness:cue", cue: event.cue });
@@ -104,13 +107,13 @@ function Panel({ panel, mode, theme, zIndex, offset, onMode }: { panel: PanelInf
   if (mode === "closed") return null;
   return <FloatingWindow id={`panel-${panel.id}`} title={tr(panel.title)} mode={mode} zIndex={zIndex} width={420} height={560} side="right" offset={offset}
     onFocus={() => undefined} onClose={() => onMode("closed")} onMinimize={() => onMode("minimized")}>
-    <iframe ref={frame} className="plugin-panel-frame" src={panel.url} title={tr(panel.title)}
+    <iframe key={file} ref={frame} className="plugin-panel-frame" src={panel.url} title={tr(panel.title)}
       sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" />
   </FloatingWindow>;
 }
 
 /** The open panels of enabled plugins. */
-export function PluginPanels({ panels, modes, theme, onMode }: Props) {
+export function PluginPanels({ panels, modes, theme, files, onMode }: Props) {
   return <>{panels.map((panel, index) =>
-    <Panel key={panel.id} panel={panel} mode={modes[panel.id] ?? "closed"} theme={theme} zIndex={150 + index} offset={24 * index} onMode={(mode) => onMode(panel.id, mode)} />)}</>;
+    <Panel key={panel.id} panel={panel} mode={modes[panel.id] ?? "closed"} theme={theme} file={files[panel.id]} zIndex={150 + index} offset={24 * index} onMode={(mode) => onMode(panel.id, mode)} />)}</>;
 }

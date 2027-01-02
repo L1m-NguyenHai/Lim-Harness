@@ -324,8 +324,8 @@ mod tests {
     #[test]
     fn code_agent_has_its_tools_rules_and_limits() {
         let code = by_id("code");
-        assert_eq!(names(code.tools(false, true, false, false)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
-        assert_eq!(names(code.tools(true, true, false, false)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command"]);
+        assert_eq!(names(code.tools(false, true, false, false)), ["current_time", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command", "background_job", "update_todos", "ask_user"]);
+        assert_eq!(names(code.tools(true, true, false, false)), ["current_time", "web_search", "fetch_url", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command", "background_job", "update_todos", "ask_user"]);
         assert!(!code.guards && !code.extract_memory);
         assert_eq!((code.max_rounds, code.turn_limit.as_secs()), (25, 1800), "qwen3.5:4b wrote the GREEN LEAF page (3 files) in 1120 s on 10/12");
         let agent = by_id("agent");

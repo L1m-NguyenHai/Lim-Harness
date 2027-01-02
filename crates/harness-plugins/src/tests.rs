@@ -77,12 +77,14 @@ fn panels_serve_only_their_package_files_while_enabled() {
     write_plugin(&plugin, with_panel, "export {};");
     std::fs::write(plugin.join("panel.html"), "<p>hi</p>").unwrap();
     std::fs::write(plugin.join("model.vrm"), "glb").unwrap();
+    std::fs::write(plugin.join("notes.txt"), "x").unwrap();
     let panels = host.panels();
     assert_eq!(panels.len(), 1);
     assert_eq!((panels[0].0.as_str(), panels[0].1.cues.as_slice()), ("avatar", &["happy".to_string()][..]));
     let (bytes, mime) = host.panel_file("avatar", "panel.html").unwrap();
     assert_eq!((bytes.as_slice(), mime), (&b"<p>hi</p>"[..], "text/html; charset=utf-8"));
-    for path in ["../avatar/panel.html", "model.vrm", "plugin.json/../panel.html", "missing.js"] {
+    assert_eq!(host.panel_file("avatar", "model.vrm").unwrap().1, "model/gltf-binary");
+    for path in ["../avatar/panel.html", "notes.txt", "plugin.json/../panel.html", "missing.js"] {
         assert!(host.panel_file("avatar", path).is_err(), "{path} should not be served");
     }
     // Picked files are remembered per plugin and key.
@@ -183,7 +185,7 @@ fn bundled_plugins_meet_the_shipping_rules() {
         // The same checks as `plugins validate`: size, icon, module loads, exports.
         let dir = temp();
         std::fs::create_dir_all(&dir.0).unwrap();
-        for (path, text) in [("plugin.json", bundled.manifest), ("main.js", bundled.source), ("icon.svg", bundled.icon)].iter().chain(bundled.files) {
+        for (path, text) in [("plugin.json", bundled.manifest.as_bytes()), ("main.js", bundled.source.as_bytes()), ("icon.svg", bundled.icon.as_bytes())].iter().chain(bundled.files) {
             std::fs::write(dir.0.join(path), text).unwrap();
         }
         let m = kit::inspect(&dir.0).unwrap_or_else(|e| panic!("{id}: {e}")).manifest;

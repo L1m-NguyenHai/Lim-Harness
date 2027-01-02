@@ -52,8 +52,10 @@ pub fn code_continuation(steps: &[serde_json::Value], root: &std::path::Path) ->
             })
         })
         .collect();
+    let left = tool::todos::unfinished(steps);
+    let left = if left.is_empty() { String::new() } else { format!("\nViệc còn lại trong danh sách: {}", left.join("; ")) };
     let done = if done.is_empty() { "- (chưa có bước nào)".to_string() } else { done.join("\n") };
-    format!("(Nhắc từ hệ thống) Lượt trước dừng giữa chừng vì hết giới hạn output. Các bước đã làm:\n{done}\n\n{}\n\nTiếp tục phần việc còn lại bằng công cụ: ghi hoặc sửa tệp bằng write_file/edit (mỗi tệp một lần gọi, tệp lớn thì chia nhỏ), không viết mã vào câu trả lời. Xong thì tóm tắt ngắn.", tool::code::tree(root, 2, 100))
+    format!("(Nhắc từ hệ thống) Lượt trước dừng giữa chừng vì hết giới hạn output. Các bước đã làm:\n{done}{left}\n\n{}\n\nTiếp tục phần việc còn lại bằng công cụ: ghi hoặc sửa tệp bằng write_file/edit (mỗi tệp một lần gọi, tệp lớn thì chia nhỏ), không viết mã vào câu trả lời. Xong thì tóm tắt ngắn.", tool::code::tree(root, 2, 100))
 }
 
 pub const FORMAT_REMINDER: &str = "(Nhắc từ hệ thống) Lời gọi công cụ vừa rồi sai định dạng nên không chạy được. Gọi lại công cụ đó, với tham số là JSON hợp lệ.";
@@ -97,3 +99,5 @@ pub use tools_impl::*;
 mod tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod training;

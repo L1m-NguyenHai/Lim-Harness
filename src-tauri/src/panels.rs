@@ -104,16 +104,33 @@ pub fn protocol(request: &http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
     }
 }
 
+/// What a panel with cues asks of the model.
+///
+/// Asked for at the end: a small model that must name the feeling before it wrote anything picks
+/// almost at random (11 of 30 fitting, against 27 of 30 this way, qwen3.5 9B).
+pub(crate) fn feeling_prompt(title: &str, cues: &[String], hint: &str) -> String {
+    let words = cues.iter().map(|cue| format!("[{cue}]")).collect::<Vec<_>>().join(", ");
+    let text = format!("{title} đang hiển thị cùng câu trả lời. Trả lời bình thường, rồi kết thúc câu trả lời bằng đúng một thẻ trong {words}. Người dùng không thấy thẻ; không giải thích thẻ, không bịa thẻ khác, không đặt thẻ trong khối mã.");
+    if hint.is_empty() { text } else { format!("{text} {hint}") }
+}
+
 /// The model's instructions for the cues of the open panels; empty when none is open.
 pub fn cue_prompt() -> String {
     let open = open_panels().lock().map(|open| open.clone()).unwrap_or_default();
-    if open.is_empty() {
+    let character = crate::characters::active();
+    if open.is_empty() && character.is_none() {
         return String::new();
     }
-    let Some(host) = host() else { return String::new() };
     let mut parts = Vec::new();
-    for (id, panel) in host.panels() {
-        if !open.contains(&id) {
+    let mut playing = None;
+    if let Some(character) = character {
+        parts.push(character.prompt());
+        playing = character.panel;
+    }
+    let panels = host().map(|host| host.panels()).unwrap_or_default();
+    for (id, panel) in panels {
+        // The chosen character acts next to each answer, with or without its window.
+        if !open.contains(&id) && playing.as_deref() != Some(id.as_str()) {
             continue;
         }
         let hint = panel.cue_hint.trim();
@@ -124,12 +141,7 @@ pub fn cue_prompt() -> String {
             }
             continue;
         }
-        let words = panel.cues.iter().map(|cue| format!("[{cue}]")).collect::<Vec<_>>().join(", ");
-        let mut text = format!("{} đang hiển thị cùng câu trả lời. Bạn có thể chèn thẻ {words} vào câu trả lời, ngay trước câu liên quan; người dùng không thấy thẻ. Chỉ dùng thẻ trong danh sách, không giải thích thẻ, không đặt thẻ trong khối mã.", panel.title);
-        if !hint.is_empty() {
-            text.push(' ');
-            text.push_str(hint);
-        }
+        let text = feeling_prompt(&panel.title, &panel.cues, hint);
         parts.push(text);
     }
     parts.join("\n")
@@ -151,7 +163,7 @@ pub async fn plugin_panels(window: Webview) -> Result<Vec<Value>, String> {
     tokio::task::spawn_blocking(move || {
         host.panels()
             .into_iter()
-            .map(|(id, panel)| json!({"id": id, "title": panel.title, "cues": panel.cues, "languages": panel.languages, "url": format!("{}/{}/{}", base(), id, panel.entry)}))
+            .map(|(id, panel)| json!({"id": id, "title": panel.title, "cues": panel.cues, "languages": panel.languages, "character": panel.character, "url": format!("{}/{}/{}", base(), id, panel.entry)}))
             .collect()
     })
     .await
@@ -193,7 +205,7 @@ fn read_picked(path: &PathBuf) -> Result<Vec<u8>, String> {
 pub async fn plugin_panel_pick(window: Webview, id: String, key: String, extensions: Vec<String>) -> Result<Response, String> {
     main_only(&window)?;
     harness_plugins::panel_key(&key)?;
-    if extensions.is_empty() || extensions.len() > 8 || extensions.iter().any(|e| e.is_empty() || e.len() > 8 || !e.bytes().all(|b| b.is_ascii_alphanumeric())) {
+    if !harness_plugins::manifest::picked_extensions(&extensions) {
         return Err("Panel cần 1 đến 8 đuôi tệp, chỉ chữ và số.".into());
     }
     let host = has_panel(&id)?;

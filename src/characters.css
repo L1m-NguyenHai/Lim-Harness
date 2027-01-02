@@ -1,0 +1,45 @@
+/* Characters: the clip next to an answer, and the "Nhân vật" window. */
+.character-clip { display: block; width: 112px; aspect-ratio: 1; flex-shrink: 0; background-repeat: no-repeat; background-size: 600% 400%; background-position: 0 0; }
+/* The picture has 6 × 4 frames: the columns pass once per row, the rows once per loop. */
+.character-clip.live { animation: clip-columns .5s steps(6, jump-none) infinite, clip-rows 2s steps(4, jump-none) infinite; }
+@keyframes clip-columns { from { background-position-x: 0; } to { background-position-x: 100%; } }
+@keyframes clip-rows { from { background-position-y: 0; } to { background-position-y: 100%; } }
+@media (prefers-reduced-motion: reduce) { .character-clip.live { animation: none; } }
+.clip-studio { position: fixed; left: -640px; top: 0; width: 320px; height: 320px; border: 0; pointer-events: none; }
+
+.character-face { position: relative; display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; overflow: hidden; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+/* The face sits a little above the middle of the picture. */
+.character-face .character-clip { position: absolute; left: 50%; top: 50%; width: 220%; transform: translate(-50%, -40%); }
+.message-avatar .character-face { width: 26px; height: 26px; border-radius: 7px; }
+.message-character { display: flex; margin: -4px 0 4px; }
+.message-character .character-clip { width: 72px; }
+.message-character .character-clip.live { width: 144px; }
+.message-author strong { color: var(--text); font-weight: 600; }
+.welcome .character-clip { width: 200px; margin: 0 auto; }
+.welcome .character-greeting { color: var(--text); font-size: 16px; overflow-wrap: anywhere; }
+
+.characters { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; align-items: start; }
+.character-list { display: grid; gap: 4px; }
+.character-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.character-item > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.character-item > svg { flex-shrink: 0; color: var(--accent); }
+.character-item:hover, .character-item.open { background: var(--hover); }
+.character-add { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; }
+.character-empty { display: grid; justify-items: start; gap: 10px; padding: 8px 0; }
+.character-empty h2 { margin: 0; font-size: 16px; }
+.character-empty p { margin: 0; max-width: 52ch; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.character-form { display: grid; gap: 14px; }
+.character-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 500; }
+.character-form small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.character-form :is(input, textarea, select) { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--composer-border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; }
+.character-form textarea { resize: vertical; }
+.character-model { display: grid; justify-items: start; gap: 6px; }
+.character-model .secondary-button { display: inline-flex; align-items: center; gap: 6px; }
+.character-feelings { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.character-feelings figure { display: grid; justify-items: center; gap: 2px; margin: 0; padding: 6px 4px; border-radius: 8px; background: var(--hover); }
+.character-feelings .character-clip { width: 100%; max-width: 120px; }
+.character-feelings figcaption { color: var(--muted); font-size: 12px; }
+.character-status { margin: 0; color: var(--muted); font-size: 13px; }
+.character-error { margin: 0; color: var(--ochre); font-size: 13px; overflow-wrap: anywhere; }
+.character-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 640px) { .characters { grid-template-columns: minmax(0, 1fr); } }

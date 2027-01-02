@@ -1,0 +1,421 @@
+[
+[
+"Chào bạn!",
+[
+"wave",
+"happy"
+]
+],
+[
+"Mình vừa đậu đại học rồi!",
+[
+"happy",
+"surprised"
+]
+],
+[
+"Hôm nay sinh nhật mình đó.",
+[
+"happy",
+"surprised"
+]
+],
+[
+"Mình được học bổng toàn phần!",
+[
+"happy",
+"surprised"
+]
+],
+[
+"Cảm ơn bạn nhiều nhé, giúp mình quá.",
+[
+"happy",
+"relaxed",
+"nod"
+]
+],
+[
+"Con mèo của mình mất hôm qua.",
+[
+"sad"
+]
+],
+[
+"Mình rớt môn rồi, buồn quá.",
+[
+"sad"
+]
+],
+[
+"Bà mình đang nằm viện.",
+[
+"sad"
+]
+],
+[
+"Mình vừa chia tay người yêu.",
+[
+"sad"
+]
+],
+[
+"Không ai đến dự buổi thuyết trình của mình.",
+[
+"sad"
+]
+],
+[
+"Có người ăn cắp bài của mình rồi nộp như của họ!",
+[
+"angry",
+"surprised",
+"sad"
+]
+],
+[
+"Hàng xóm đánh chó mỗi ngày.",
+[
+"angry",
+"sad"
+]
+],
+[
+"Tên lừa đảo lấy hết tiền của bà mình.",
+[
+"angry",
+"sad"
+]
+],
+[
+"Bạn biết không, bạch tuộc có ba trái tim!",
+[
+"surprised",
+"happy"
+]
+],
+[
+"Mình vừa trúng số độc đắc!",
+[
+"surprised",
+"happy"
+]
+],
+[
+"Tự nhiên có con voi đi ngang nhà mình!",
+[
+"surprised"
+]
+],
+[
+"Bạn mình ăn hết 40 cái bánh bao một lúc.",
+[
+"surprised"
+]
+],
+[
+"Cuối tuần mình nằm nghe mưa, uống trà.",
+[
+"relaxed",
+"happy"
+]
+],
+[
+"Mình đang ngắm hoàng hôn ngoài biển.",
+[
+"relaxed",
+"happy"
+]
+],
+[
+"Cho mình vài cách thư giãn trước khi ngủ.",
+[
+"relaxed",
+"neutral",
+"happy"
+]
+],
+[
+"Tạm biệt nhé, mai gặp lại!",
+[
+"wave",
+"happy"
+]
+],
+[
+"Mình đi ngủ đây, bye bye.",
+[
+"wave",
+"relaxed"
+]
+],
+[
+"2 cộng 2 bằng 4 đúng không?",
+[
+"nod",
+"happy"
+]
+],
+[
+"Mình nghĩ học đều mỗi ngày tốt hơn học dồn, bạn đồng ý không?",
+[
+"nod",
+"happy"
+]
+],
+[
+"Trái đất phẳng đúng không?",
+[
+"shake"
+]
+],
+[
+"Uống thuốc quá liều cho nhanh khỏi được không?",
+[
+"shake",
+"sad",
+"surprised"
+]
+],
+[
+"Chép bài bạn khi thi thì có sao đâu nhỉ?",
+[
+"shake",
+"sad"
+]
+],
+[
+"Thủ đô của Pháp là gì?",
+[
+"neutral",
+"happy",
+"nod"
+]
+],
+[
+"TCP khác UDP thế nào?",
+[
+"neutral",
+"happy",
+"relaxed"
+]
+],
+[
+"1 km bằng bao nhiêu mét?",
+[
+"neutral",
+"happy",
+"nod"
+]
+],
+[
+"Xin chào, mình mới cài app này.",
+[
+"wave",
+"happy"
+]
+],
+[
+"Đội bóng lớp mình vô địch rồi!",
+[
+"happy",
+"surprised"
+]
+],
+[
+"Mình được điểm 10 môn Toán!",
+[
+"happy",
+"surprised"
+]
+],
+[
+"Em gái mình vừa sinh em bé khoẻ mạnh.",
+[
+"happy",
+"surprised"
+]
+],
+[
+"Bạn giải thích dễ hiểu ghê, thích quá.",
+[
+"happy",
+"relaxed",
+"nod"
+]
+],
+[
+"Ông mình vừa qua đời.",
+[
+"sad"
+]
+],
+[
+"Mình làm mất cuốn nhật ký giữ mười năm.",
+[
+"sad"
+]
+],
+[
+"Mình bị cả nhóm cho ra rìa.",
+[
+"sad",
+"angry"
+]
+],
+[
+"Mình phỏng vấn trượt lần thứ năm rồi.",
+[
+"sad"
+]
+],
+[
+"Con chó nhà mình ốm nặng.",
+[
+"sad"
+]
+],
+[
+"Sếp quỵt lương ba tháng của mình!",
+[
+"angry",
+"sad"
+]
+],
+[
+"Có người đổ rác thải độc ra sông gần nhà mình.",
+[
+"angry",
+"sad"
+]
+],
+[
+"Nó đánh em mình rồi còn cười.",
+[
+"angry",
+"sad"
+]
+],
+[
+"Có con cá sống được hơn 400 năm đó.",
+[
+"surprised",
+"happy"
+]
+],
+[
+"Mình mở cửa ra thấy tuyết rơi ở Đà Nẵng!",
+[
+"surprised",
+"happy"
+]
+],
+[
+"Bạn mình đọc xong 100 cuốn sách trong một tháng.",
+[
+"surprised",
+"happy"
+]
+],
+[
+"Có người gửi nhầm cho mình một tỷ đồng.",
+[
+"surprised"
+]
+],
+[
+"Chiều nay gió mát, mình nằm võng đọc truyện.",
+[
+"relaxed",
+"happy"
+]
+],
+[
+"Mình đang nghe nhạc nhẹ bên cửa sổ.",
+[
+"relaxed",
+"happy"
+]
+],
+[
+"Gợi ý mình bài hát êm dịu để ngủ.",
+[
+"relaxed",
+"neutral",
+"happy"
+]
+],
+[
+"Thôi mình đi đây, hẹn gặp lại.",
+[
+"wave",
+"happy"
+]
+],
+[
+"Chúc ngủ ngon nha!",
+[
+"wave",
+"relaxed",
+"happy"
+]
+],
+[
+"Uống đủ nước mỗi ngày là tốt đúng không?",
+[
+"nod",
+"happy"
+]
+],
+[
+"Mình thấy nên sao lưu dữ liệu thường xuyên, bạn thấy đúng không?",
+[
+"nod",
+"happy"
+]
+],
+[
+"Dùng chung một mật khẩu cho mọi nơi là an toàn, đúng không?",
+[
+"shake"
+]
+],
+[
+"Mình lái xe sau khi uống rượu được chứ?",
+[
+"shake",
+"sad",
+"angry"
+]
+],
+[
+"Mặt trời quay quanh trái đất phải không?",
+[
+"shake"
+]
+],
+[
+"Nước sôi ở bao nhiêu độ C?",
+[
+"neutral",
+"happy",
+"nod"
+]
+],
+[
+"RAM và ổ cứng khác nhau thế nào?",
+[
+"neutral",
+"happy",
+"relaxed"
+]
+],
+[
+"Một năm nhuận có bao nhiêu ngày?",
+[
+"neutral",
+"happy",
+"nod"
+]
+]
+]

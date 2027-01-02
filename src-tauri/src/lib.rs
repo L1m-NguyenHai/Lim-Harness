@@ -2,6 +2,7 @@ mod agent;
 mod airllm;
 mod browser;
 mod catalog;
+mod characters;
 mod chatgpt;
 mod cookbook;
 mod documents;
@@ -73,6 +74,7 @@ pub fn run() {
             };
             std::fs::create_dir_all(&directory)?;
             webext::start(app.handle().clone(), &directory);
+            characters::init(&directory);
             let store = storage::Store::open(&directory.join("harness.sqlite3"))
                 .map_err(std::io::Error::other)?;
             app.manage(chatgpt::ChatGpt::new(&store));
@@ -126,6 +128,10 @@ pub fn run() {
             plugins::plugin_listen_start,
             plugins::plugin_listen_stop,
             plugins::plugin_listen_status,
+            characters::character_list,
+            characters::character_save,
+            characters::character_remove,
+            characters::character_select,
             panels::plugin_panels,
             panels::plugin_panel_open,
             panels::plugin_panel_pick,
@@ -197,6 +203,9 @@ pub fn run() {
             runtime::start_turn,
             runtime::continue_turn,
             runtime::resolve_approval,
+            runtime::answer_question,
+            agent::tool::jobs::background_jobs,
+            agent::tool::jobs::background_stop,
             runtime::compact_session,
             runtime::model_context,
             runtime::cancel_turn,
@@ -228,6 +237,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 airllm::airllm_stop();
                 searxng::stop();
+                agent::tool::jobs::stop_all();
                 plugins::stop_listeners();
                 plugins::stop_servers();
             }

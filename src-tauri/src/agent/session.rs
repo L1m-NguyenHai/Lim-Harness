@@ -86,6 +86,9 @@ impl Drop for PendingApproval<'_> {
         if let Ok(mut approvals) = self.runtime.approvals.lock() {
             approvals.remove(self.id);
         }
+        if let Ok(mut questions) = self.runtime.questions.lock() {
+            questions.remove(self.id);
+        }
         if let Ok(mut wait) = self.runtime.approval_wait.lock() {
             let entry = wait.entry(self.run.to_string()).or_default();
             if let Some(since) = entry.1.take() {
@@ -111,6 +114,21 @@ async fn person_allows(runtime: &Runtime, run: &str, entry: &mut Value, mut show
         entry["expired"] = json!(true);
     }
     Ok(matches!(answer, Ok(Ok(true))))
+}
+
+/// Shows `entry` as a question and waits for the person's words; None: skipped or not answered.
+async fn person_answers(runtime: &Runtime, run: &str, entry: &mut Value, mut show: impl FnMut(&Value)) -> Result<Option<String>, String> {
+    let id = entry["id"].as_str().unwrap_or_default().to_string();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    runtime.questions.lock().map_err(|_| "Runtime không khả dụng")?.insert(id.clone(), sender);
+    entry["status"] = json!("waiting");
+    entry["approvalId"] = json!(id);
+    show(entry);
+    let pending = PendingApproval::new(runtime, &id, run);
+    let answer = tokio::time::timeout(Duration::from_secs(240), receiver).await;
+    drop(pending);
+    entry.as_object_mut().map(|o| o.remove("approvalId"));
+    Ok(answer.ok().and_then(Result::ok).flatten())
 }
 
 /// What the model is told about a step that was not allowed.
@@ -736,6 +754,11 @@ pub(crate) async fn run_turn(
             } else {
                 effect
             };
+            // These only touch the chat and commands the person already allowed.
+            let effect = if effect == Effect::Ask && matches!(tool.as_str(), "update_todos" | "ask_user" | "background_job") { Effect::Allow } else { effect };
+            if tool == "ask_user" && blocked.is_none() && turn.steps.iter().filter(|s| s["tool"] == "ask_user" && s["status"] == "done").count() >= crate::agent::tool::ask::MOST {
+                blocked = Some(format!("Đã hỏi {} câu trong lượt này. Tự chọn cách an toàn nhất, làm tiếp và nói rõ đã chọn gì.", crate::agent::tool::ask::MOST));
+            }
             if effect == Effect::Deny && blocked.is_none() {
                 blocked = Some("Thao tác này bị chặn theo luật quyền.".into());
             }
@@ -775,6 +798,13 @@ pub(crate) async fn run_turn(
                 }
                 turn.force_answer = true;
                 ("denied", refusal(&entry).to_string())
+            } else if tool == "ask_user" {
+                let answer = person_answers(runtime, run, &mut entry, |step| {
+                    turn.steps[index] = step.clone();
+                    turn.emit(json!({"type":"agent_step","step":step}));
+                })
+                .await?;
+                ("done", crate::agent::tool::ask::told(answer.as_deref()))
             } else {
                 entry["status"] = json!("running");
                 turn.emit(json!({"type":"agent_step","step":entry}));
@@ -990,10 +1020,36 @@ mod tests {
         }
     }
 
+    /// The person's words reach the turn; skipped is no answer, and nothing is left waiting.
+    #[test]
+    fn a_question_waits_for_the_persons_words() {
+        let dir = std::env::temp_dir().join(format!("lim-ask-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = Runtime::new(crate::storage::Store::open(&dir.join("t.sqlite3")).unwrap()).unwrap();
+        for given in [Some("SQLite".to_string()), None] {
+            let mut entry = json!({"id": "q", "tool": "ask_user", "status": "running"});
+            let mut shown = Value::Null;
+            let answer = tauri::async_runtime::block_on(async {
+                let reply = async {
+                    loop {
+                        if let Some(sender) = runtime.questions.lock().unwrap().remove("q") {
+                            return sender.send(given.clone()).unwrap();
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                };
+                tokio::join!(person_answers(&runtime, "r", &mut entry, |step| shown = step.clone()), reply).0
+            }).unwrap();
+            assert_eq!(answer, given);
+            assert_eq!((shown["status"].as_str(), shown["approvalId"].as_str()), (Some("waiting"), Some("q")));
+            assert!(entry.get("approvalId").is_none() && runtime.questions.lock().unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn guards_follow_agent() {
         assert_eq!(crate::agent::guards::all(&by_id("chat")).len(), 2, "chat keeps the universal checks");
         assert_eq!(crate::agent::guards::all(&by_id("agent")).len(), 6);
-        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 5, "duplicate, grounding, read_first, code_in_files, act_first");
+        assert_eq!(crate::agent::guards::all(&by_id("code")).len(), 6, "duplicate, grounding, read_first, code_in_files, act_first, todos");
     }
 }

@@ -39,7 +39,7 @@ async fn tail(reader: Option<impl AsyncRead + Unpin>, cap: usize) -> (Vec<u8>, b
     (kept, cut)
 }
 
-fn text(bytes: &[u8], cut: bool) -> String {
+pub(super) fn text(bytes: &[u8], cut: bool) -> String {
     let text = String::from_utf8_lossy(bytes);
     // A cut may split the first character.
     let text = text.trim_start_matches('\u{FFFD}').trim_end();
@@ -50,12 +50,12 @@ fn text(bytes: &[u8], cut: bool) -> String {
 /// turn limit). The job ends every process in it (KILL_ON_JOB_CLOSE); Python from the Microsoft
 /// Store starts its real process outside the job (measured 10/12), so the tree under the command
 /// is also ended by parent link (`taskkill /T`).
-struct Processes {
+pub(super) struct Processes {
     #[cfg(windows)]
     job: Option<isize>,
     pid: Option<u32>,
     /// The command ended by itself: its pid may be reused, so the tree is not killed.
-    ended: bool,
+    pub(super) ended: bool,
 }
 
 impl Processes {
@@ -86,8 +86,9 @@ impl Drop for Processes {
     }
 }
 
-/// Commands that start a server and never end on their own: run, they only hang until the
-/// timeout (qwen3.5:4b ran python -m http.server three times in one turn).
+/// Commands that start a server and never end on their own: they run in the background, where
+/// before they only hung until the timeout (qwen3.5:4b ran python -m http.server three times in
+/// one turn).
 fn starts_server(command: &str) -> bool {
     static SERVER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SERVER.get_or_init(|| regex::Regex::new(r"(?i)\bhttp\.server\b|SimpleHTTPServer|\b(npm|yarn|pnpm)\s+(run\s+)?(dev|start|serve|preview)\b|\bnpx\s+(serve|http-server|live-server)\b|\bnpx\s+vite(\s+(dev|serve|preview)\b|\s*$)|(^|[\s;&|])(live-server|http-server)\b|\bphp\s+-S\b|\bflask\s+run\b|\buvicorn\b|manage\.py\s+runserver").unwrap())
@@ -95,7 +96,7 @@ fn starts_server(command: &str) -> bool {
 }
 
 /// PowerShell started with -EncodedCommand reports its own errors as CLIXML; the model gets the text.
-fn plain_stderr(err: &str) -> String {
+pub(super) fn plain_stderr(err: &str) -> String {
     static RECORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static CHAR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     if !err.contains("<S S=\"Error\">") {
@@ -108,9 +109,8 @@ fn plain_stderr(err: &str) -> String {
     text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&").replace("\r\n", "\n")
 }
 
-/// Runs `command` with PowerShell in `root`: stdin closed, UTF-8 output, at most `timeout`.
-/// Returns the exit code with the end of stdout and stderr (each within `cap` bytes).
-pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, cap: usize) -> Result<String, String> {
+/// Starts `command` with PowerShell in `root`: stdin closed, UTF-8 output.
+pub(super) fn spawn(root: &Path, command: &str) -> Result<(tokio::process::Child, Processes), String> {
     use base64::Engine;
     let script = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'\n{command}");
     // -EncodedCommand (UTF-16LE, base64) avoids every quoting problem of the command line.
@@ -120,19 +120,28 @@ pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, c
         .current_dir(root)
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")
+        // A background command is read while it runs.
+        .env("PYTHONUNBUFFERED", "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
     process.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let mut child = process.spawn().map_err(|e| format!("Không chạy được PowerShell: {e}"))?;
-    let mut processes = Processes {
+    let child = process.spawn().map_err(|e| format!("Không chạy được PowerShell: {e}"))?;
+    let processes = Processes {
         #[cfg(windows)]
         job: crate::searxng::job::create().filter(|job| child.id().is_some_and(|pid| crate::searxng::job::assign(*job, pid))),
         pid: child.id(),
         ended: false,
     };
+    Ok((child, processes))
+}
+
+/// Runs `command` for at most `timeout`. Returns the exit code with the end of stdout and stderr
+/// (each within `cap` bytes).
+pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, cap: usize) -> Result<String, String> {
+    let (mut child, mut processes) = spawn(root, command)?;
     // The output is read apart from the wait, so a command stopped at its timeout still returns
     // what it printed.
     let readers = (tokio::spawn(tail(child.stdout.take(), cap)), tokio::spawn(tail(child.stderr.take(), cap)));
@@ -172,7 +181,7 @@ pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, c
         body.push_str(&err);
     }
     let Ok(status) = status else {
-        return Err(format!("Lệnh bị dừng sau {} giây. Lệnh chạy liên tục (máy chủ, chế độ theo dõi) thì đừng chạy lại; nói người dùng tự chạy.{body}", timeout.as_secs()));
+        return Err(format!("Lệnh bị dừng sau {} giây. Đừng chạy lại y như vậy: lệnh chạy liên tục (máy chủ, chế độ theo dõi) hoặc chạy lâu thì đặt background=true.{body}", timeout.as_secs()));
     };
     let code = status.map_err(|e| format!("Không chờ được lệnh: {e}"))?.code().map_or("?".to_string(), |c| c.to_string());
     Ok(format!("Mã thoát: {code}{body}"))
@@ -180,14 +189,18 @@ pub(crate) async fn run_command(root: &Path, command: &str, timeout: Duration, c
 
 pub(crate) struct Shell;
 
+fn in_background(args: &Value) -> bool {
+    args["background"] == true || args["background"] == "true" || starts_server(arg(args, "command"))
+}
+
 impl Tool for Shell {
     fn name(&self) -> &'static str { "run_command" }
     fn spec(&self) -> Value {
-        function("run_command", "Chạy một lệnh PowerShell trong thư mục dự án, ví dụ python -m unittest, python app.py, npm test, cargo test; trả về mã thoát và kết quả. Cần người dùng cho phép.",
-            json!({"command":{"type":"string","description":"Lệnh cần chạy, ví dụ python -m unittest"},"timeout":{"type":"integer","description":"Giới hạn giây (mặc định 60, tối đa 300)"}}),
+        function("run_command", "Chạy một lệnh PowerShell trong thư mục dự án, ví dụ python -m unittest, python app.py, npm test, cargo test; trả về mã thoát và kết quả. Máy chủ hoặc lệnh chạy lâu thì đặt background=true. Cần người dùng cho phép.",
+            json!({"command":{"type":"string","description":"Lệnh cần chạy, ví dụ python -m unittest"},"timeout":{"type":"integer","description":"Giới hạn giây (mặc định 60, tối đa 300)"},"background":{"type":"boolean","description":"true: để lệnh chạy nền và làm tiếp việc khác"}}),
             &["command"])
     }
-    fn title(&self, args: &Value) -> String { format!("Chạy lệnh: {}", arg(args, "command")) }
+    fn title(&self, args: &Value) -> String { format!("{}: {}", if in_background(args) { "Chạy nền" } else { "Chạy lệnh" }, arg(args, "command")) }
     fn permission(&self, _args: &Value) -> &'static str { "shell" }
     fn resource(&self, args: &Value) -> String { arg(args, "command").to_string() }
     fn offered(&self, agent: &str, _web: bool, workspace: bool) -> bool { agent == "code" && workspace }
@@ -203,10 +216,7 @@ impl Tool for Shell {
         if !command.contains(char::is_whitespace) && !runnable && crate::agent::workspace_path(root, "read_file", command).is_ok() {
             return Err(format!("{command} là tệp, không phải lệnh. Muốn xem nội dung thì dùng read_file với path=\"{command}\"; muốn chạy script Python thì dùng lệnh python {command}."));
         }
-        if starts_server(command) {
-            return Err(format!("{command} mở một máy chủ chạy liên tục nên Lim không chạy lệnh này (nó chỉ treo tới hết giờ). Trang tĩnh HTML/CSS/JS không cần máy chủ: người dùng mở thẳng index.html trong trình duyệt. Nếu thật sự cần máy chủ, hãy dừng và nói người dùng tự chạy lệnh này."));
-        }
-        let mut card = json!({"cwd": root.display().to_string()});
+        let mut card = json!({"cwd": root.display().to_string(), "background": in_background(args)});
         if reaches_outside(command) {
             card["warning"] = json!(WARNING);
         }
@@ -215,6 +225,9 @@ impl Tool for Shell {
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolContext<'a>) -> ToolFuture<'a> {
         Box::pin(async move {
             let root = ctx.workspace.ok_or("Chọn thư mục làm việc trong Cài đặt.")?;
+            if in_background(args) {
+                return jobs::start(root, arg(args, "command"), ctx.cap).await;
+            }
             let seconds = args["timeout"].as_u64().unwrap_or(60).clamp(1, 300);
             run_command(root, arg(args, "command"), Duration::from_secs(seconds), ctx.cap).await
         })
@@ -295,7 +308,7 @@ mod tests {
         let started = Instant::now();
         let error = command(&root, server, secs(4), 4000).unwrap_err();
         assert!(error.contains("dừng sau 4 giây") && error.contains("đã chạy tới đây") && started.elapsed() < secs(12), "{error} {:?}", started.elapsed());
-        assert!(error.contains("đừng chạy lại"), "a command that never ends is not retried: {error}");
+        assert!(error.contains("Đừng chạy lại") && error.contains("background=true"), "a command that never ends is not retried: {error}");
         std::thread::sleep(Duration::from_millis(500));
         assert!(!alive(read_pid(&root)), "python still running after the timeout");
         std::fs::remove_file(root.join("pid.txt")).unwrap();
@@ -306,14 +319,15 @@ mod tests {
     }
 
     #[test]
-    fn servers_are_refused_before_asking() {
+    fn servers_run_in_the_background() {
         let (base, root) = workspace();
         for server in ["python -m http.server 8000", "python3 -m http.server", "npm run dev", "npm start", "npx serve .", "npx http-server -p 8080", "live-server", "php -S localhost:8000", "flask run", "uvicorn main:app --reload", "npx vite"] {
-            let error = Shell.prepare(&json!({"command": server}), Some(&root)).unwrap_err();
-            assert!(error.contains("máy chủ") && error.contains("index.html"), "{server}: {error}");
+            let args = json!({"command": server});
+            assert_eq!(Shell.prepare(&args, Some(&root)).unwrap()["background"], true, "{server}");
+            assert!(Shell.title(&args).starts_with("Chạy nền: "), "the card says so: {server}");
         }
         for ok in ["python -m unittest", "npm test", "npm run build", "python app.py", "start index.html"] {
-            assert!(Shell.prepare(&json!({"command": ok}), Some(&root)).is_ok(), "{ok}");
+            assert_eq!(Shell.prepare(&json!({"command": ok}), Some(&root)).unwrap()["background"], false, "{ok}");
         }
         let _ = std::fs::remove_dir_all(base);
     }

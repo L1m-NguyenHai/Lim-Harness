@@ -1,0 +1,8 @@
+sample.vrm
+  "VRM1_Constraint_Twist_Sample" v1.0.1, (c) 2022 pixiv Inc.
+  VRM Public License 1.0: https://vrm.dev/licenses/1.0/
+  The model's own terms allow everyone to use, change and redistribute it; no credit is required.
+  Source: https://github.com/vrm-c/vrm-specification/tree/master/samples/VRM1_Constraint_Twist_Sample
+  Changed by Open Harness: smaller textures and thumbnail; unused face shapes and their normals removed.
+
+panel.js bundles three.js (MIT) and @pixiv/three-vrm (MIT); their notices are at the top of the file.
