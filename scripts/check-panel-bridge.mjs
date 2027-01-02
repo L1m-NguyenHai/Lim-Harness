@@ -30,8 +30,21 @@ const shown = events.filter((e) => e.type === 'turn' && e.phase === 'delta').map
 assert.equal(shown, 'Xin chào! Hẹn gặp lại [link]');
 assert.deepEqual(events.filter((e) => e.type === 'turn').map((e) => e.phase).filter((p) => p !== 'delta'), ['start', 'end']);
 // The panel frame keeps an opaque origin: no allow-same-origin, no other sandbox tokens.
-const frames = readFileSync(new URL('../src/PluginPanels.tsx', import.meta.url), 'utf8');
-const sandboxes = [...frames.matchAll(/sandbox="([^"]*)"/g)].map((m) => m[1]);
-assert.ok(sandboxes.length > 0 && sandboxes.every((s) => s === 'allow-scripts'), sandboxes.join(', '));
+for (const file of ['PluginPanels', 'Characters']) {
+  const frames = readFileSync(new URL(`../src/${file}.tsx`, import.meta.url), 'utf8');
+  const sandboxes = [...frames.matchAll(/sandbox="([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(sandboxes.length > 0 && sandboxes.every((s) => s === 'allow-scripts'), sandboxes.join(', '));
+}
+
+// Characters: an answer shows its last known feeling; a panel can only hand over real pictures.
+const { clipType, feeling } = await import('../src/character-clips.ts');
+assert.equal(feeling('[happy] Chào! [sad] Tiếc quá. [link]', ['happy', 'sad']), 'sad');
+assert.equal(feeling('Không có thẻ', ['happy']), 'neutral');
+const picture = (text) => Uint8Array.from(text.padEnd(20, '.'), (c) => c.charCodeAt(0)).buffer;
+assert.equal(clipType(picture('RIFF1234WEBPVP8 ')), 'image/webp');
+assert.equal(clipType(picture('\x89PNG\r\n')), 'image/png');
+for (const bad of ['<svg onload=1>', '<html>', 'RIFF1234WAVE']) assert.equal(clipType(picture(bad)), null);
+assert.equal(clipType('data:image/png;base64,AAAA'), null);
+assert.equal(clipType(new ArrayBuffer(4 * 1024 * 1024)), null);
 
 console.log('panel bridge: ok');

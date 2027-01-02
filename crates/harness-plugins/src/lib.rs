@@ -65,7 +65,7 @@ pub struct Bundled {
     /// SVG icon written as `icon.svg`.
     pub icon: &'static str,
     /// Other files of the package (a panel's page and script), by path.
-    pub files: &'static [(&'static str, &'static str)],
+    pub files: &'static [(&'static str, &'static [u8])],
 }
 
 pub const BUNDLED: &[Bundled] = &[
@@ -76,7 +76,7 @@ pub const BUNDLED: &[Bundled] = &[
         source: include_str!("../../../plugins/diagram/main.js"),
         icon: include_str!("../../../plugins/diagram/icon.svg"),
         // panel.js is built from plugins/diagram/src (npm run build:diagram).
-        files: &[("panel.html", include_str!("../../../plugins/diagram/panel.html")), ("panel.js", include_str!("../../../plugins/diagram/panel.js")), ("NOTICES.txt", include_str!("../../../plugins/diagram/NOTICES.txt"))],
+        files: &[("panel.html", include_bytes!("../../../plugins/diagram/panel.html")), ("panel.js", include_bytes!("../../../plugins/diagram/panel.js")), ("NOTICES.txt", include_bytes!("../../../plugins/diagram/NOTICES.txt"))],
     },
     Bundled { id: "kev", manifest: include_str!("../../../plugins/kev/plugin.json"), source: include_str!("../../../plugins/kev/main.js"), icon: include_str!("../../../plugins/kev/icon.svg"), files: &[] },
     Bundled { id: "jev", manifest: include_str!("../../../plugins/jev/plugin.json"), source: include_str!("../../../plugins/jev/main.js"), icon: include_str!("../../../plugins/jev/icon.svg"), files: &[] },
@@ -92,7 +92,12 @@ pub const BUNDLED: &[Bundled] = &[
         source: include_str!("../../../plugins/avatar/main.js"),
         icon: include_str!("../../../plugins/avatar/icon.svg"),
         // panel.js is built from plugins/avatar/src (npm run build:avatar).
-        files: &[("panel.html", include_str!("../../../plugins/avatar/panel.html")), ("panel.js", include_str!("../../../plugins/avatar/panel.js"))],
+        files: &[
+            ("panel.html", include_bytes!("../../../plugins/avatar/panel.html")),
+            ("panel.js", include_bytes!("../../../plugins/avatar/panel.js")),
+            ("sample.vrm", include_bytes!("../../../plugins/avatar/sample.vrm")),
+            ("NOTICES.txt", include_bytes!("../../../plugins/avatar/NOTICES.txt")),
+        ],
     },
 ];
 
@@ -374,7 +379,7 @@ impl PluginHost {
             files.insert(manifest.icon.clone(), bundled.icon.as_bytes().to_vec());
         }
         for (path, text) in bundled.files {
-            files.insert((*path).into(), text.as_bytes().to_vec());
+            files.insert((*path).into(), text.to_vec());
         }
         files.insert(BUNDLED_MARK.into(), Vec::new());
         registry::write(&self.plugins_dir(), &manifest.id, &files)?;

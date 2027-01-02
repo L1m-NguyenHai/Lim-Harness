@@ -106,6 +106,25 @@ pub struct Panel {
     /// button that opens the panel with its code.
     #[serde(default)]
     pub languages: Vec<String>,
+    /// The panel can play a character: the app asks it to draw each cue as a short clip
+    /// (`harness:clip`) and shows the clips next to the answers.
+    #[serde(default)]
+    pub character: Option<CharacterPlayer>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CharacterPlayer {
+    /// Extensions of the model files it plays, without the dot, e.g. `vrm`.
+    pub extensions: Vec<String>,
+    /// The package has a sample character, played until the person picks a file.
+    #[serde(default)]
+    pub sample: bool,
+}
+
+/// File extensions a panel may ask the person for.
+pub fn picked_extensions(extensions: &[String]) -> bool {
+    (1..=8).contains(&extensions.len()) && extensions.iter().all(|e| (1..=8).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -319,6 +338,8 @@ pub fn panel_mime(path: &str) -> Option<&'static str> {
         "js" => Some("text/javascript; charset=utf-8"),
         "css" => Some("text/css; charset=utf-8"),
         "json" => Some("application/json"),
+        // A sample character model the panel loads itself.
+        "vrm" | "glb" => Some("model/gltf-binary"),
         _ => icon_mime(path),
     }
 }
@@ -422,6 +443,9 @@ impl Manifest {
             }
             if panel.languages.len() > MAX_LANGUAGES || panel.languages.iter().any(|language| !simple_id(language, 24)) {
                 return Err(format!("panel.languages tối đa {MAX_LANGUAGES} tên ngôn ngữ, chữ thường, số hoặc gạch dưới."));
+            }
+            if panel.character.as_ref().is_some_and(|player| !picked_extensions(&player.extensions) || panel.cues.is_empty()) {
+                return Err("panel.character cần 1 đến 8 đuôi tệp (chỉ chữ và số) và ít nhất một cue.".into());
             }
         }
         if let Some(listener) = &self.listener {
@@ -597,7 +621,10 @@ mod tests {
         assert_eq!(manifest.panel.unwrap().cues, ["happy", "wave"]);
         assert_eq!(panel_mime("ui/panel.js"), Some("text/javascript; charset=utf-8"));
         assert_eq!(panel_mime("../secret.js"), None);
-        assert_eq!(panel_mime("model.vrm"), None);
+        assert_eq!(panel_mime("model.vrm"), Some("model/gltf-binary"));
+        assert_eq!(panel_mime("tool.exe"), None);
+        panel["panel"]["character"] = serde_json::json!({"extensions": ["vrm"], "sample": true});
+        assert!(Manifest::parse(&panel.to_string()).unwrap().panel.unwrap().character.unwrap().sample);
     }
 
     #[test]
@@ -622,6 +649,8 @@ mod tests {
             ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "cues": ["a", "a"]})),
             ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "script": "y"})),
             ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "languages": ["C++"]})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "cues": ["a"], "character": {"extensions": [".vrm"]}})),
+            ("panel", serde_json::json!({"entry": "panel.html", "title": "x", "character": {"extensions": ["vrm"]}})),
             ("category", serde_json::json!("featured")),
         ];
         for (key, value) in cases {

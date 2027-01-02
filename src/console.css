@@ -350,3 +350,32 @@ details[open] > summary > .activity-caret { transform: rotate(180deg); }
 .extras-list summary { cursor: pointer; line-height: 1.5; overflow-wrap: anywhere; }
 .extras-list ul { margin: 6px 0; padding-left: 20px; line-height: 1.5; overflow-wrap: anywhere; }
 .link-button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+
+/* Task list, questions of the model, commands running in the background */
+.todo-list { margin-bottom: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
+.todo-list > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.todo-list > summary::-webkit-details-marker { display: none; }
+.todo-list > summary span { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.todo-list ul { display: grid; gap: 5px; margin: 8px 0 2px; padding: 0; list-style: none; }
+.todo-list li { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.todo-list li svg { flex-shrink: 0; margin-top: 3px; color: var(--muted); }
+.todo-list li.doing { font-weight: 600; }
+.todo-list li.doing svg, .todo-list li.done svg { color: var(--accent); }
+.todo-list li.done { color: var(--muted); }
+.agent-question { display: grid; gap: 10px; padding: 11px 13px; margin-bottom: 8px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--accent-soft); }
+.message .agent-question p { margin: 0; font-size: 14px; line-height: 1.5; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-question p svg { margin-right: 7px; vertical-align: -2px; color: var(--accent); }
+.question-options, .question-own { display: flex; flex-wrap: wrap; gap: 8px; }
+.question-options button { max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.agent-question button { min-height: 30px; padding: 4px 12px; border-radius: 999px; font-size: 13px; }
+.question-own input { flex: 1 1 180px; min-width: 0; min-height: 30px; padding: 4px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.background-jobs { display: grid; gap: 4px; margin-bottom: 8px; }
+.background-job { display: flex; align-items: flex-start; gap: 8px; padding: 5px 6px 5px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12px; }
+.background-job details { flex: 1; min-width: 0; }
+.background-job summary { display: flex; align-items: center; gap: 8px; min-height: 26px; cursor: pointer; list-style: none; }
+.background-job summary::-webkit-details-marker { display: none; }
+.background-job summary svg { flex-shrink: 0; color: var(--accent); }
+.background-job code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.background-job small { flex-shrink: 0; color: var(--muted); }
+.background-job pre { max-height: 180px; margin: 4px 0; overflow: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.background-job > button { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 10px; border-radius: 999px; font-size: 12px; }

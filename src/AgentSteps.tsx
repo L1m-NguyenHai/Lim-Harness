@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, Trash2, ShieldAlert, SquareTerminal, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronDown, FileText, FolderOpen, Globe, PenLine, Search, ListTodo, MessageCircleQuestion, Trash2, ShieldAlert, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import type { AgentStep } from "./state";
+import { QuestionCard, TodoList } from "./AgentCards";
 import { ThinkingSteps } from "./ThinkingSteps";
 import type { ThinkingStep } from "./thinking-steps";
 import { locale, t, tr } from "./i18n";
 
-const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, shared_page: Globe, tab_list: Globe, tab_read: Globe, tab_open: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, skill: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal };
+const icons: Record<string, typeof Search> = { web_search: Search, browser_search: Search, fetch_url: Globe, browser_open: Globe, browser_read: Globe, shared_page: Globe, tab_list: Globe, tab_read: Globe, tab_open: Globe, list_dir: FolderOpen, project_tree: FolderOpen, read_file: FileText, skill: FileText, glob: Search, grep: Search, edit: PenLine, write_file: PenLine, delete_file: Trash2, run_command: SquareTerminal, update_todos: ListTodo, ask_user: MessageCircleQuestion };
 const statusLabels: Record<AgentStep["status"], string> = { waiting: t("Chờ cho phép"), running: t("Đang chạy"), done: t("Xong"), denied: t("Đã từ chối"), error: t("Lỗi") };
 
 /** A turn's activity is collapsible; approvals stay visible independently. */
-export function MessageActivity({ steps = [], thinking, live, thinkingTokens, onResolve }: {
+export function MessageActivity({ steps = [], thinking, live, thinkingTokens, onResolve, onAnswer }: {
   steps?: AgentStep[]; thinking: ThinkingStep[]; live: boolean; thinkingTokens?: number;
   onResolve?: (approvalId: string, allow: boolean) => Promise<void>;
+  onAnswer?: (questionId: string, answer: string | null) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
   const [notSaved, setNotSaved] = useState("");
@@ -57,7 +59,9 @@ export function MessageActivity({ steps = [], thinking, live, thinkingTokens, on
         </ol>}
       </div>
     </details>}
+    <TodoList steps={steps} live={live} />
     {pending.map((step) => {
+      if (step.tool === "ask_user") return <QuestionCard key={step.id} step={step} onAnswer={onAnswer} />;
       const approvalId = step.approvalId!;
       const detail = step.tool === "run_command" ? step.args?.command : step.tool === "write_file" ? step.args?.content : step.tool === "browser_type" ? step.args?.text : step.review?.args;
       return <div key={step.id} className="agent-approval" role="group" aria-label={t("Xin phép thao tác")}>

@@ -4,14 +4,17 @@
 //! action it needs, where it is offered, and how it runs. Adding a tool is one file here plus one
 //! line in `builtin`; the session still treats a few tools specially by name (which results count
 //! as "seen" URLs, which calls are URL-checked), so a new web/browser tool may need those too.
+pub(crate) mod ask;
 mod browser;
 mod clock;
 pub(crate) mod code;
 mod edit;
+pub mod jobs;
 mod shared_page;
 mod shell;
 mod skill;
 mod tabs;
+pub(crate) mod todos;
 pub(crate) mod files;
 pub(crate) mod web;
 
@@ -84,6 +87,9 @@ impl Registry {
                 Box::new(code::Code("glob")),
                 Box::new(code::Code("grep")),
                 Box::new(shell::Shell),
+                Box::new(jobs::BackgroundJob),
+                Box::new(todos::Todos),
+                Box::new(ask::Ask),
                 Box::new(shared_page::SharedPage),
                 Box::new(tabs::Tabs("tab_list")),
                 Box::new(tabs::Tabs("tab_read")),
@@ -123,7 +129,7 @@ mod tests {
     #[test]
     fn registry_keeps_tool_order() {
         let names: Vec<&str> = Registry::builtin().tools.iter().map(|t| t.name()).collect();
-        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command", "shared_page", "tab_list", "tab_read", "tab_open", "skill"]);
+        assert_eq!(names, ["current_time", "web_search", "fetch_url", "browser_open", "browser_search", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back", "browser_tabs", "list_dir", "read_file", "edit", "write_file", "delete_file", "glob", "grep", "run_command", "background_job", "update_todos", "ask_user", "shared_page", "tab_list", "tab_read", "tab_open", "skill"]);
     }
 
     #[test]

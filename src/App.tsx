@@ -3,6 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { PluginPanels } from "./PluginPanels";
 import { setCodeViewers, setCueWords, stripCues, turnEnded, turnStarted, turnText } from "./panel-bridge";
 import type { PanelInfo } from "./panel-bridge";
+import { CharacterClip, CharacterManager, CharacterStudio, Face, MessageCharacter, useHasClips } from "./Characters";
+import { characterOfRun, loadCharacters, modelKey, recordRun } from "./character-clips";
+import type { CharacterState } from "./character-clips";
 import { MemoryStoreSettings } from "./MemoryStoreSettings";
 import type { MemoryStoreStatus, MemoryStoreKind } from "./core";
 import { ObsidianSetup } from "./ObsidianSetup";
@@ -20,6 +23,7 @@ import SentCompare from "./SentCompare";
 import type { AgentOption, ChatGptModel, InferenceSettings, ProviderModel, RunEvent, RunUsage } from "./core";
 import { InferencePanel } from "./InferencePanel";
 import { ContextMeter } from "./ContextMeter";
+import { BackgroundJobs } from "./AgentCards";
 import { MessageActivity, WebSources } from "./AgentSteps";
 import { PluginManager } from "./Plugins";
 import { ReportPanel } from "./ReportPanel";
@@ -59,6 +63,7 @@ import {
   Play,
   Globe,
   Puzzle,
+  Smile,
   FolderOpen,
   Languages,
 } from "lucide-react";
@@ -71,6 +76,7 @@ const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "chat", label: t("Hội thoại"), icon: MessageSquare },
   { id: "memory", label: t("Bộ nhớ"), icon: BookOpen },
   { id: "cookbook", label: "Cookbook", icon: Cpu },
+  { id: "characters", label: t("Nhân vật"), icon: Smile },
   { id: "plugins", label: t("Plugin"), icon: Puzzle },
 ];
 type ToolPage = Exclude<Page, "chat">;
@@ -92,7 +98,7 @@ const effortLabel: Record<string, string> = {
 };
 const emptyComposer: ComposerDraft = { text: "", attachment: null, images: [] };
 const inferencePanelPreference = "lim-inference-open-v2";
-const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: t("Bộ nhớ"), plugins: t("Plugin"), settings: t("Cài đặt") };
+const toolTitles: Record<ToolPage, string> = { cookbook: "Cookbook", memory: t("Bộ nhớ"), characters: t("Nhân vật"), plugins: t("Plugin"), settings: t("Cài đặt") };
 const formatDate = (value: string) =>
   !Number.isFinite(new Date(value).getTime()) ? t("Ngày không hợp lệ") : new Intl.DateTimeFormat(locale, {
     day: "2-digit",
@@ -163,6 +169,15 @@ export default function App() {
   const [panelRevision, setPanelRevision] = useState(0);
   const onPluginCount = useCallback((count: number) => { setPluginCount(count); setPanelRevision((r) => r + 1); }, []);
   const openPanel = useCallback((id: string) => setPanelModes((current) => ({ ...current, [id]: "open" })), []);
+  // Characters (Characters.tsx): the cards, and the card open in their window.
+  const [characters, setCharacters] = useState<CharacterState>({ active: null, characters: [] });
+  const [openCharacter, setOpenCharacter] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState({ round: 0, error: "" });
+  const character = characters.characters.find((item) => item.id === characters.active);
+  const characterPlays = useHasClips(character?.id);
+  const activeCharacter = useRef<string | null>(null);
+  activeCharacter.current = characters.active;
+  const onCharacterOpen = useCallback((id: string | null) => { setOpenCharacter(id); setDrawing((current) => ({ round: current.round + 1, error: "" })); }, []);
   // The mode select: the app's agents, those of enabled plugins and those of the project folder (listed again when they change).
   const [agents, setAgents] = useState<AgentOption[]>(builtinAgents);
   const [loaded] = useState(() => {
@@ -173,8 +188,8 @@ export default function App() {
   const [state, setState] = useState<State>(loaded.state);
   const [page, setFocusedPage] = useState<Page>("chat");
   const [detached, setDetached] = useState<Partial<Record<ToolPage, boolean>>>({});
-  const [windows, setWindows] = useState<Record<ToolPage, WindowMode>>({ cookbook: "closed", memory: "closed", plugins: "closed", settings: "closed" });
-  const [windowOrder, setWindowOrder] = useState<ToolPage[]>(["memory", "plugins", "settings", "cookbook"]);
+  const [windows, setWindows] = useState<Record<ToolPage, WindowMode>>({ cookbook: "closed", memory: "closed", characters: "closed", plugins: "closed", settings: "closed" });
+  const [windowOrder, setWindowOrder] = useState<ToolPage[]>(["memory", "characters", "plugins", "settings", "cookbook"]);
   const [cookbookTab, setCookbookTab] = useState<CookbookTab>("download");
   const airllm = useAirllm(windows.settings === "open" || (windows.cookbook === "open" && cookbookTab === "airllm"));
   const [collapsed, setCollapsed] = useState(false);
@@ -393,6 +408,11 @@ export default function App() {
     }).catch(() => undefined);
     return () => { alive = false; };
   }, [ready, panelRevision]);
+
+  useEffect(() => {
+    if (!native || !ready) return;
+    loadCharacters().then(setCharacters).catch(() => undefined);
+  }, [ready]);
 
   useEffect(() => {
     if (!native) return;
@@ -771,7 +791,10 @@ export default function App() {
         if (ended || event.sessionId !== sessionId || event.sequence <= sequence) return;
         sequence = event.sequence;
         if (event.type === "started" && userId) clearDraft(sessionId);
-        if (event.type === "started") turnStarted(sessionId, event.runId);
+        if (event.type === "started") {
+          turnStarted(sessionId, event.runId);
+          if (activeCharacter.current && !effective.codeMode) recordRun(event.runId, activeCharacter.current);
+        }
         if (event.type === "text_delta" || event.type === "text_reset") {
           const previous = liveText;
           liveText = event.type === "text_delta" ? liveText + (event.delta ?? "") : event.text ?? "";
@@ -869,6 +892,11 @@ export default function App() {
     try {
       const pending = await core.resolveApproval(approvalId, allow);
       if (!pending) setNotice(t("Yêu cầu này đã hết hạn hoặc lượt chạy đã dừng."));
+    } catch (error) { setRuntimeError(tr(String(error))); }
+  }
+  async function answerQuestion(questionId: string, answer: string | null) {
+    try {
+      if (!await core.answerQuestion(questionId, answer)) setNotice(t("Yêu cầu này đã hết hạn hoặc lượt chạy đã dừng."));
     } catch (error) { setRuntimeError(tr(String(error))); }
   }
   async function stop() {
@@ -1162,12 +1190,16 @@ export default function App() {
                 >
                   {!session.messages.length ? (
                     <div className="welcome">
-                      <div className="welcome-logo">
+                      {character && !effective.codeMode ? <>
+                        {characterPlays && <CharacterClip id={character.id} cue="happy" live />}
+                        <div className="welcome-logo"><h1>{character.name}</h1></div>
+                        {character.greeting && <p className="character-greeting">{character.greeting}</p>}
+                      </> : <div className="welcome-logo">
                         <span className="brand-mark">
                           <Logo />
                         </span>
                         <h1>Open Harness</h1>
-                      </div>
+                      </div>}
                       <p>{!native ? t("Mở bản desktop để chat với model.") : !ready ? t("Đang mở dữ liệu hội thoại…") : needsModel ? t("Chọn model để bắt đầu hội thoại.") : t("Bắt đầu một cuộc hội thoại.")}</p>
                       {native && ready && needsModel && <button className="primary-button welcome-action" onClick={setupChat}>{cloudModel ? t("Kết nối lại ChatGPT") : t("Chọn model")}</button>}
                     </div>
@@ -1186,6 +1218,7 @@ export default function App() {
                         const modelLabel = cloudSlug
                           ? `${cloudModels.find(({ slug }) => slug === cloudSlug)?.display_name ?? cloudSlug} · ChatGPT`
                           : fromProvider ? `${fromProvider.name} · ${providerName(fromProvider.provider)}` : m.model || t("Model chưa xác định");
+                        const speaker = isUser ? undefined : characters.characters.find(({ id }) => id === characterOfRun(m.runId));
                         const parsed = isUser ? null : splitThink(m.text);
                         const thinking = isUser ? "" : (m.thinking || parsed?.thinking || "");
                         const sent = isUser ? splitAttachment(m.text) : null;
@@ -1197,11 +1230,11 @@ export default function App() {
                         <Fragment key={m.id}>
                         <article className={`message ${m.role}`}>
                           <span className="message-avatar" aria-hidden="true">
-                            {isUser ? "B" : <ModelAvatar model={modelLabel} />}
+                            {isUser ? "B" : speaker ? <Face id={speaker.id} /> : <ModelAvatar model={modelLabel} />}
                           </span>
                           <div className="message-body">
                             <div className="message-author">
-                              {isUser ? t("Bạn") : modelLabel}
+                              {isUser ? t("Bạn") : speaker ? <><strong>{speaker.name}</strong>{modelLabel}</> : modelLabel}
                               {m.source === "ui_preview" && (
                                 <span className="demo-label">{t("UI thử")}</span>
                               )}
@@ -1209,10 +1242,11 @@ export default function App() {
                             {!isUser && (thinking || !!m.steps?.length) && <MessageActivity
                               thinking={thinking ? thinkingSteps(thinking) : []}
                               thinkingTokens={m.metrics?.thinkingTokens ?? undefined}
-                              steps={m.steps} live={isRunning} onResolve={native ? resolveApproval : undefined}
+                              steps={m.steps} live={isRunning} onResolve={native ? resolveApproval : undefined} onAnswer={native ? answerQuestion : undefined}
                             />}
                             {/* App-side warning, independent of what the model writes: the turn tried the web but got no usable source. */}
                             {!isUser && m.status !== "running" && m.steps?.some((s) => s.tool === "web_search" || s.tool === "fetch_url") && !m.steps.some((s) => (s.tool === "web_search" && s.status === "done") || (s.tool === "fetch_url" && s.status === "done" && !/\(HTTP [45]\d\d\)/.test(s.output ?? ""))) && <p className="agent-unverified" role="note">{t("Chưa lấy được nguồn web nào trong lượt này. Câu trả lời dựa trên kiến thức có sẵn của model, có thể đã cũ hoặc sai.")}</p>}
+                            {speaker && <MessageCharacter character={speaker} text={parsed?.answer ?? m.text} live={m.id === session.messages[session.messages.length - 1]?.id} />}
                             <div className="message-bubble">
                               {isUser && !!m.images && <MessageImages messageId={m.id} count={m.images} urls={m.imageUrls} />}
                               {sent?.fileName && <div className="attachment-chip message-attachment" title={t("Nội dung tệp đã gửi kèm cho model")}><FileText size={14} />{tr(sent.fileName)}</div>}
@@ -1254,6 +1288,7 @@ export default function App() {
                   )}
                 </div>
                 <div className="composer-area">
+                  {native && ready && <BackgroundJobs onError={setRuntimeError} />}
                   <form
                     className="composer"
                     onSubmit={(e) => {
@@ -1455,6 +1490,16 @@ export default function App() {
                 )}</details>
               </>
             </FloatingWindow>
+            <FloatingWindow {...windowProps("characters")} width={860} height={680} offset={30}>
+              <>
+                <PageHeading
+                  title={t("Nhân vật")}
+                  description={t("Tên, tính cách và hình của model khi trò chuyện.")}
+                />
+                <CharacterManager state={characters} panels={panels} available={native && ready} drawError={drawing.error} onState={setCharacters}
+                  onOpen={onCharacterOpen} notify={setNotice} openPlugins={() => setPage("plugins")} />
+              </>
+            </FloatingWindow>
             <FloatingWindow {...windowProps("plugins")} width={860} height={640} offset={40}>
               <>
                 <PageHeading
@@ -1513,7 +1558,10 @@ export default function App() {
               </>
             </FloatingWindow>
           </main>
+          <CharacterStudio key={drawing.round} character={characters.characters.find(({ id }) => id === openCharacter) ?? character} panels={panels}
+            onError={(error) => setDrawing((current) => ({ ...current, error }))} />
           <PluginPanels panels={panels} modes={panelModes} theme={state.preferences.theme}
+            files={character?.panel ? { [character.panel]: modelKey(character.id) } : {}}
             onMode={(id, mode) => setPanelModes((current) => ({ ...current, [id]: mode }))} />
           <BrowserPanel open={browserOpen} obscured={Object.values(windows).includes("open") || Object.values(panelModes).includes("open")} onOpen={showBrowser} onClose={() => setBrowserOpen(false)} />
           <InferencePanel key={`inference:${session.id}`} sessionTitle={chatTitle(session.title)} modelMax={modelMax} open={!cloudModel && inferenceOpen} settings={panelSettings} contextSize={effective.contextSize} model={state.preferences.model} ready={ready} onDirty={setInferenceDirty} onSave={saveInference} onClose={() => setInferenceOpen(false)} />

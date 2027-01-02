@@ -26,6 +26,7 @@ mod lookup;
 mod nudge;
 mod open;
 mod read_first;
+mod todos;
 
 pub(crate) type GuardFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -147,6 +148,7 @@ pub(crate) fn all(agent: &AgentInfo) -> Vec<Box<dyn Guard>> {
             guards.push(Box::new(code_in_files::CodeInFiles::default()));
             guards.push(Box::new(act_first::ActFirst));
         }
+        guards.push(Box::new(todos::Todos::default()));
     }
     guards
 }

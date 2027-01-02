@@ -205,6 +205,8 @@ pub struct Runtime {
     pub(crate) model_gate: Arc<RwLock<()>>,
     /// Agent steps waiting for the user's Allow/Deny, keyed by approval id.
     pub(crate) approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    /// Questions of the model (ask_user) waiting for the person's words; None: skipped.
+    pub(crate) questions: Mutex<HashMap<String, tokio::sync::oneshot::Sender<Option<String>>>>,
     /// Time each run spent waiting for approvals, and when the current wait began, keyed by run
     /// id; not counted in the turn limit.
     pub(crate) approval_wait: Mutex<HashMap<String, (Duration, Option<std::time::Instant>)>>,
@@ -232,6 +234,7 @@ impl Runtime {
             ollama,
             model_gate: Arc::new(RwLock::new(())),
             approvals: Mutex::new(HashMap::new()),
+            questions: Mutex::new(HashMap::new()),
             approval_wait: Mutex::new(HashMap::new()),
             memory_control: Mutex::new(()),
             memory_cancel: watch::channel(0).0,

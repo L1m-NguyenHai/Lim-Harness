@@ -1,6 +1,6 @@
 import { t } from "./i18n.ts";
 
-export type Page = "chat" | "memory" | "plugins" | "cookbook" | "settings";
+export type Page = "chat" | "memory" | "plugins" | "cookbook" | "characters" | "settings";
 export type ChatMetrics = {
   outputTokens?: number;
   promptTokens?: number;

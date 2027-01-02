@@ -39,7 +39,17 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 40 },
         "cues": { "type": "array", "maxItems": 24, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Words the model may write as [word] while the panel is open; the app hides them and sends them to the panel." },
         "cueHint": { "type": "string", "maxLength": 800, "description": "When to use which cue, added to the model's instructions while the panel is open. Without cues: what the panel shows and how to write it." },
-        "languages": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Code block languages the panel shows, e.g. mermaid: these blocks get a button that opens the panel." }
+        "languages": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" }, "description": "Code block languages the panel shows, e.g. mermaid: these blocks get a button that opens the panel." },
+        "character": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["extensions"],
+          "description": "The panel can play a character: the app asks it to draw each cue as a short clip (harness:clip) and shows the clips next to the answers.",
+          "properties": {
+            "extensions": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }, "description": "Extensions of the model files it plays, without the dot, e.g. vrm" },
+            "sample": { "type": "boolean", "description": "The package has a sample character, played until the person picks a file." }
+          }
+        }
       }
     },
     "decision": {

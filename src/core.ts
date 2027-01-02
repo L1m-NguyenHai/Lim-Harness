@@ -70,6 +70,9 @@ export type RunEvent = {
   truncated?: boolean;
   skippedFiles?: number;
 };
+/** A command left running by the code agent. */
+export type BackgroundJob = { id: string; command: string; folder: string; seconds: number; output: string };
+
 export const core = {
   snapshot: () => invoke<Snapshot>("get_snapshot"),
   /** The snapshot when the CLI (or another program) changed the shared chats, else null. */
@@ -132,6 +135,10 @@ export const core = {
   /** Continues an answer that stopped at the output limit, in a new run with a fresh budget. */
   /** Answer an agent step that waits for Allow/Deny. */
   resolveApproval: (approvalId: string, allow: boolean) => invoke<boolean>("resolve_approval", { approvalId, allow }),
+  /** Answer a question of the model (ask_user); null lets it decide. */
+  answerQuestion: (questionId: string, answer: string | null) => invoke<boolean>("answer_question", { questionId, answer }),
+  backgroundJobs: () => invoke<BackgroundJob[]>("background_jobs"),
+  stopBackground: (id: string) => invoke<void>("background_stop", { id }),
   continueTurn: (sessionId: string, messageId: string, model: string, receive: (event: RunEvent) => void) => {
     const onEvent = new Channel<RunEvent>();
     onEvent.onmessage = receive;

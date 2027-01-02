@@ -1,7 +1,7 @@
 // What the chat tells plugin panels (src-tauri/src/panels.rs, PluginPanels.tsx): the turns as
 // they stream and the cues (`[happy]`) the model writes. Cues are taken out of the shown text.
 
-export type PanelInfo = { id: string; title: string; cues: string[]; languages: string[]; url: string };
+export type PanelInfo = { id: string; title: string; cues: string[]; languages: string[]; url: string; character?: { extensions: string[]; sample: boolean } | null };
 export type PanelEvent =
   | { type: "turn"; phase: "start" | "delta" | "end"; sessionId: string; text?: string }
   | { type: "cue"; sessionId: string; cue: string }

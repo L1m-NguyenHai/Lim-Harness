@@ -9,7 +9,7 @@ Plugin đi kèm app chia hai nhóm:
 | `papers` | Tài liệu khoa học | Cơ bản | Tìm bài báo trên Crossref và arXiv, tra DOI, tạo trích dẫn IEEE/APA/BibTeX | Không |
 | `github` | GitHub | Cơ bản | Đọc repo, issue, pull request, CI; tạo issue và bình luận sau khi duyệt | Không với repo công khai; token cho repo riêng tư và khi ghi |
 | `kev` | Model quyết định Kev | Cơ bản | Model nhỏ chạy trên máy, đọc yêu cầu để chọn việc cho Agent. Bật trong Cookbook → Phòng thử. Chỉ có trên desktop | Tải model 2,7 GB |
-| `avatar` | Avatar 3D | Cơ bản | Nhân vật VRM đổi biểu cảm theo câu trả lời. Chỉ có trên desktop | Một tệp `.vrm` |
+| `avatar` | Avatar 3D | Cơ bản | Nhân vật VRM diễn cảm xúc cạnh từng câu trả lời và trong cửa sổ riêng. Có sẵn nhân vật mẫu. Chỉ có trên desktop | Không; tệp `.vrm` là tuỳ chọn |
 | `jev` | Jev (online) | Kết nối | Model quyết định của TypeSafe AI; câu hỏi được che trước khi gửi. Chỉ có trên desktop | API key TypeSafe |
 | `discord` | Discord | Kết nối | Bot hai chiều, đọc và gửi tin | Bot token |
 | `slack` | Slack | Kết nối | Đọc và gửi tin trong kênh công khai | Slack app |
@@ -292,17 +292,17 @@ Plugin có thể kèm một trang HTML mà app mở trong cửa sổ nổi, ví 
 ~~~
 
 - Trang chạy trong iframe `sandbox="allow-scripts"`, nạp từ `plugin://<id>/` (Windows: `http://plugin.localhost/<id>/`). CSP chỉ cho nạp tệp trong gói của chính plugin: không gọi mạng, không gọi Tauri, không script inline. Đặt mã vào tệp `.js` riêng.
-- Tệp phục vụ được: `.html`, `.js`, `.css`, `.json` và ảnh, tối đa 5 MB mỗi tệp. Plugin phải đang bật.
+- Tệp phục vụ được: `.html`, `.js`, `.css`, `.json`, ảnh và mô hình 3D (`.vrm`, `.glb`), tối đa 5 MB mỗi tệp. Plugin phải đang bật.
 - `languages`: ngôn ngữ của khối mã mà panel hiển thị được, ví dụ `["mermaid"]`. Khối mã đó trong câu trả lời có nút **Mở trong …**; bấm vào thì app mở panel và gửi `harness:code`.
 - `cueHint` không kèm `cues`: khi panel đang mở, app thêm nguyên câu này vào hướng dẫn của model, để nói panel đang hiện gì và cần viết thế nào.
-- `cues`: chỉ khi panel đang mở, app thêm vào hướng dẫn của model rằng nó có thể viết `[cue]` trong câu trả lời (kèm `cueHint`). App ẩn các thẻ này khỏi câu trả lời hiển thị và gửi chúng tới panel. Không áp dụng ở chế độ code.
+- `cues`: chỉ khi panel đang mở, app thêm vào hướng dẫn của model kết thúc câu trả lời bằng một thẻ `[cue]` (kèm `cueHint`, nên nói lúc nào chọn thẻ nào). App ẩn các thẻ này khỏi câu trả lời hiển thị và gửi chúng tới panel. Không áp dụng ở chế độ code.
 
 Panel nói chuyện với app bằng `postMessage` tới `window.parent`; app chỉ nhận tin từ đúng iframe của panel.
 
 | Hướng | Tin | Ý nghĩa |
 | --- | --- | --- |
 | panel → app | `{type: "harness:ready"}` | Panel sẵn sàng. App trả `harness:hello`. |
-| app → panel | `{type: "harness:hello", id, theme, language}` | `theme`: `light` hoặc `dark`; `language`: `vi` hoặc `en`. Đổi giao diện thì có `harness:theme`. |
+| app → panel | `{type: "harness:hello", id, theme, language, file?, clips?}` | `theme`: `light` hoặc `dark`; `language`: `vi` hoặc `en`. `file`, `clips`: xem [Panel nhân vật](#panel-nhân-vật). Đổi giao diện thì có `harness:theme`. |
 | app → panel | `{type: "harness:turn", phase, text?}` | `phase`: `start`, `delta` (đoạn chữ mới, đã bỏ thẻ cue), `end`. |
 | app → panel | `{type: "harness:cue", cue}` | Model vừa viết `[cue]`. Mỗi thẻ gửi một lần. |
 | app → panel | `{type: "harness:code", language, code}` | Người dùng mở một khối mã trong câu trả lời. |
@@ -313,6 +313,32 @@ Panel nói chuyện với app bằng `postMessage` tới `window.parent`; app ch
 | app → panel | `{type: "harness:file", key, data, error?}` | `data` là `ArrayBuffer`, hoặc `null` khi chưa chọn hay đã huỷ. Tối đa 256 MB. |
 
 `key` gồm chữ, số, `-`, `_`, tối đa 32 ký tự. Panel không đọc được tệp nào khác trên máy.
+
+### Panel nhân vật
+
+Người dùng tạo nhân vật (tên, tính cách, lời chào) ở trang **Nhân vật** rồi chọn plugin diễn nhân vật đó. Plugin nào khai báo `panel.character` thì có trong danh sách; phần lõi không biết gì về loại mô hình, nên thêm một loại mới chỉ cần thêm plugin.
+
+~~~json
+"panel": {
+  "entry": "panel.html",
+  "title": "Avatar",
+  "cues": ["happy", "sad", "wave"],
+  "character": { "extensions": ["vrm"], "sample": true }
+}
+~~~
+
+- `extensions`: đuôi tệp mô hình panel đọc được. `sample`: gói có sẵn nhân vật mẫu, dùng khi người dùng chưa chọn tệp.
+- App nạp panel trong một iframe ẩn (cùng luật sandbox và CSP) và xin mỗi cue một lần. Panel trả một ảnh chứa mọi khung hình của vòng lặp 2 giây; app lưu ảnh và phát cạnh câu trả lời. Vì thế khung chat không phải chạy 3D.
+- Khi có nhân vật được chọn, model được biết các cue dù cửa sổ của panel đang đóng.
+
+| Hướng | Tin | Ý nghĩa |
+| --- | --- | --- |
+| app → panel | `harness:hello` có `file`, `clips: true` | Chế độ dựng hình. Panel xin tệp `file` bằng `harness:loadFile`; `data: null` nghĩa là dùng nhân vật mẫu. Trong cửa sổ thường, `file` cũng là `key` của mô hình cần diễn. |
+| panel → app | `{type: "harness:loaded", ok, error?}` | Đã nạp mô hình, hoặc lý do không nạp được. |
+| app → panel | `{type: "harness:clip", cue, size, columns, rows}` | Dựng một cue: `columns × rows` khung hình vuông cạnh `size`, xếp từ trái sang phải, trên xuống dưới, nền trong suốt, khung cuối nối liền khung đầu. |
+| panel → app | `{type: "harness:clip", cue, data, error?}` | `data` là `ArrayBuffer` WebP hoặc PNG, tối đa 3 MB. App kiểm tra định dạng trước khi dùng. |
+
+`sdk/character/clip.ts` lo phần gửi nhận, `sdk/character/effects.ts` vẽ các dấu kiểu manga (má hồng, trái tim, giọt nước…). Cue `neutral` luôn được xin dù không khai báo.
 
 Plugin `avatar` dựng `panel.js` từ `plugins/avatar/src/panel.ts` (three.js và @pixiv/three-vrm, giấy phép MIT, ghi ở đầu tệp): `npm run build:avatar`.
 

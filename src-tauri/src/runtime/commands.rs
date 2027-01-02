@@ -249,6 +249,14 @@ pub fn resolve_approval(state: State<'_, Arc<Runtime>>, approval_id: String, all
     Ok(sender.is_some_and(|sender| sender.send(allow).is_ok()))
 }
 
+/// The person's words for a question of the model; none: skipped.
+#[tauri::command]
+pub fn answer_question(state: State<'_, Arc<Runtime>>, question_id: String, answer: Option<String>) -> Result<bool, String> {
+    let sender = state.questions.lock().map_err(|_| "Runtime không khả dụng")?.remove(&question_id);
+    let answer = answer.map(|text| text.chars().take(2_000).collect());
+    Ok(sender.is_some_and(|sender| sender.send(answer).is_ok()))
+}
+
 /// Manual "Thu gọn ngay": summarize older turns of an idle session now.
 #[tauri::command]
 pub async fn compact_session(state: State<'_, Arc<Runtime>>, session_id: String, model: String) -> Result<usize, String> {
