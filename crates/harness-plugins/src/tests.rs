@@ -185,7 +185,7 @@ fn bundled_plugins_meet_the_shipping_rules() {
         // The same checks as `plugins validate`: size, icon, module loads, exports.
         let dir = temp();
         std::fs::create_dir_all(&dir.0).unwrap();
-        for (path, text) in [("plugin.json", bundled.manifest), ("main.js", bundled.source), ("icon.svg", bundled.icon)].iter().chain(bundled.files) {
+        for (path, text) in [("plugin.json", bundled.manifest.as_bytes()), ("main.js", bundled.source.as_bytes()), ("icon.svg", bundled.icon.as_bytes())].iter().chain(bundled.files) {
             std::fs::write(dir.0.join(path), text).unwrap();
         }
         let m = kit::inspect(&dir.0).unwrap_or_else(|e| panic!("{id}: {e}")).manifest;
